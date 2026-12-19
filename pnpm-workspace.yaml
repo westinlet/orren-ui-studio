@@ -1,3 +1,6 @@
 packages:
   - "ui-studio"
   - "ui-studio-react-native"
+
+allowBuilds:
+  esbuild: true
