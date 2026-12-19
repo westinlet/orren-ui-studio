@@ -10,7 +10,7 @@ Pod::Spec.new do |s|
   s.license        = package["license"]
   s.authors        = "Orren"
   s.platforms      = { :ios => "14.0" }
-  s.source         = { :git => "https://github.com/orren-sh/orren.git", :tag => s.version.to_s }
+  s.source         = { :git => "https://github.com/westinlet/orren-ui-studio.git", :tag => s.version.to_s }
   s.source_files   = "*.{h,m,mm,swift}"
   s.swift_version  = "5.7"
   s.frameworks     = "DeviceCheck", "CryptoKit", "Security"

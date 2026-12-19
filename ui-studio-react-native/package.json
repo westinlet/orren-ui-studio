@@ -39,5 +39,17 @@
     "expo-modules-core": {
       "optional": true
     }
+  },
+  "homepage": "https://github.com/westinlet/orren-ui-studio/tree/main/ui-studio-react-native",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/westinlet/orren-ui-studio.git",
+    "directory": "ui-studio-react-native"
+  },
+  "bugs": {
+    "url": "https://github.com/westinlet/orren-ui-studio/issues"
+  },
+  "publishConfig": {
+    "access": "public"
   }
 }
