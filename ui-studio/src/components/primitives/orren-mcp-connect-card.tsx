@@ -1,9 +1,9 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { CheckCircle2, ExternalLink, KeyRound, Loader2, Plug } from "lucide-react";
 import { useOrren } from "../../context/orren-provider";
-import type { OrrenMcpConnectPayload } from "../../types";
+import { isSafeMcpConnectUrl, type OrrenMcpConnectPayload } from "../../types";
 import { cn } from "../../lib/utils";
 
 export interface OrrenMcpConnectCardProps {
@@ -23,11 +23,20 @@ export function OrrenMcpConnectCard({
   const [authorizing, setAuthorizing] = useState(false);
   const [justConnected, setJustConnected] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const popupRef = useRef<Window | null>(null);
+  const expectedOriginRef = useRef<string | null>(null);
 
   const connected = isConnected || justConnected;
 
   useEffect(() => {
     const onMessage = (event: MessageEvent) => {
+      const expectedOrigin = expectedOriginRef.current || window.location.origin;
+      if (event.origin !== expectedOrigin && event.origin !== window.location.origin) {
+        return;
+      }
+      if (popupRef.current && event.source && event.source !== popupRef.current) {
+        return;
+      }
       const data = event.data as {
         type?: string;
         mcpServerId?: string;
@@ -100,6 +109,18 @@ export function OrrenMcpConnectCard({
       }
     }
 
+    if (!isSafeMcpConnectUrl(targetUrl)) {
+      setAuthorizing(false);
+      setErrorMsg("Blocked invalid OAuth connection URL.");
+      return;
+    }
+
+    try {
+      expectedOriginRef.current = new URL(targetUrl, window.location.origin).origin;
+    } catch {
+      expectedOriginRef.current = window.location.origin;
+    }
+
     const width = 560;
     const height = 720;
     const left = Math.max(
@@ -116,6 +137,7 @@ export function OrrenMcpConnectCard({
       "orren-mcp-oauth",
       `width=${width},height=${height},left=${left},top=${top},resizable=yes,scrollbars=yes`
     );
+    popupRef.current = popup;
 
     if (!popup) {
       setAuthorizing(false);
@@ -126,6 +148,7 @@ export function OrrenMcpConnectCard({
     const poll = setInterval(() => {
       if (popup.closed) {
         clearInterval(poll);
+        popupRef.current = null;
         setAuthorizing(false);
       }
     }, 600);

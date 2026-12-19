@@ -465,7 +465,7 @@ export function OrrenMessageItem({
               );
             }
           }
-          const mcpPayload = parseMcpConnectToolResult(tool.result);
+          const mcpPayload = parseMcpConnectToolResult(tool.result, tool.toolName);
           if (mcpPayload) {
             return (
               <OrrenMcpConnectCard

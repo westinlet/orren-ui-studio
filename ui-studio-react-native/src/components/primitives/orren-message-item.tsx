@@ -115,7 +115,7 @@ export function OrrenMessageItem({
     : theme.colors.agentBubbleBg;
 
   const mcpCards = (step.toolCalls ?? [])
-    .map((tc) => parseMcpConnectToolResult(tc.result))
+    .map((tc) => parseMcpConnectToolResult(tc.result, tc.name))
     .filter((p): p is NonNullable<typeof p> => Boolean(p));
 
   const showCopy =

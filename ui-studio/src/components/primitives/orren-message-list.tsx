@@ -536,7 +536,7 @@ export function OrrenMessageList({
             }
 
             const hasMcpConnect = item.tools.some((t) =>
-              Boolean(parseMcpConnectToolResult(t.result))
+              Boolean(parseMcpConnectToolResult(t.result, t.toolName))
             );
             const hasHumanApproval = item.tools.some((t) =>
               Boolean(t.approvalId)

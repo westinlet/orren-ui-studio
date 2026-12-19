@@ -151,7 +151,16 @@ export function OrrenMarkdown({ content, textColor, style }: OrrenMarkdownProps)
       }
       const linkMatch = part.match(/^\[([^\]]+)\]\(([^)]+)\)$/);
       if (linkMatch) {
-        const [, label, href] = linkMatch;
+        const [, label, rawHref] = linkMatch;
+        const href = rawHref.trim();
+        const isSafeHref = /^(?:https?:\/\/|mailto:)/i.test(href);
+        if (!isSafeHref) {
+          return (
+            <Text key={key} style={{ color }}>
+              {label}
+            </Text>
+          );
+        }
         return (
           <Text
             key={key}

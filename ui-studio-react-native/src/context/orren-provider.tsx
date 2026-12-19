@@ -367,7 +367,11 @@ export function OrrenProvider({
   const adapters = useMemo<OrrenNativeAdapters>(
     () => ({
       openUrl: async (url: string) => {
-        await Linking.openURL(url);
+        const trimmed = url.trim();
+        if (!/^(?:https?:\/\/|mailto:)/i.test(trimmed)) {
+          return;
+        }
+        await Linking.openURL(trimmed);
       },
       ...customAdapters,
     }),

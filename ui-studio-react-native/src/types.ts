@@ -44,10 +44,26 @@ export interface OrrenMcpConnectPayload {
   expiresAt?: number;
 }
 
+export function isSafeMcpConnectUrl(rawUrl: string): boolean {
+  const trimmed = rawUrl.trim();
+  if (!trimmed || /[\x00-\x1f\x7f]/.test(trimmed)) return false;
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== "https:" && parsed.protocol !== "http:") {
+      return false;
+    }
+    return parsed.pathname.startsWith("/api/mcp-oauth/");
+  } catch {
+    return false;
+  }
+}
+
 export function parseMcpConnectToolResult(
-  raw: string | undefined
+  raw: string | undefined,
+  toolName?: string
 ): OrrenMcpConnectPayload | null {
   if (!raw) return null;
+  if (toolName && toolName !== "connect_mcp_server") return null;
   try {
     const parsed = JSON.parse(raw) as Partial<OrrenMcpConnectPayload>;
     if (
@@ -55,7 +71,8 @@ export function parseMcpConnectToolResult(
       parsed.type === "orren_mcp_oauth_connect" &&
       typeof parsed.mcpServerId === "string" &&
       typeof parsed.serverName === "string" &&
-      typeof parsed.connectUrl === "string"
+      typeof parsed.connectUrl === "string" &&
+      isSafeMcpConnectUrl(parsed.connectUrl)
     ) {
       return parsed as OrrenMcpConnectPayload;
     }
