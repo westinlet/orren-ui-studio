@@ -1,0 +1,9 @@
+{
+  "platforms": ["ios", "android"],
+  "ios": {
+    "podspecPath": "./ios/OrrenAttestation.podspec"
+  },
+  "android": {
+    "gradleAarProjects": []
+  }
+}

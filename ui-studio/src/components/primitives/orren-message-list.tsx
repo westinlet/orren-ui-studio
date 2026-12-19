@@ -1,0 +1,626 @@
+"use client";
+
+import React, { useLayoutEffect, useMemo, useRef, useState } from "react";
+import { AlertTriangle, ArrowDown, Layers, Loader2, Sparkles, X } from "lucide-react";
+import { useOrren } from "../../context/orren-provider";
+import {
+  parseFeedbackRequestToolResult,
+  parseFeedbackSubmittedToolResult,
+  parseMcpConnectToolResult,
+  type OrrenStep,
+} from "../../types";
+import { cn, formatTokens } from "../../lib/utils";
+import {
+  OrrenMessageItem,
+  type OrrenHandoffMeta,
+  type OrrenNestedSubagentStep,
+  type OrrenToolCallDescriptor,
+} from "./orren-message-item";
+
+type GroupedTimelineItem =
+  | {
+      type: "user";
+      id: string;
+      content: string;
+      isSteer: boolean;
+      attachments?: OrrenStep["attachments"];
+      timestamp: number;
+    }
+  | {
+      type: "assistant";
+      id: string;
+      feedbackStepId?: string;
+      agentName?: string;
+      handoffMeta?: OrrenHandoffMeta;
+      reasoningParts: string[];
+      tools: OrrenToolCallDescriptor[];
+      contentParts: string[];
+      inputTokens: number;
+      cachedInputTokens: number;
+      outputTokens: number;
+      totalTokens: number;
+      hasCost: boolean;
+      totalCostUsd: number;
+      uncachedInputCostUsd: number;
+      cachedInputCostUsd: number;
+      cacheWriteCostUsd: number;
+      outputCostUsd: number;
+      costSource?: "provider" | "custom" | "catalog" | "unpriced";
+      timestamp: number;
+    }
+  | {
+      type: "compaction";
+      id: string;
+      summary: string;
+      tokensBefore?: number;
+      tokensAfter?: number;
+      reason?: string;
+      totalCostUsd?: number;
+      timestamp: number;
+    }
+  | {
+      type: "system";
+      id: string;
+      content: string;
+      timestamp: number;
+    };
+
+function groupStepsIntoTurns(steps: OrrenStep[]): GroupedTimelineItem[] {
+  const items: GroupedTimelineItem[] = [];
+  let currentAssistant: Extract<GroupedTimelineItem, { type: "assistant" }> | null =
+    null;
+
+  // Group nested subagent execution steps under their parent `call_subagent` toolCallId
+  const nestedByParentToolCallId = new Map<string, OrrenNestedSubagentStep[]>();
+  for (const step of steps) {
+    if (!step.parentToolCallId) continue;
+    if (step.kind !== "thinking" && step.kind !== "tool_call") continue;
+    const list = nestedByParentToolCallId.get(step.parentToolCallId) ?? [];
+    list.push({
+      id: step._id,
+      kind: step.kind,
+      toolName: step.toolName,
+      args: step.toolArgs,
+      result: step.toolResult,
+      content: step.content,
+      isError: step.isError ?? step.toolIsError,
+      durationMs: step.durationMs,
+    });
+    nestedByParentToolCallId.set(step.parentToolCallId, list);
+  }
+
+  const flushAssistant = () => {
+    if (currentAssistant) {
+      items.push(currentAssistant);
+      currentAssistant = null;
+    }
+  };
+
+  for (const step of steps) {
+    if (step.parentToolCallId) continue;
+    if (step.kind === "user_message" || step.kind === "steer_message") {
+      flushAssistant();
+      items.push({
+        type: "user",
+        id: step._id,
+        content: step.content || "",
+        isSteer: step.kind === "steer_message",
+        attachments: step.attachments,
+        timestamp: step.createdAt,
+      });
+    } else if (step.kind === "compaction") {
+      flushAssistant();
+      items.push({
+        type: "compaction",
+        id: step._id,
+        summary: step.content || "Context compacted.",
+        tokensBefore: step.tokensBefore,
+        tokensAfter: step.tokensAfter,
+        reason: step.compactionReason,
+        totalCostUsd: step.totalCostUsd,
+        timestamp: step.createdAt,
+      });
+    } else if (step.kind === "system_event") {
+      flushAssistant();
+      const content = step.content || "";
+      if (/^Switched active agent to\b/i.test(content)) {
+        continue;
+      }
+      items.push({
+        type: "system",
+        id: step._id,
+        content,
+        timestamp: step.createdAt,
+      });
+    } else {
+      if (
+        currentAssistant &&
+        step.agentName &&
+        currentAssistant.agentName &&
+        step.agentName !== currentAssistant.agentName
+      ) {
+        flushAssistant();
+      }
+      if (!currentAssistant) {
+        currentAssistant = {
+          type: "assistant",
+          id: step._id,
+          feedbackStepId: step._id,
+          agentName: step.agentName,
+          reasoningParts: [],
+          tools: [],
+          contentParts: [],
+          inputTokens: 0,
+          cachedInputTokens: 0,
+          outputTokens: 0,
+          totalTokens: 0,
+          hasCost: false,
+          totalCostUsd: 0,
+          uncachedInputCostUsd: 0,
+          cachedInputCostUsd: 0,
+          cacheWriteCostUsd: 0,
+          outputCostUsd: 0,
+          timestamp: step.createdAt,
+        };
+      }
+      if (!currentAssistant.agentName && step.agentName) {
+        currentAssistant.agentName = step.agentName;
+      }
+      if (
+        step.delegationMode === "handoff" &&
+        step.kind !== "tool_call" &&
+        (step.delegatedAgentName || step.agentName)
+      ) {
+        currentAssistant.handoffMeta = {
+          agentName: step.delegatedAgentName || step.agentName || "Specialist",
+          alias: step.subagentAlias,
+          versionNumber: step.delegatedVersionNumber,
+          model: step.delegatedModel || step.model,
+          reason: step.delegationReason,
+        };
+      }
+      if (step.kind === "thinking" && step.content) {
+        currentAssistant.reasoningParts.push(step.content);
+      } else if (step.kind === "tool_call") {
+        const callId = step.toolCallId || step._id;
+        currentAssistant.tools.push({
+          toolCallId: callId,
+          toolName: step.toolName || "tool",
+          args: step.toolArgs,
+          result: step.toolResult,
+          isError: step.isError ?? step.toolIsError,
+          durationMs: step.durationMs,
+          done:
+            step.approvalStatus === "pending" ||
+            step.questionStatus === "pending"
+              ? false
+              : true,
+          approvalId: step.approvalId,
+          approvalStatus: step.approvalStatus,
+          approvalScope: step.approvalScope,
+          approvalReason: step.approvalReason,
+          approvalResolution: step.approvalResolution,
+          questionId: step.questionId,
+          questionStatus: step.questionStatus,
+          feedbackRequestId: step.feedbackRequestId,
+          mcpServerId: step.mcpServerId,
+          mcpServerName: step.mcpServerName,
+          delegationMode: step.delegationMode,
+          delegationDepth: step.delegationDepth,
+          subagentAlias: step.subagentAlias,
+          delegatedAgentId: step.delegatedAgentId,
+          delegatedAgentName: step.delegatedAgentName,
+          delegatedVersionNumber: step.delegatedVersionNumber,
+          delegatedModel: step.delegatedModel,
+          delegationReason: step.delegationReason,
+          delegatedTokens: step.delegatedTokens,
+          delegatedCostUsd: step.delegatedCostUsd,
+          nestedSteps: nestedByParentToolCallId.get(callId),
+        });
+      } else if (step.kind === "assistant_text" && step.content) {
+        currentAssistant.contentParts.push(step.content);
+        currentAssistant.feedbackStepId = step._id;
+      }
+      currentAssistant.inputTokens += step.inputTokens ?? 0;
+      currentAssistant.cachedInputTokens += step.cachedInputTokens ?? 0;
+      currentAssistant.outputTokens += step.outputTokens ?? 0;
+      currentAssistant.totalTokens +=
+        step.totalTokens ?? (step.inputTokens ?? 0) + (step.outputTokens ?? 0);
+      if (typeof step.totalCostUsd === "number") {
+        currentAssistant.hasCost = true;
+        currentAssistant.totalCostUsd += step.totalCostUsd;
+        currentAssistant.uncachedInputCostUsd += step.uncachedInputCostUsd ?? 0;
+        currentAssistant.cachedInputCostUsd += step.cachedInputCostUsd ?? 0;
+        currentAssistant.cacheWriteCostUsd += step.cacheWriteCostUsd ?? 0;
+        currentAssistant.outputCostUsd += step.outputCostUsd ?? 0;
+        if (step.costSource) {
+          currentAssistant.costSource = step.costSource;
+        }
+      }
+      currentAssistant.timestamp = step.createdAt;
+    }
+  }
+
+  flushAssistant();
+  return items;
+}
+
+// Adapted from shadcn AI Elements Chat's Message Scroller pattern.
+// Keep the viewport local to the embed, including when it lives inside a scrolling page.
+function MessageScroller({
+  children,
+  className,
+  loading,
+}: React.PropsWithChildren<{ className?: string; loading: boolean }>) {
+  const viewportRef = useRef<HTMLDivElement>(null);
+  const contentRef = useRef<HTMLDivElement>(null);
+  const following = useRef(true);
+  const [showJump, setShowJump] = useState(false);
+
+  function jumpToLatest() {
+    const viewport = viewportRef.current;
+    if (!viewport) return;
+    following.current = true;
+    setShowJump(false);
+    viewport.scrollTop = viewport.scrollHeight;
+  }
+
+  useLayoutEffect(() => {
+    const viewport = viewportRef.current;
+    const content = contentRef.current;
+    if (!viewport || !content || loading) return;
+
+    // Observe layout, not tokens. This also covers images, tools, and composer growth.
+    function syncPosition() {
+      if (!viewport || viewport.clientHeight === 0) return;
+      const end = Math.max(0, viewport.scrollHeight - viewport.clientHeight);
+      if (following.current) {
+        if (viewport.scrollTop !== end) viewport.scrollTop = end;
+      } else {
+        following.current = end - viewport.scrollTop <= 1;
+        setShowJump(!following.current);
+      }
+    }
+
+    syncPosition();
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(syncPosition);
+    observer.observe(content);
+    observer.observe(viewport);
+    return () => observer.disconnect();
+  }, [loading]);
+
+  return (
+    <div className={cn("orren-scroller", className)} data-slot="message-scroller">
+      <div
+        ref={viewportRef}
+        className="orren-message-list"
+        data-slot="message-scroller-viewport"
+        role="region"
+        aria-label="Conversation"
+        onClickCapture={(event) => {
+          // Opening a long trace should keep its trigger in view.
+          if (event.target instanceof Element && event.target.closest('button[aria-expanded="false"]')) {
+            following.current = false;
+          }
+        }}
+        tabIndex={0}
+        onScroll={({ currentTarget }) => {
+          const { scrollHeight, scrollTop, clientHeight } = currentTarget;
+          const atEnd = scrollHeight - scrollTop - clientHeight <= 8;
+          if (following.current === atEnd) return;
+          following.current = atEnd;
+          setShowJump(!atEnd);
+        }}
+      >
+        <div ref={contentRef} className="orren-scroller-content" data-slot="message-scroller-content">
+          {children}
+        </div>
+      </div>
+      {showJump && !loading && (
+        <button
+          type="button"
+          className="orren-jump-latest"
+          aria-label="Jump to latest message"
+          onClick={jumpToLatest}
+        >
+          <ArrowDown size={16} aria-hidden="true" />
+        </button>
+      )}
+    </div>
+  );
+}
+
+export interface OrrenMessageListProps {
+  className?: string;
+  emptyState?: React.ReactNode;
+  renderToolCall?: (tool: OrrenToolCallDescriptor) => React.ReactNode;
+  renderToolApprovalCard?: (tool: OrrenToolCallDescriptor) => React.ReactNode;
+  renderUserQuestionCard?: (tool: OrrenToolCallDescriptor) => React.ReactNode;
+  renderFeedbackCard?: (tool: OrrenToolCallDescriptor) => React.ReactNode;
+}
+
+export function OrrenMessageList({
+  className,
+  emptyState,
+  renderToolCall,
+  renderToolApprovalCard,
+  renderUserQuestionCard,
+  renderFeedbackCard,
+}: OrrenMessageListProps) {
+  const {
+    config,
+    readOnly,
+    resolvedAgent,
+    resolvedUser,
+    steps,
+    stepsLoading,
+    activeSessionId,
+    isRunning,
+    isCompacting,
+    streamingThinking,
+    streamingText,
+    liveTools,
+    pendingApprovals,
+    pendingQuestions,
+    error,
+    clearError,
+    sendMessage,
+  } = useOrren();
+
+  const grouped = useMemo(() => groupStepsIntoTurns(steps), [steps]);
+
+  // Deduplicate liveTools against persisted steps (e.g. when reattaching to a waiting run)
+  const persistedToolCallIds = useMemo(() => {
+    const ids = new Set<string>();
+    for (const st of steps) {
+      if (st.toolCallId) ids.add(st.toolCallId);
+    }
+    return ids;
+  }, [steps]);
+
+  const dedupedLiveTools = useMemo(
+    () => liveTools.filter((t) => !persistedToolCallIds.has(t.toolCallId)),
+    [liveTools, persistedToolCallIds]
+  );
+
+  // In wait mode, still surface live human approval & user question cards so the user can respond to unblock the turn
+  const effectiveLiveTools = useMemo(
+    () =>
+      config.behavior.streamingMode === "wait"
+        ? dedupedLiveTools.filter(
+            (t) =>
+              Boolean(t.approvalId) ||
+              Boolean(t.questionId) ||
+              t.toolName === "ask_user" ||
+              t.toolName === "request_feedback"
+          )
+        : dedupedLiveTools,
+    [config.behavior.streamingMode, dedupedLiveTools]
+  );
+
+  const showWelcome = !stepsLoading && grouped.length === 0 && !isRunning;
+  const isWaitMode = config.behavior.streamingMode === "wait";
+
+  return (
+    <MessageScroller key={activeSessionId ?? "draft"} className={className} loading={stepsLoading}>
+      {error && (
+        <div className="orren-error-banner" role="alert">
+          <div className="orren-error-left">
+            <AlertTriangle size={14} />
+            <span>{error}</span>
+          </div>
+          <button
+            type="button"
+            className="orren-icon-btn"
+            onClick={clearError}
+            aria-label="Dismiss error"
+          >
+            <X size={13} />
+          </button>
+        </div>
+      )}
+
+      {stepsLoading ? (
+        <div className="orren-center-state">
+          <Loader2 size={18} className="orren-spin" />
+          <span>Loading conversation…</span>
+        </div>
+      ) : showWelcome ? (
+        emptyState ?? (
+          <div className="orren-welcome">
+            <div className="orren-welcome-icon">
+              {resolvedAgent.avatarUrl ? (
+                // eslint-disable-next-line @next/next/no-img-element
+                <img
+                  src={resolvedAgent.avatarUrl}
+                  alt={resolvedAgent.name}
+                  className="orren-avatar-img"
+                />
+              ) : (
+                <Sparkles size={20} />
+              )}
+            </div>
+            <h3 className="orren-welcome-title">
+              {config.identity.welcomeTitle}
+            </h3>
+            {config.identity.welcomeSubtitle && (
+              <p className="orren-welcome-subtitle">
+                {config.identity.welcomeSubtitle}
+              </p>
+            )}
+            {!readOnly && config.identity.starterPrompts.length > 0 && (
+              <div className="orren-starters">
+                {config.identity.starterPrompts
+                  .filter((p) => p.trim())
+                  .map((prompt, idx) => (
+                    <button
+                      key={`${prompt}-${idx}`}
+                      type="button"
+                      className="orren-starter-btn"
+                      onClick={() => void sendMessage(prompt)}
+                    >
+                      {prompt}
+                    </button>
+                  ))}
+              </div>
+            )}
+          </div>
+        )
+      ) : (
+        <div className="orren-timeline" role="log" aria-relevant="additions">
+          {/* The same row owns live and saved content, including open disclosures.
+              Optimistic IDs are replaced when the gateway commits the turn. */}
+          {(isRunning ? [...grouped, { type: "live" } as const] : grouped).map((item, index) => {
+            if (item.type === "live") {
+              return (
+                <OrrenMessageItem
+                  key={`assistant-${index}`}
+                  role="assistant"
+                  senderName={resolvedAgent.name}
+                  avatarUrl={resolvedAgent.avatarUrl}
+                  content={isWaitMode ? undefined : streamingText}
+                  reasoning={isWaitMode ? undefined : streamingThinking}
+                  liveTools={effectiveLiveTools}
+                  isStreaming={
+                    pendingApprovals.length === 0 && pendingQuestions.length === 0
+                  }
+                  layout={config.layout}
+                  behavior={config.behavior}
+                  renderToolCall={renderToolCall}
+                  renderToolApprovalCard={renderToolApprovalCard}
+                  renderUserQuestionCard={renderUserQuestionCard}
+                  renderFeedbackCard={renderFeedbackCard}
+                />
+              );
+            }
+            if (item.type === "user") {
+              return (
+                <OrrenMessageItem
+                  key={`user-${index}`}
+                  role="user"
+                  senderName={resolvedUser.name}
+                  avatarUrl={resolvedUser.avatarUrl}
+                  content={item.content}
+                  attachments={item.attachments}
+                  timestamp={item.timestamp}
+                  isSteer={item.isSteer}
+                  layout={config.layout}
+                  behavior={config.behavior}
+                />
+              );
+            }
+
+            if (item.type === "compaction") {
+              if (!config.behavior.showCompactionNotices) return null;
+              return (
+                <div key={item.id} className="orren-compaction-card">
+                  <Layers size={13} />
+                  <span>
+                    Context compacted
+                    {item.tokensBefore && item.tokensAfter
+                      ? ` (${formatTokens(item.tokensBefore)} → ${formatTokens(item.tokensAfter)} tokens)`
+                      : ""}
+                  </span>
+                </div>
+              );
+            }
+
+            if (item.type === "system") {
+              if (!item.content) return null;
+              return (
+                <div key={item.id} className="orren-system-event">
+                  {item.content}
+                </div>
+              );
+            }
+
+            const hasMcpConnect = item.tools.some((t) =>
+              Boolean(parseMcpConnectToolResult(t.result))
+            );
+            const hasHumanApproval = item.tools.some((t) =>
+              Boolean(t.approvalId)
+            );
+            const hasInteractivePlatformCard = item.tools.some(
+              (t) =>
+                t.toolName === "ask_user" ||
+                t.toolName === "request_feedback" ||
+                t.toolName === "submit_feedback" ||
+                Boolean(parseFeedbackRequestToolResult(t.result)) ||
+                Boolean(parseFeedbackSubmittedToolResult(t.result))
+            );
+            const subagentDisplay = config.behavior.subagentDisplay ?? "hidden";
+            const visibleToolsCount = item.tools.filter((t) => {
+              if (t.toolName === "handoff_to_agent") {
+                return subagentDisplay === "detailed" && Boolean(t.isError);
+              }
+              if (t.toolName === "call_subagent") {
+                return subagentDisplay !== "hidden";
+              }
+              return config.behavior.toolCallsDisplay !== "hidden";
+            }).length;
+            const hasVisibleContent =
+              item.contentParts.length > 0 ||
+              hasMcpConnect ||
+              hasHumanApproval ||
+              hasInteractivePlatformCard ||
+              (config.behavior.reasoningDisplay !== "hidden" &&
+                item.reasoningParts.length > 0) ||
+              visibleToolsCount > 0;
+
+            if (!hasVisibleContent) return null;
+
+            const effectiveSenderName =
+              item.handoffMeta && subagentDisplay === "hidden"
+                ? resolvedAgent.name
+                : item.agentName || resolvedAgent.name;
+
+            return (
+              <OrrenMessageItem
+                key={`assistant-${index}`}
+                role="assistant"
+                senderName={effectiveSenderName}
+                avatarUrl={resolvedAgent.avatarUrl}
+                content={item.contentParts.join("\n\n")}
+                reasoning={item.reasoningParts.join("\n\n")}
+                tools={item.tools}
+                handoffMeta={item.handoffMeta}
+                inputTokens={item.inputTokens}
+                cachedInputTokens={item.cachedInputTokens}
+                outputTokens={item.outputTokens}
+                totalTokens={item.totalTokens}
+                totalCostUsd={item.hasCost ? item.totalCostUsd : undefined}
+                uncachedInputCostUsd={
+                  item.hasCost ? item.uncachedInputCostUsd : undefined
+                }
+                cachedInputCostUsd={
+                  item.hasCost ? item.cachedInputCostUsd : undefined
+                }
+                cacheWriteCostUsd={
+                  item.hasCost ? item.cacheWriteCostUsd : undefined
+                }
+                outputCostUsd={item.hasCost ? item.outputCostUsd : undefined}
+                costSource={item.costSource}
+                timestamp={item.timestamp}
+                feedbackStepId={item.feedbackStepId}
+                layout={config.layout}
+                behavior={config.behavior}
+                renderToolCall={renderToolCall}
+                renderToolApprovalCard={renderToolApprovalCard}
+                renderUserQuestionCard={renderUserQuestionCard}
+                renderFeedbackCard={renderFeedbackCard}
+              />
+            );
+          })}
+
+          {isCompacting && config.behavior.showCompactionNotices && (
+            <div className="orren-compaction-card">
+              <Loader2 size={13} className="orren-spin" />
+              <span>Compacting conversation context…</span>
+            </div>
+          )}
+        </div>
+      )}
+    </MessageScroller>
+  );
+}

@@ -1,0 +1,325 @@
+"use client";
+
+import React, { useState } from "react";
+import {
+  Archive,
+  ArchiveRestore,
+  EllipsisVertical,
+  Loader2,
+  Menu,
+  Paperclip,
+  Plus,
+  Sparkles,
+} from "lucide-react";
+import { useOrren } from "../../context/orren-provider";
+import { cn } from "../../lib/utils";
+import { OrrenTokenBadge } from "./orren-token-badge";
+import { OrrenSessionFiles } from "./orren-session-files";
+import { OrrenToolPermissionsPopover } from "./orren-tool-permissions-popover";
+import { OrrenSessionFeedbackPopover } from "./orren-session-feedback-popover";
+
+export interface OrrenSessionHeaderProps {
+  className?: string;
+  /** Compact puts the session title beside the agent and moves controls into a popover. */
+  variant?: "bar" | "embedded" | "compact";
+  /** Render even if config.layout.showHeader is false (useful when mounting in an external host topbar). */
+  ignoreLayoutHide?: boolean;
+  onToggleSidebar?: () => void;
+  showNewChatButton?: boolean;
+  showFilesButton?: boolean;
+  showArchiveButton?: boolean;
+  badgesSlot?: React.ReactNode;
+  rightSlot?: React.ReactNode;
+}
+
+function CompactHeader({
+  agent, title, children, className,
+}: {
+  agent: string;
+  title: string;
+  children: React.ReactNode;
+  className?: string;
+}) {
+  const id = React.useId();
+  const trigger = React.useRef<HTMLButtonElement>(null);
+  const menu = React.useRef<HTMLDivElement>(null);
+
+  // The native popover escapes clipping and handles Escape and outside clicks.
+  function positionMenu() {
+    if (!trigger.current || !menu.current) return;
+    const rect = trigger.current.getBoundingClientRect();
+    const width = Math.min(320, window.innerWidth - 24);
+    const left = Math.max(12, Math.min(rect.right - width, window.innerWidth - width - 12));
+    menu.current.style.left = left + "px";
+    menu.current.style.top = rect.bottom + 8 + "px";
+    menu.current.style.maxHeight = Math.max(0, window.innerHeight - rect.bottom - 20) + "px";
+  }
+
+  React.useEffect(() => {
+    window.addEventListener("resize", positionMenu);
+    return () => window.removeEventListener("resize", positionMenu);
+  }, []);
+
+  return (
+    <header className={cn("orren-compact-header", className)}>
+      <div className="orren-compact-heading">
+        <strong className="orren-truncate" title={agent}>{agent}</strong>
+        <span aria-hidden="true">/</span>
+        <span className="orren-truncate" title={title}>{title}</span>
+      </div>
+      <button
+        ref={trigger}
+        type="button"
+        className="orren-icon-btn"
+        aria-label="More session options"
+        aria-haspopup="dialog"
+        popoverTarget={id}
+        onClick={positionMenu}
+      >
+        <EllipsisVertical size={19} />
+      </button>
+      <div
+        id={id}
+        ref={menu}
+        popover="auto"
+        role="dialog"
+        aria-label="Session options"
+        className="orren-session-menu"
+        onClick={(event) => {
+          if ((event.target as Element).closest("[data-dismiss-session-menu]")) {
+            menu.current?.hidePopover();
+          }
+        }}
+      >
+        {children}
+      </div>
+    </header>
+  );
+}
+
+export function OrrenSessionHeader({
+  className,
+  variant = "bar",
+  ignoreLayoutHide = false,
+  onToggleSidebar,
+  showNewChatButton = true,
+  showFilesButton = true,
+  showArchiveButton,
+  badgesSlot,
+  rightSlot,
+}: OrrenSessionHeaderProps) {
+  const {
+    config,
+    readOnly,
+    persistentMode,
+    resolvedAgent,
+    activeSession,
+    sessionFiles,
+    isRunning,
+    pendingApprovals,
+    pendingQuestions,
+    archivingSessionId,
+    createNewSession,
+    archiveSession,
+    unarchiveSession,
+  } = useOrren();
+
+  const [filesOpen, setFilesOpen] = useState(false);
+
+  if (!ignoreLayoutHide && !config.layout.showHeader) return null;
+
+  const isArchived = Boolean(activeSession?.archivedAt);
+  const isWaitingApproval =
+    pendingApprovals.length > 0 ||
+    activeSession?.status === "waiting_for_approval";
+  const isWaitingInput =
+    pendingQuestions.length > 0 ||
+    activeSession?.status === "waiting_for_input";
+  const archiveEnabled =
+    showArchiveButton ?? config.behavior.allowSessionArchive ?? true;
+  const isArchivingThis =
+    Boolean(activeSession) && archivingSessionId === activeSession?._id;
+
+  const compact = variant === "compact";
+  const actions = (
+    <>
+      {!persistentMode && activeSession && (
+        <OrrenTokenBadge
+          mode={config.behavior.tokenUsageDisplay}
+          inputTokens={activeSession.totalInputTokens}
+          cachedInputTokens={activeSession.totalCachedInputTokens}
+          outputTokens={activeSession.totalOutputTokens}
+          totalTokens={activeSession.totalTokens}
+          totalCostUsd={activeSession.totalCostUsd}
+          uncachedInputCostUsd={activeSession.totalUncachedInputCostUsd}
+          cachedInputCostUsd={activeSession.totalCachedInputCostUsd}
+          cacheWriteCostUsd={activeSession.totalCacheWriteCostUsd}
+          outputCostUsd={activeSession.totalOutputCostUsd}
+        />
+      )}
+
+      {showFilesButton &&
+        activeSession &&
+        config.behavior.allowFileUploads &&
+        sessionFiles.length > 0 && (
+          <div className="orren-files-anchor">
+            <button
+              type="button"
+              className="orren-subtle-btn"
+              onClick={() => setFilesOpen((v) => !v)}
+              aria-expanded={filesOpen}
+              title="View session files"
+            >
+              <Paperclip size={13} />
+              {compact && <span>Session files</span>}
+              <span>{sessionFiles.length}</span>
+            </button>
+            {filesOpen && (
+              <div className="orren-files-popover">
+                <OrrenSessionFiles onClose={() => setFilesOpen(false)} />
+              </div>
+            )}
+          </div>
+        )}
+
+      <OrrenSessionFeedbackPopover />
+
+      <OrrenToolPermissionsPopover showLabel={compact} />
+
+      {rightSlot}
+
+      {archiveEnabled && activeSession && !readOnly && (
+        <button
+          type="button"
+          className="orren-subtle-btn"
+          data-dismiss-session-menu=""
+          disabled={
+            isArchivingThis ||
+            (!isArchived && (isRunning || isWaitingApproval || isWaitingInput))
+          }
+          onClick={() => {
+            if (isArchived) {
+              void unarchiveSession(activeSession._id);
+            } else {
+              void archiveSession(activeSession._id);
+            }
+          }}
+          title={
+            isArchived
+              ? "Unarchive session"
+              : isRunning
+                ? "Stop or wait for the active run before archiving"
+                : "Archive session"
+          }
+        >
+          {isArchivingThis ? (
+            <Loader2 size={13} className="orren-spin" />
+          ) : isArchived ? (
+            <ArchiveRestore size={13} />
+          ) : (
+            <Archive size={13} />
+          )}
+          <span>{isArchived ? "Unarchive" : "Archive"}</span>
+        </button>
+      )}
+
+      {showNewChatButton && !readOnly && (
+        <button
+          type="button"
+          className="orren-subtle-btn"
+          data-dismiss-session-menu=""
+          onClick={() => void createNewSession()}
+          title="Start new conversation"
+        >
+          <Plus size={14} />
+          <span>New</span>
+        </button>
+      )}
+    </>
+  );
+
+  const status = isWaitingApproval
+    ? "Waiting for approval"
+    : isWaitingInput
+      ? "Waiting for your answer"
+      : isRunning
+        ? "Working…"
+        : isArchived ? "Archived" : null;
+
+  if (compact) {
+    return (
+      <CompactHeader
+        className={className}
+        agent={resolvedAgent.name}
+        title={activeSession?.title?.trim() || "Untitled conversation"}
+      >
+        {status && <div className="orren-header-status" role="status">{status}</div>}
+        {badgesSlot}
+        {actions}
+      </CompactHeader>
+    );
+  }
+
+  return (
+    <header
+      className={cn(
+        "orren-header",
+        variant === "embedded" && "orren-header-embedded",
+        className
+      )}
+    >
+      <div className="orren-header-left">
+        {onToggleSidebar && (
+          <button
+            type="button"
+            className="orren-icon-btn orren-mobile-only"
+            onClick={onToggleSidebar}
+            aria-label="Toggle sessions"
+          >
+            <Menu size={16} />
+          </button>
+        )}
+        <div className="orren-avatar orren-avatar-agent orren-avatar-sm">
+          {resolvedAgent.avatarUrl ? (
+            // eslint-disable-next-line @next/next/no-img-element
+            <img
+              src={resolvedAgent.avatarUrl}
+              alt={resolvedAgent.name}
+              className="orren-avatar-img"
+            />
+          ) : (
+            <Sparkles size={13} />
+          )}
+        </div>
+        <div className="orren-header-titles">
+          <div className="orren-header-name-row">
+            <span className="orren-header-name">{resolvedAgent.name}</span>
+            {badgesSlot}
+          </div>
+          {(!persistentMode ||
+            isWaitingApproval ||
+            isWaitingInput ||
+            isRunning) && (
+            <div className="orren-header-status">
+              <span
+                className={cn(
+                  "orren-status-dot",
+                  isWaitingApproval || isWaitingInput
+                    ? "orren-status-dot-waiting"
+                    : isRunning
+                      ? "orren-status-dot-running"
+                      : isArchived
+                        ? "orren-status-dot-archived"
+                        : undefined
+                )}
+              />
+              <span>{status ?? "Online"}</span>
+            </div>
+          )}
+        </div>
+      </div>
+
+      <div className="orren-header-right">{actions}</div>
+    </header>
+  );
+}

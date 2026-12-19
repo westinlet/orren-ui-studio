@@ -1,0 +1,193 @@
+"use client";
+
+import React, { useEffect, useState } from "react";
+import { CheckCircle2, ExternalLink, KeyRound, Loader2, Plug } from "lucide-react";
+import { useOrren } from "../../context/orren-provider";
+import type { OrrenMcpConnectPayload } from "../../types";
+import { cn } from "../../lib/utils";
+
+export interface OrrenMcpConnectCardProps {
+  payload: OrrenMcpConnectPayload;
+  isConnected?: boolean;
+  onConnected?: (serverName: string) => void;
+  className?: string;
+}
+
+export function OrrenMcpConnectCard({
+  payload,
+  isConnected = false,
+  onConnected,
+  className,
+}: OrrenMcpConnectCardProps) {
+  const { mode, refreshMcpConnectLink, refreshActiveSession } = useOrren();
+  const [authorizing, setAuthorizing] = useState(false);
+  const [justConnected, setJustConnected] = useState(false);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+
+  const connected = isConnected || justConnected;
+
+  useEffect(() => {
+    const onMessage = (event: MessageEvent) => {
+      const data = event.data as {
+        type?: string;
+        mcpServerId?: string;
+        serverName?: string;
+        error?: string;
+      } | null;
+      if (!data || typeof data !== "object") return;
+      if (
+        data.type === "orren:mcp_oauth_connected" &&
+        (data.mcpServerId === payload.mcpServerId ||
+          data.serverName === payload.serverName)
+      ) {
+        setAuthorizing(false);
+        setJustConnected(true);
+        setErrorMsg(null);
+        onConnected?.(payload.serverName);
+        void refreshActiveSession();
+      } else if (
+        data.type === "orren:mcp_oauth_error" &&
+        (data.mcpServerId === payload.mcpServerId ||
+          data.serverName === payload.serverName)
+      ) {
+        setAuthorizing(false);
+        setErrorMsg(data.error || "OAuth authorization failed.");
+      }
+    };
+    window.addEventListener("message", onMessage);
+    return () => window.removeEventListener("message", onMessage);
+  }, [
+    onConnected,
+    payload.mcpServerId,
+    payload.serverName,
+    refreshActiveSession,
+  ]);
+
+  const handleConnect = async () => {
+    setErrorMsg(null);
+
+    // Interactive preview demo
+    if (mode === "preview" || payload.connectUrl === "#sample-oauth-preview") {
+      setAuthorizing(true);
+      setTimeout(() => {
+        setAuthorizing(false);
+        setJustConnected(true);
+        onConnected?.(payload.serverName);
+      }, 900);
+      return;
+    }
+
+    setAuthorizing(true);
+    let targetUrl = payload.connectUrl;
+    const isExpired =
+      typeof payload.expiresAt === "number" &&
+      Date.now() >= payload.expiresAt - 5_000;
+
+    if (isExpired) {
+      try {
+        const refreshed = await refreshMcpConnectLink(payload.mcpServerId);
+        if (refreshed?.connectUrl) {
+          targetUrl = refreshed.connectUrl;
+        }
+      } catch (err) {
+        setAuthorizing(false);
+        setErrorMsg(
+          err instanceof Error
+            ? err.message
+            : "Failed to refresh OAuth connect link."
+        );
+        return;
+      }
+    }
+
+    const width = 560;
+    const height = 720;
+    const left = Math.max(
+      0,
+      Math.round((window.screenX || 0) + (window.outerWidth - width) / 2)
+    );
+    const top = Math.max(
+      0,
+      Math.round((window.screenY || 0) + (window.outerHeight - height) / 2)
+    );
+
+    const popup = window.open(
+      targetUrl,
+      "orren-mcp-oauth",
+      `width=${width},height=${height},left=${left},top=${top},resizable=yes,scrollbars=yes`
+    );
+
+    if (!popup) {
+      setAuthorizing(false);
+      window.open(targetUrl, "_blank", "noopener,noreferrer");
+      return;
+    }
+
+    const poll = setInterval(() => {
+      if (popup.closed) {
+        clearInterval(poll);
+        setAuthorizing(false);
+      }
+    }, 600);
+  };
+
+  return (
+    <div
+      className={cn(
+        "orren-mcp-card",
+        connected && "orren-mcp-card-connected",
+        className
+      )}
+    >
+      <div className="orren-mcp-card-top">
+        <div className="orren-mcp-card-icon">
+          {connected ? <CheckCircle2 size={15} /> : <Plug size={15} />}
+        </div>
+        <div className="orren-mcp-card-info">
+          <div className="orren-mcp-card-title">
+            <span>{payload.serverName}</span>
+            <span
+              className={cn(
+                "orren-mcp-pill",
+                connected && "orren-mcp-pill-connected"
+              )}
+            >
+              {connected ? "Connected" : "Authorization required"}
+            </span>
+          </div>
+          {payload.reason ? (
+            <div className="orren-mcp-card-desc">{payload.reason}</div>
+          ) : payload.description ? (
+            <div className="orren-mcp-card-desc">{payload.description}</div>
+          ) : null}
+        </div>
+      </div>
+
+      {errorMsg && <div className="orren-mcp-card-error">{errorMsg}</div>}
+
+      {!connected && (
+        <div className="orren-mcp-card-actions">
+          <button
+            type="button"
+            className="orren-primary-pill-btn"
+            disabled={authorizing}
+            onClick={() => void handleConnect()}
+          >
+            {authorizing ? (
+              <>
+                <Loader2 size={13} className="orren-spin" />
+                <span>Waiting for authorization…</span>
+              </>
+            ) : (
+              <>
+                <KeyRound size={13} />
+                <span>Connect {payload.serverName}</span>
+                <ExternalLink size={12} />
+              </>
+            )}
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}

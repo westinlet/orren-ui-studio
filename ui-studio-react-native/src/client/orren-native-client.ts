@@ -1,0 +1,987 @@
+import { createNativeAttestationProvider } from "../attestation/native-attestation";
+import type {
+  OrrenAgentInfo,
+  OrrenAttestationProvider,
+  OrrenFeedbackRating,
+  OrrenFeedbackRecord,
+  OrrenMessageQueueState,
+  OrrenPersistentAgentSummary,
+  OrrenPickedFile,
+  OrrenQueuedMessage,
+  OrrenRemoteEmbedConfigResponse,
+  OrrenSession,
+  OrrenStep,
+  OrrenStorageAdapter,
+  OrrenToolApprovalDecision,
+  OrrenToolApprovalRecord,
+  OrrenToolApprovalScope,
+  OrrenUploadedFile,
+  OrrenUserQuestionAnswerItem,
+  OrrenUserQuestionRecord,
+} from "../types";
+
+export interface OrrenClientTokenResult {
+  token: string;
+  expiresAt?: number;
+  requirePoP?: boolean;
+}
+
+export interface OrrenNativeClientOptions {
+  /** Base URL of the Orren Agent Gateway (e.g. https://gateway.orren.sh). Omit when using proxyUrl. */
+  gatewayUrl?: string;
+  /** Optional customer backend proxy base URL (e.g. https://api.myapp.com/orren). */
+  proxyUrl?: string;
+  /** Async callback returning a short-lived server-minted `orren_emb_...` token. Receives attested `mobileDeviceKeyId` when attestation is enabled. */
+  getClientToken?: (ctx?: {
+    mobileDeviceKeyId?: string;
+  }) => Promise<string | OrrenClientTokenResult>;
+  /** Direct bearer token (for local dev or pre-minted tokens). */
+  authToken?: string;
+  /** Saved Setup Public ID (`emb_...`) for remote config sync and/or Mobile App Attestation. */
+  embedId?: string;
+  /** Shortcut enabling standalone Mobile App Attestation mode for this Saved Setup ID. */
+  mobileEmbedId?: string;
+  /** Enable hardware attestation & per-request X-Orren-PoP even when using getClientToken. */
+  useMobileAttestation?: boolean;
+  /** Optional custom attestation provider (defaults to built-in Apple App Attest / Android Play Integrity native module). */
+  attestationProvider?: OrrenAttestationProvider;
+  /** Optional storage adapter (e.g. AsyncStorage) for caching attested device keyId across app launches. */
+  storage?: OrrenStorageAdapter;
+  /** Optional Android Google Cloud Project Number (auto-loaded from GET /v1/embed/configs/:publicId when omitted). */
+  androidCloudProjectNumber?: string;
+  agentId?: string;
+  environment?: string;
+  environmentId?: string;
+  branchId?: string;
+  versionId?: string;
+  userId?: string;
+  listSessionsAllAgents?: boolean;
+}
+
+export interface OrrenStreamEvent {
+  type: string;
+  delta?: string;
+  toolCallId?: string;
+  toolName?: string;
+  args?: Record<string, unknown>;
+  result?: string;
+  isError?: boolean;
+  message?: string;
+  content?: string;
+  runId?: string;
+  nextRunId?: string;
+  usage?: {
+    inputTokens?: number;
+    outputTokens?: number;
+    totalTokens?: number;
+  };
+  tokensBefore?: number;
+  tokensAfter?: number;
+  reason?: string;
+  status?: string;
+  approval?: OrrenToolApprovalRecord;
+  pendingApprovals?: OrrenToolApprovalRecord[];
+  approvalId?: string;
+  approvalStatus?: string;
+  question?: OrrenUserQuestionRecord;
+  pendingQuestions?: OrrenUserQuestionRecord[];
+  questionId?: string;
+  questionStatus?: string;
+  feedback?: OrrenFeedbackRecord;
+  queue?: OrrenMessageQueueState;
+  sessionId?: string;
+  title?: string;
+}
+
+function parseSseChunk(
+  chunk: string,
+  bufferRef: { value: string },
+  onEvent: (event: OrrenStreamEvent) => void
+) {
+  bufferRef.value += chunk;
+  const normalized = bufferRef.value.replace(/\r\n/g, "\n");
+  const blocks = normalized.split("\n\n");
+  bufferRef.value = blocks.pop() ?? "";
+  for (const block of blocks) {
+    const dataLines = block
+      .split("\n")
+      .filter((l) => l.startsWith("data:"))
+      .map((l) => l.slice(5).trim());
+    if (dataLines.length === 0) continue;
+    const raw = dataLines.join("\n");
+    if (!raw || raw === "[DONE]") continue;
+    try {
+      onEvent(JSON.parse(raw) as OrrenStreamEvent);
+    } catch {
+      // Ignore malformed SSE lines
+    }
+  }
+}
+
+export class OrrenNativeClient {
+  private opts: OrrenNativeClientOptions;
+  private cachedToken: string | null = null;
+  private cachedTokenExpiresAt = 0;
+  private tokenRequiresPoP = false;
+  private attestedKeyId: string | null = null;
+  private attestedDone = false;
+  private attestationProvider: OrrenAttestationProvider;
+  private remoteConfigCache: OrrenRemoteEmbedConfigResponse | null = null;
+  private pendingTokenPromise: Promise<string | null> | null = null;
+
+  constructor(opts: OrrenNativeClientOptions) {
+    this.opts = opts;
+    this.attestationProvider =
+      opts.attestationProvider ?? createNativeAttestationProvider(opts.storage);
+  }
+
+  public getBaseUrl(): string {
+    const raw = (this.opts.gatewayUrl || "").trim();
+    return raw.replace(/\/+$/, "");
+  }
+
+  public getApiBaseUrl(): string {
+    if (this.opts.proxyUrl) {
+      return this.opts.proxyUrl.trim().replace(/\/+$/, "");
+    }
+    const gw = this.getBaseUrl();
+    return gw ? `${gw}/v1` : "";
+  }
+
+  public getEmbedId(): string | undefined {
+    return this.opts.mobileEmbedId || this.opts.embedId;
+  }
+
+  public isMobileAttestationMode(): boolean {
+    return Boolean(this.opts.mobileEmbedId || this.opts.useMobileAttestation);
+  }
+
+  public async fetchRemoteEmbedConfig(
+    force = false
+  ): Promise<OrrenRemoteEmbedConfigResponse | null> {
+    const embedId = this.getEmbedId();
+    const apiBase = this.getApiBaseUrl();
+    if (!embedId || !apiBase) return null;
+    if (!force && this.remoteConfigCache) return this.remoteConfigCache;
+    const res = await fetch(
+      `${apiBase}/embed/configs/${encodeURIComponent(embedId)}`
+    );
+    if (!res.ok) {
+      const body = await res.json().catch(() => ({}));
+      throw new Error(
+        (body as { error?: string }).error ||
+          `Failed to load embed config (${res.status}).`
+      );
+    }
+    const data = (await res.json()) as OrrenRemoteEmbedConfigResponse;
+    this.remoteConfigCache = data;
+    return data;
+  }
+
+  /**
+   * Ensures this device has completed hardware attestation with the Gateway for `embedId`
+   * and returns its attested `keyId` (useful when passing `mobileDeviceKeyId` to your backend).
+   */
+  public async ensureAttestedDevice(): Promise<{
+    keyId: string;
+    token?: string;
+    expiresAt?: number;
+  }> {
+    const embedId = this.getEmbedId();
+    if (!embedId) {
+      throw new Error("embedId or mobileEmbedId is required for Mobile App Attestation.");
+    }
+    const base = this.getBaseUrl();
+    if (!base) {
+      throw new Error("gatewayUrl is required for Mobile App Attestation.");
+    }
+
+    const storageAttestedFlag = `orren_attested_ok_${embedId}`;
+    const keyInfo = await this.attestationProvider.ensureDeviceKey(embedId);
+    this.attestedKeyId = keyInfo.keyId;
+
+    const alreadyAttested =
+      this.attestedDone ||
+      (await this.opts.storage?.getItem(storageAttestedFlag)) === keyInfo.keyId;
+
+    if (alreadyAttested) {
+      this.attestedDone = true;
+      return { keyId: keyInfo.keyId };
+    }
+
+    const remoteCfg = await this.fetchRemoteEmbedConfig().catch(() => null);
+    const cloudProjectNumber =
+      this.opts.androidCloudProjectNumber ||
+      remoteCfg?.mobile?.androidCloudProjectNumber;
+
+    // 1. Request single-use challenge
+    const chalRes = await fetch(
+      `${base}/v1/embed/mobile/${encodeURIComponent(embedId)}/challenge`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          platform: this.attestationProvider.platform,
+          purpose: "attest",
+          keyId: keyInfo.keyId,
+        }),
+      }
+    );
+    if (!chalRes.ok) {
+      const errBody = await chalRes.json().catch(() => ({}));
+      throw new Error(
+        (errBody as { error?: string }).error ||
+          `Mobile attestation challenge failed (${chalRes.status}).`
+      );
+    }
+    const { challenge } = (await chalRes.json()) as { challenge: string };
+
+    // 2. Run native Apple App Attest or Android Play Integrity + Keystore signing
+    const proof = await this.attestationProvider.attest({
+      embedId,
+      keyId: keyInfo.keyId,
+      challenge,
+      jkt: keyInfo.jkt,
+      androidCloudProjectNumber: cloudProjectNumber,
+    });
+
+    // 3. Submit attestation to Gateway
+    const attRes = await fetch(
+      `${base}/v1/embed/mobile/${encodeURIComponent(embedId)}/attest`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          platform: this.attestationProvider.platform,
+          challenge,
+          keyId: keyInfo.keyId,
+          ...proof,
+        }),
+      }
+    );
+    if (!attRes.ok) {
+      const errBody = await attRes.json().catch(() => ({}));
+      throw new Error(
+        (errBody as { error?: string }).error ||
+          `Mobile attestation failed (${attRes.status}).`
+      );
+    }
+    const attData = (await attRes.json()) as {
+      token: string;
+      expiresAt: number;
+      keyId: string;
+      requirePoP?: boolean;
+    };
+
+    this.attestedDone = true;
+    await this.opts.storage?.setItem(storageAttestedFlag, keyInfo.keyId);
+    if (this.opts.mobileEmbedId && !this.opts.getClientToken) {
+      this.cachedToken = attData.token;
+      this.cachedTokenExpiresAt = attData.expiresAt;
+      this.tokenRequiresPoP = Boolean(attData.requirePoP ?? true);
+    }
+
+    return {
+      keyId: keyInfo.keyId,
+      token: attData.token,
+      expiresAt: attData.expiresAt,
+    };
+  }
+
+  private async refreshAttestedMobileToken(): Promise<string> {
+    const embedId = this.getEmbedId();
+    const base = this.getBaseUrl();
+    if (!embedId || !base) {
+      throw new Error("mobileEmbedId and gatewayUrl are required.");
+    }
+
+    const ensured = await this.ensureAttestedDevice();
+    if (
+      this.cachedToken &&
+      this.cachedTokenExpiresAt > Date.now() + 20_000
+    ) {
+      return this.cachedToken;
+    }
+
+    // Request assertion challenge for token refresh
+    const chalRes = await fetch(
+      `${base}/v1/embed/mobile/${encodeURIComponent(embedId)}/challenge`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          platform: this.attestationProvider.platform,
+          purpose: "assertion",
+          keyId: ensured.keyId,
+        }),
+      }
+    );
+    if (!chalRes.ok) {
+      const errBody = await chalRes.json().catch(() => ({}));
+      throw new Error(
+        (errBody as { error?: string }).error ||
+          `Mobile token challenge failed (${chalRes.status}).`
+      );
+    }
+    const { challenge } = (await chalRes.json()) as { challenge: string };
+
+    const assertion = await this.attestationProvider.signChallenge({
+      embedId,
+      keyId: ensured.keyId,
+      challenge,
+    });
+
+    const tokRes = await fetch(
+      `${base}/v1/embed/mobile/${encodeURIComponent(embedId)}/token`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          platform: this.attestationProvider.platform,
+          challenge,
+          keyId: ensured.keyId,
+          assertion,
+        }),
+      }
+    );
+    if (tokRes.status === 401) {
+      const errBody = (await tokRes.json().catch(() => ({}))) as {
+        code?: string;
+        error?: string;
+      };
+      if (errBody.code === "MOBILE_DEVICE_UNKNOWN") {
+        // Server doesn't recognize key (e.g. rotated or fresh DB); re-attest once
+        this.attestedDone = false;
+        await this.opts.storage?.removeItem?.(`orren_attested_ok_${embedId}`);
+        const reattested = await this.ensureAttestedDevice();
+        if (reattested.token) return reattested.token;
+      }
+      throw new Error(errBody.error || "Mobile device token refresh failed.");
+    }
+    if (!tokRes.ok) {
+      const errBody = await tokRes.json().catch(() => ({}));
+      throw new Error(
+        (errBody as { error?: string }).error ||
+          `Mobile token refresh failed (${tokRes.status}).`
+      );
+    }
+    const data = (await tokRes.json()) as {
+      token: string;
+      expiresAt: number;
+      requirePoP?: boolean;
+    };
+    this.cachedToken = data.token;
+    this.cachedTokenExpiresAt = data.expiresAt;
+    this.tokenRequiresPoP = Boolean(data.requirePoP ?? true);
+    return data.token;
+  }
+
+  public async resolveAccessToken(forceRefresh = false): Promise<string | null> {
+    if (this.opts.proxyUrl && !this.opts.getClientToken && !this.opts.authToken && !this.opts.mobileEmbedId) {
+      return null;
+    }
+    if (this.opts.authToken) {
+      return this.opts.authToken;
+    }
+    if (
+      !forceRefresh &&
+      this.cachedToken &&
+      this.cachedTokenExpiresAt > Date.now() + 25_000
+    ) {
+      return this.cachedToken;
+    }
+    if (this.pendingTokenPromise) {
+      return this.pendingTokenPromise;
+    }
+
+    const work = (async () => {
+      if (this.opts.getClientToken) {
+        let mobileDeviceKeyId: string | undefined;
+        if (this.opts.useMobileAttestation && this.getEmbedId()) {
+          const attested = await this.ensureAttestedDevice();
+          mobileDeviceKeyId = attested.keyId;
+        }
+        const res = await this.opts.getClientToken({ mobileDeviceKeyId });
+        if (typeof res === "string") {
+          this.cachedToken = res;
+          this.cachedTokenExpiresAt = Date.now() + 240_000;
+          this.tokenRequiresPoP = Boolean(mobileDeviceKeyId);
+        } else {
+          this.cachedToken = res.token;
+          this.cachedTokenExpiresAt = res.expiresAt ?? Date.now() + 240_000;
+          this.tokenRequiresPoP = Boolean(
+            res.requirePoP ?? Boolean(mobileDeviceKeyId)
+          );
+        }
+        return this.cachedToken;
+      }
+
+      if (this.opts.mobileEmbedId) {
+        return await this.refreshAttestedMobileToken();
+      }
+      return null;
+    })();
+
+    this.pendingTokenPromise = work;
+    try {
+      return await work;
+    } finally {
+      this.pendingTokenPromise = null;
+    }
+  }
+
+  public async buildRequestHeaders(
+    method: string,
+    pathWithQuery: string,
+    extraHeaders?: Record<string, string>,
+    forceRefreshToken = false
+  ): Promise<Record<string, string>> {
+    const headers: Record<string, string> = { ...(extraHeaders ?? {}) };
+    const token = await this.resolveAccessToken(forceRefreshToken);
+    if (token) {
+      headers.Authorization = `Bearer ${token}`;
+      if (this.tokenRequiresPoP) {
+        const embedId = this.getEmbedId();
+        const keyId = this.attestedKeyId;
+        if (!embedId || !keyId) {
+          throw new Error(
+            "Token requires X-Orren-PoP but no attested device key is available."
+          );
+        }
+        const cleanPath = pathWithQuery.split("?")[0];
+        const gatewayPathname = cleanPath.startsWith("/v1/")
+          ? cleanPath
+          : `/v1${cleanPath.startsWith("/") ? cleanPath : `/${cleanPath}`}`;
+        headers["X-Orren-PoP"] = await this.attestationProvider.createPoPHeader({
+          embedId,
+          keyId,
+          method,
+          pathname: gatewayPathname,
+          accessToken: token,
+        });
+      }
+    }
+    return headers;
+  }
+
+  private async requestJson<T>(
+    method: string,
+    path: string,
+    body?: unknown
+  ): Promise<T> {
+    const apiBase = this.getApiBaseUrl();
+    const url = `${apiBase}${path}`;
+    const execute = async (forceRefresh: boolean) => {
+      const headers = await this.buildRequestHeaders(
+        method,
+        path,
+        body !== undefined ? { "Content-Type": "application/json" } : undefined,
+        forceRefresh
+      );
+      return fetch(url, {
+        method,
+        headers,
+        body: body !== undefined ? JSON.stringify(body) : undefined,
+      });
+    };
+
+    let res = await execute(false);
+    if (res.status === 401 && !this.opts.authToken && !this.opts.proxyUrl) {
+      res = await execute(true);
+    }
+
+    if (!res.ok) {
+      const errData = (await res.json().catch(() => ({}))) as {
+        error?: string;
+      };
+      throw new Error(errData.error || `Request failed (${res.status})`);
+    }
+    return (await res.json()) as T;
+  }
+
+  /**
+   * Streams SSE events using XMLHttpRequest progressive responseText reading
+   * (works reliably in React Native Hermes/JSC on both iOS and Android without polyfills),
+   * with automatic fetch ReadableStream fallback when XMLHttpRequest is unavailable.
+   */
+  public async streamSse(
+    method: string,
+    path: string,
+    body: unknown | undefined,
+    onEvent: (event: OrrenStreamEvent) => void,
+    signal?: AbortSignal
+  ): Promise<void> {
+    const apiBase = this.getApiBaseUrl();
+    const url = `${apiBase}${path}`;
+    const headers = await this.buildRequestHeaders(method, path, {
+      Accept: "text/event-stream",
+      ...(body !== undefined ? { "Content-Type": "application/json" } : {}),
+    });
+
+    if (typeof XMLHttpRequest !== "undefined") {
+      await new Promise<void>((resolve, reject) => {
+        const xhr = new XMLHttpRequest();
+        const bufferRef = { value: "" };
+        let lastIndex = 0;
+
+        const onAbort = () => {
+          try {
+            xhr.abort();
+          } catch {
+            // ignore
+          }
+          resolve();
+        };
+        if (signal) {
+          if (signal.aborted) {
+            resolve();
+            return;
+          }
+          signal.addEventListener("abort", onAbort, { once: true });
+        }
+
+        const cleanup = () => {
+          signal?.removeEventListener("abort", onAbort);
+        };
+
+        xhr.open(method, url, true);
+        for (const [k, v] of Object.entries(headers)) {
+          xhr.setRequestHeader(k, v);
+        }
+
+        const flushDelta = () => {
+          const text = xhr.responseText || "";
+          if (text.length > lastIndex) {
+            const delta = text.slice(lastIndex);
+            lastIndex = text.length;
+            parseSseChunk(delta, bufferRef, onEvent);
+          }
+        };
+
+        xhr.onprogress = flushDelta;
+        xhr.onreadystatechange = () => {
+          if (xhr.readyState === 3 || xhr.readyState === 4) {
+            flushDelta();
+          }
+        };
+        xhr.onload = () => {
+          flushDelta();
+          cleanup();
+          if (xhr.status >= 200 && xhr.status < 300) {
+            resolve();
+          } else {
+            let msg = `Stream request failed (${xhr.status})`;
+            try {
+              const parsed = JSON.parse(xhr.responseText) as { error?: string };
+              if (parsed.error) msg = parsed.error;
+            } catch {
+              // ignore
+            }
+            reject(new Error(msg));
+          }
+        };
+        xhr.onerror = () => {
+          cleanup();
+          reject(new Error("Network error while streaming response."));
+        };
+        xhr.onabort = () => {
+          cleanup();
+          resolve();
+        };
+
+        xhr.send(body !== undefined ? JSON.stringify(body) : null);
+      });
+      return;
+    }
+
+    // Fallback: fetch ReadableStream
+    const res = await fetch(url, {
+      method,
+      headers,
+      body: body !== undefined ? JSON.stringify(body) : undefined,
+      signal,
+    });
+    if (!res.ok) {
+      const errData = (await res.json().catch(() => ({}))) as { error?: string };
+      throw new Error(errData.error || `Stream failed (${res.status})`);
+    }
+    const reader = res.body?.getReader();
+    if (!reader) return;
+    const decoder = new TextDecoder();
+    const bufferRef = { value: "" };
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      parseSseChunk(decoder.decode(value, { stream: true }), bufferRef, onEvent);
+    }
+  }
+
+  // ---- Agents ----
+  public async listAgents(): Promise<OrrenAgentInfo[]> {
+    const res = await this.requestJson<{ agents: OrrenAgentInfo[] }>(
+      "GET",
+      "/agents"
+    );
+    return res.agents ?? [];
+  }
+
+  // ---- Sessions ----
+  public async listSessions(params?: {
+    agentId?: string;
+    search?: string;
+    archiveFilter?: "active" | "archived" | "all";
+    limit?: number;
+  }): Promise<OrrenSession[]> {
+    const q = new URLSearchParams();
+    if (params?.agentId && !this.opts.listSessionsAllAgents) {
+      q.set("agentId", params.agentId);
+    }
+    if (params?.search?.trim()) q.set("q", params.search.trim());
+    if (params?.archiveFilter) {
+      const archivedParam =
+        params.archiveFilter === "active"
+          ? "false"
+          : params.archiveFilter === "archived"
+            ? "true"
+            : "all";
+      q.set("archived", archivedParam);
+    }
+    if (params?.limit) q.set("limit", String(params.limit));
+    const qs = q.toString();
+    const res = await this.requestJson<{ sessions: OrrenSession[] }>(
+      "GET",
+      `/sessions${qs ? `?${qs}` : ""}`
+    );
+    return res.sessions ?? [];
+  }
+
+  public async createSession(params?: {
+    agentId?: string;
+    title?: string;
+  }): Promise<OrrenSession> {
+    const res = await this.requestJson<{ session: OrrenSession }>(
+      "POST",
+      "/sessions",
+      {
+        ...(params?.agentId || this.opts.agentId
+          ? { agentId: params?.agentId || this.opts.agentId }
+          : {}),
+        ...(this.opts.environment ? { environment: this.opts.environment } : {}),
+        ...(this.opts.environmentId
+          ? { environmentId: this.opts.environmentId }
+          : {}),
+        ...(this.opts.branchId ? { branchId: this.opts.branchId } : {}),
+        ...(this.opts.versionId ? { versionId: this.opts.versionId } : {}),
+        ...(this.opts.userId ? { userId: this.opts.userId } : {}),
+        ...(params?.title ? { title: params.title } : {}),
+      }
+    );
+    return res.session;
+  }
+
+  public async getSession(sessionId: string): Promise<{
+    session: OrrenSession;
+    steps: OrrenStep[];
+    pendingApprovals?: OrrenToolApprovalRecord[];
+    pendingQuestions?: OrrenUserQuestionRecord[];
+    queue?: OrrenMessageQueueState;
+  }> {
+    return this.requestJson(
+      "GET",
+      `/sessions/${encodeURIComponent(sessionId)}`
+    );
+  }
+
+  public async switchSessionAgent(
+    sessionId: string,
+    agentId: string
+  ): Promise<{ session: OrrenSession }> {
+    return this.requestJson(
+      "PATCH",
+      `/sessions/${encodeURIComponent(sessionId)}/agent`,
+      { agentId }
+    );
+  }
+
+  public async archiveSession(sessionId: string): Promise<void> {
+    await this.requestJson(
+      "POST",
+      `/sessions/${encodeURIComponent(sessionId)}/archive`
+    );
+  }
+
+  public async unarchiveSession(sessionId: string): Promise<void> {
+    await this.requestJson(
+      "POST",
+      `/sessions/${encodeURIComponent(sessionId)}/unarchive`
+    );
+  }
+
+  // ---- Messaging, Streaming, Mid-Run Controls ----
+  public async sendMessageStream(
+    sessionId: string,
+    content: string,
+    onEvent: (event: OrrenStreamEvent) => void,
+    options?: { fileIds?: string[]; agentId?: string; signal?: AbortSignal }
+  ): Promise<void> {
+    await this.streamSse(
+      "POST",
+      `/sessions/${encodeURIComponent(sessionId)}/messages`,
+      {
+        content,
+        stream: true,
+        ...(options?.fileIds && options.fileIds.length > 0
+          ? { fileIds: options.fileIds }
+          : {}),
+        ...(options?.agentId ? { agentId: options.agentId } : {}),
+      },
+      onEvent,
+      options?.signal
+    );
+  }
+
+  public async attachRunEventsStream(
+    sessionId: string,
+    runId: string,
+    onEvent: (event: OrrenStreamEvent) => void,
+    signal?: AbortSignal
+  ): Promise<void> {
+    await this.streamSse(
+      "GET",
+      `/sessions/${encodeURIComponent(sessionId)}/runs/${encodeURIComponent(runId)}/events`,
+      undefined,
+      onEvent,
+      signal
+    );
+  }
+
+  public async steerSession(sessionId: string, content: string): Promise<void> {
+    await this.requestJson(
+      "POST",
+      `/sessions/${encodeURIComponent(sessionId)}/steer`,
+      { content }
+    );
+  }
+
+  public async cancelRun(sessionId: string): Promise<void> {
+    await this.requestJson(
+      "POST",
+      `/sessions/${encodeURIComponent(sessionId)}/cancel`
+    );
+  }
+
+  // ---- Message Queue ----
+  public async enqueueMessage(
+    sessionId: string,
+    content: string,
+    fileIds?: string[]
+  ): Promise<{ queue: OrrenMessageQueueState; item: OrrenQueuedMessage }> {
+    return this.requestJson(
+      "POST",
+      `/sessions/${encodeURIComponent(sessionId)}/queue`,
+      {
+        content,
+        ...(fileIds && fileIds.length > 0 ? { fileIds } : {}),
+      }
+    );
+  }
+
+  public async updateQueuedMessage(
+    sessionId: string,
+    itemId: string,
+    content: string
+  ): Promise<{ queue: OrrenMessageQueueState }> {
+    return this.requestJson(
+      "PATCH",
+      `/sessions/${encodeURIComponent(sessionId)}/queue/${encodeURIComponent(itemId)}`,
+      { content }
+    );
+  }
+
+  public async deleteQueuedMessage(
+    sessionId: string,
+    itemId: string
+  ): Promise<{ queue: OrrenMessageQueueState }> {
+    return this.requestJson(
+      "DELETE",
+      `/sessions/${encodeURIComponent(sessionId)}/queue/${encodeURIComponent(itemId)}`
+    );
+  }
+
+  public async reorderQueue(
+    sessionId: string,
+    itemIds: string[]
+  ): Promise<{ queue: OrrenMessageQueueState }> {
+    return this.requestJson(
+      "POST",
+      `/sessions/${encodeURIComponent(sessionId)}/queue/reorder`,
+      { itemIds }
+    );
+  }
+
+  public async setQueuePaused(
+    sessionId: string,
+    paused: boolean
+  ): Promise<{ queue: OrrenMessageQueueState }> {
+    return this.requestJson(
+      "POST",
+      `/sessions/${encodeURIComponent(sessionId)}/queue/${paused ? "pause" : "resume"}`
+    );
+  }
+
+  public async clearQueue(
+    sessionId: string
+  ): Promise<{ queue: OrrenMessageQueueState }> {
+    return this.requestJson(
+      "DELETE",
+      `/sessions/${encodeURIComponent(sessionId)}/queue`
+    );
+  }
+
+  public async sendQueuedMessageNow(
+    sessionId: string,
+    itemId: string
+  ): Promise<{ queue: OrrenMessageQueueState }> {
+    return this.requestJson(
+      "POST",
+      `/sessions/${encodeURIComponent(sessionId)}/queue/${encodeURIComponent(itemId)}/send-now`
+    );
+  }
+
+  // ---- Approvals, Questions & Feedback ----
+  public async resolveToolApproval(
+    sessionId: string,
+    approvalId: string,
+    decision: OrrenToolApprovalDecision,
+    scope: OrrenToolApprovalScope = "once",
+    reason?: string
+  ): Promise<void> {
+    await this.requestJson(
+      "POST",
+      `/sessions/${encodeURIComponent(sessionId)}/approvals/${encodeURIComponent(approvalId)}`,
+      { decision, scope, ...(reason ? { reason } : {}) }
+    );
+  }
+
+  public async answerUserQuestion(
+    sessionId: string,
+    questionId: string,
+    answers: OrrenUserQuestionAnswerItem[]
+  ): Promise<void> {
+    await this.requestJson(
+      "POST",
+      `/sessions/${encodeURIComponent(sessionId)}/questions/${encodeURIComponent(questionId)}`,
+      { action: "answer", answers }
+    );
+  }
+
+  public async submitFeedback(
+    sessionId: string,
+    params: {
+      rating: OrrenFeedbackRating;
+      stepId?: string;
+      comment?: string;
+    }
+  ): Promise<{ feedback: OrrenFeedbackRecord }> {
+    return this.requestJson(
+      "POST",
+      `/sessions/${encodeURIComponent(sessionId)}/feedback`,
+      {
+        scope: params.stepId ? "message" : "session",
+        rating: params.rating,
+        ...(params.stepId ? { stepId: params.stepId } : {}),
+        ...(params.comment ? { comment: params.comment } : {}),
+        source: "user_inline",
+      }
+    );
+  }
+
+  // ---- Files ----
+  public async listSessionFiles(
+    sessionId: string
+  ): Promise<OrrenUploadedFile[]> {
+    const res = await this.requestJson<{ files: OrrenUploadedFile[] }>(
+      "GET",
+      `/sessions/${encodeURIComponent(sessionId)}/files`
+    );
+    return res.files ?? [];
+  }
+
+  public async uploadFile(
+    sessionId: string,
+    file: OrrenPickedFile
+  ): Promise<OrrenUploadedFile> {
+    const mimeType = file.type || "application/octet-stream";
+    const fileRes = await fetch(file.uri);
+    const blob = await fileRes.blob();
+    const sizeBytes = file.size ?? blob.size;
+
+    const init = await this.requestJson<{
+      uploadUrl: string;
+      uploadToken: string;
+    }>("POST", `/sessions/${encodeURIComponent(sessionId)}/files/upload-url`, {
+      filename: file.name,
+      mimeType,
+      sizeBytes,
+    });
+
+    const uploadRes = await fetch(init.uploadUrl, {
+      method: "POST",
+      headers: { "Content-Type": mimeType },
+      body: blob,
+    });
+    if (!uploadRes.ok) {
+      throw new Error(`File upload failed (${uploadRes.status})`);
+    }
+    const uploadJson = (await uploadRes.json().catch(() => ({}))) as {
+      storageId?: string;
+    };
+
+    const completed = await this.requestJson<{ file: OrrenUploadedFile }>(
+      "POST",
+      `/sessions/${encodeURIComponent(sessionId)}/files/complete`,
+      {
+        uploadToken: init.uploadToken,
+        storageId: uploadJson.storageId,
+        filename: file.name,
+        mimeType,
+        sizeBytes,
+      }
+    );
+    return completed.file;
+  }
+
+  public async deleteSessionFile(
+    sessionId: string,
+    fileId: string
+  ): Promise<void> {
+    await this.requestJson(
+      "DELETE",
+      `/sessions/${encodeURIComponent(sessionId)}/files/${encodeURIComponent(fileId)}`
+    );
+  }
+
+  public getFileDownloadPath(sessionId: string, fileId: string): string {
+    return `/sessions/${encodeURIComponent(sessionId)}/files/${encodeURIComponent(fileId)}/download`;
+  }
+
+  public async getAuthenticatedImageSource(
+    sessionId: string,
+    fileId: string
+  ): Promise<{ uri: string; headers: Record<string, string> }> {
+    const path = this.getFileDownloadPath(sessionId, fileId);
+    const headers = await this.buildRequestHeaders("GET", path);
+    return {
+      uri: `${this.getApiBaseUrl()}${path}`,
+      headers,
+    };
+  }
+
+  // ---- Persistent Agents ----
+  public async listPersistentAgents(): Promise<OrrenPersistentAgentSummary[]> {
+    const res = await this.requestJson<{
+      agents: OrrenPersistentAgentSummary[];
+    }>("GET", "/persistent/agents");
+    return res.agents ?? [];
+  }
+}

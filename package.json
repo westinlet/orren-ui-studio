@@ -1,0 +1,19 @@
+{
+  "name": "orren-ui-studio-monorepo",
+  "private": true,
+  "license": "MIT",
+  "scripts": {
+    "build": "pnpm --filter @orren/ui-studio build && pnpm --filter @orren/ui-studio-react-native build",
+    "build:web": "pnpm --filter @orren/ui-studio build",
+    "build:react-native": "pnpm --filter @orren/ui-studio-react-native build",
+    "typecheck": "pnpm --filter @orren/ui-studio typecheck && pnpm --filter @orren/ui-studio-react-native typecheck"
+  },
+  "devDependencies": {
+    "@types/react": "^19.0.0",
+    "@types/react-dom": "^19.0.0",
+    "esbuild": "^0.28.2",
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0",
+    "typescript": "^5.8.0"
+  }
+}

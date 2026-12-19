@@ -1,0 +1,5286 @@
+/* @orren/ui-studio — Scoped CSS variables & component stylesheet */
+
+.orren-ui {
+  --orren-bg: #ffffff;
+  --orren-surface: #f8fafc;
+  --orren-border: #e2e8f0;
+  --orren-primary: #635bff;
+  --orren-primary-fg: #ffffff;
+  --orren-text: #0f172a;
+  --orren-muted: #64748b;
+  --orren-user-bubble-bg: #635bff;
+  --orren-user-bubble-fg: #ffffff;
+  --orren-agent-bubble-bg: #f1f5f9;
+  --orren-agent-bubble-fg: #0f172a;
+  --orren-tool-bg: #f8fafc;
+  --orren-radius: 14px;
+  --orren-font: ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+
+  font-family: var(--orren-font);
+  color: var(--orren-text);
+  box-sizing: border-box;
+  line-height: 1.5;
+  font-size: 14px;
+  width: 100%;
+  height: 100%;
+  -webkit-font-smoothing: antialiased;
+}
+
+.orren-ui *,
+.orren-ui *::before,
+.orren-ui *::after {
+  box-sizing: border-box;
+}
+
+.orren-ui button {
+  font-family: inherit;
+  cursor: pointer;
+}
+
+.orren-ui .orren-sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+.orren-ui .orren-truncate {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+@keyframes orren-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.orren-ui .orren-spin {
+  animation: orren-spin 0.9s linear infinite;
+}
+
+@keyframes orren-bounce-dot {
+  0%, 80%, 100% {
+    opacity: 0.3;
+    transform: translateY(0);
+  }
+  40% {
+    opacity: 1;
+    transform: translateY(-2px);
+  }
+}
+
+/* Workspace (SessionList + ChatPanel) */
+.orren-ui .orren-workspace {
+  display: flex;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  background: var(--orren-bg);
+  border: 1px solid var(--orren-border);
+  border-radius: var(--orren-radius);
+  overflow: hidden;
+  position: relative;
+}
+
+.orren-ui .orren-workspace-sidebar {
+  width: 264px;
+  flex-shrink: 0;
+  border-right: 1px solid var(--orren-border);
+  background: var(--orren-surface);
+  display: flex;
+  flex-direction: column;
+}
+
+.orren-ui .orren-workspace-main {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+
+.orren-ui .orren-persistent-workspace-nosidebar {
+  border: none;
+  border-radius: 0;
+}
+
+.orren-ui .orren-workspace-main > .orren-chat-panel {
+  border: none;
+  border-radius: 0;
+}
+
+.orren-ui .orren-mobile-only,
+.orren-ui .orren-mobile-sidebar-close,
+.orren-ui .orren-mobile-backdrop {
+  display: none;
+}
+
+@media (max-width: 720px) {
+  .orren-ui .orren-mobile-only {
+    display: inline-flex;
+  }
+  .orren-ui .orren-workspace-sidebar {
+    position: absolute;
+    inset: 0 auto 0 0;
+    z-index: 20;
+    transform: translateX(-100%);
+    transition: transform 0.2s ease;
+    box-shadow: 0 12px 32px rgba(0, 0, 0, 0.2);
+  }
+  .orren-ui .orren-workspace-sidebar.orren-workspace-sidebar-open {
+    transform: translateX(0);
+  }
+  .orren-ui .orren-mobile-sidebar-close {
+    display: flex;
+    justify-content: flex-end;
+    padding: 8px 10px 0;
+  }
+  .orren-ui .orren-mobile-backdrop {
+    display: block;
+    position: absolute;
+    inset: 0;
+    z-index: 15;
+    background: rgba(0, 0, 0, 0.35);
+  }
+}
+
+/* Chat Panel */
+.orren-ui .orren-chat-panel {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  background: var(--orren-bg);
+  border: 1px solid var(--orren-border);
+  border-radius: var(--orren-radius);
+  overflow: hidden;
+}
+
+/* Header */
+.orren-ui .orren-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 16px;
+  background: var(--orren-surface);
+  border-bottom: 1px solid var(--orren-border);
+  flex-shrink: 0;
+}
+
+.orren-ui .orren-header-left {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.orren-ui .orren-header-titles {
+  min-width: 0;
+}
+
+.orren-ui .orren-header-name {
+  font-weight: 600;
+  font-size: 14px;
+  color: var(--orren-text);
+  line-height: 1.25;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.orren-ui .orren-header-status {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11.5px;
+  color: var(--orren-muted);
+}
+
+.orren-ui .orren-status-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 9999px;
+  background: #22c55e;
+}
+
+.orren-ui .orren-status-dot-running {
+  background: var(--orren-primary);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--orren-primary) 25%, transparent);
+}
+
+.orren-ui .orren-header-right {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+/* Buttons */
+.orren-ui .orren-icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border-radius: calc(var(--orren-radius) * 0.55);
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--orren-muted);
+  transition: background 0.15s, color 0.15s;
+}
+
+.orren-ui .orren-icon-btn:hover {
+  background: color-mix(in srgb, var(--orren-border) 50%, transparent);
+  color: var(--orren-text);
+}
+
+.orren-ui .orren-subtle-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 10px;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--orren-text);
+  background: var(--orren-bg);
+  border: 1px solid var(--orren-border);
+  border-radius: calc(var(--orren-radius) * 0.6);
+  transition: border-color 0.15s, background 0.15s;
+}
+
+.orren-ui .orren-subtle-btn:hover {
+  border-color: var(--orren-primary);
+}
+
+.orren-ui .orren-primary-pill-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 5px 10px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--orren-primary-fg);
+  background: var(--orren-primary);
+  border: none;
+  border-radius: calc(var(--orren-radius) * 0.6);
+  transition: opacity 0.15s;
+}
+
+.orren-ui .orren-primary-pill-btn:hover {
+  opacity: 0.9;
+}
+
+/* Session List */
+.orren-ui .orren-session-list {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  width: 100%;
+  background: var(--orren-surface);
+  color: var(--orren-text);
+}
+
+.orren-ui .orren-session-list-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 12px 12px 10px;
+}
+
+.orren-ui .orren-session-list-title {
+  font-weight: 600;
+  font-size: 13px;
+  letter-spacing: -0.01em;
+}
+
+.orren-ui .orren-search-wrap {
+  position: relative;
+  padding: 0 12px 10px;
+}
+
+.orren-ui .orren-search-icon {
+  position: absolute;
+  left: 22px;
+  top: 10px;
+  color: var(--orren-muted);
+  pointer-events: none;
+}
+
+.orren-ui .orren-search-input {
+  width: 100%;
+  padding: 7px 10px 7px 30px;
+  font-size: 12.5px;
+  background: var(--orren-bg);
+  color: var(--orren-text);
+  border: 1px solid var(--orren-border);
+  border-radius: calc(var(--orren-radius) * 0.6);
+  outline: none;
+}
+
+.orren-ui .orren-search-input:focus {
+  border-color: var(--orren-primary);
+}
+
+.orren-ui .orren-session-items {
+  flex: 1;
+  overflow-y: auto;
+  padding: 0 8px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.orren-ui .orren-session-item {
+  width: 100%;
+  text-align: left;
+  padding: 9px 10px;
+  border-radius: calc(var(--orren-radius) * 0.65);
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--orren-text);
+  transition: background 0.14s, border-color 0.14s;
+}
+
+.orren-ui .orren-session-item:hover {
+  background: color-mix(in srgb, var(--orren-border) 35%, transparent);
+}
+
+.orren-ui .orren-session-item-active {
+  background: var(--orren-bg);
+  border-color: var(--orren-border);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.04);
+}
+
+.orren-ui .orren-session-item-row {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-width: 0;
+}
+
+.orren-ui .orren-session-avatar {
+  width: 26px;
+  height: 26px;
+  border-radius: 9999px;
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 10px;
+  font-weight: 600;
+  background: color-mix(in srgb, var(--orren-primary) 16%, var(--orren-bg));
+  color: var(--orren-primary);
+  border: 1px solid color-mix(in srgb, var(--orren-primary) 28%, var(--orren-border));
+  overflow: hidden;
+}
+
+.orren-ui .orren-session-item-content {
+  flex: 1;
+  min-width: 0;
+}
+
+.orren-ui .orren-session-item-title {
+  font-size: 13px;
+  font-weight: 500;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.orren-ui .orren-session-item-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-top: 3px;
+  font-size: 11px;
+  color: var(--orren-muted);
+}
+
+.orren-ui .orren-running-tag {
+  color: var(--orren-primary);
+  font-weight: 600;
+}
+
+.orren-ui .orren-empty-sessions {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 36px 12px;
+  color: var(--orren-muted);
+  font-size: 12.5px;
+}
+
+.orren-ui .orren-empty-sessions-compact {
+  padding: 12px 8px;
+}
+
+.orren-ui .orren-session-group {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.orren-ui .orren-session-group + .orren-session-group {
+  margin-top: 8px;
+}
+
+.orren-ui .orren-session-group-label {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 8px 3px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  color: var(--orren-muted);
+  user-select: none;
+}
+
+.orren-ui .orren-session-list-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-top: 8px;
+  padding-top: 6px;
+  border-top: 1px solid color-mix(in srgb, var(--orren-border) 65%, transparent);
+}
+
+.orren-ui .orren-session-list-action-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  width: 100%;
+  padding: 6px 10px;
+  border-radius: calc(var(--orren-radius) * 0.55);
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--orren-muted);
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background-color 0.12s, color 0.12s, border-color 0.12s;
+}
+
+.orren-ui .orren-session-list-action-btn:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--orren-border) 45%, transparent);
+  color: var(--orren-text);
+}
+
+.orren-ui .orren-session-list-action-btn:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+.orren-ui .orren-session-archived-section {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--orren-border);
+}
+
+.orren-ui .orren-session-archived-label {
+  margin-bottom: 2px;
+}
+
+/* Message List */
+.orren-ui .orren-message-list {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 0;
+  background: var(--orren-bg);
+  display: flex;
+  flex-direction: column;
+}
+
+.orren-ui .orren-timeline {
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+  max-width: 48rem;
+  width: 100%;
+  margin: 0 auto;
+}
+
+.orren-ui .orren-center-state {
+  margin: auto;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--orren-muted);
+  font-size: 13px;
+  padding: 24px;
+}
+
+.orren-ui .orren-center-sm {
+  padding: 16px;
+  font-size: 12px;
+}
+
+/* Welcome Screen */
+.orren-ui .orren-welcome {
+  margin: auto;
+  max-width: 440px;
+  text-align: center;
+  padding: 28px 16px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+
+.orren-ui .orren-welcome-icon {
+  width: 46px;
+  height: 46px;
+  border-radius: calc(var(--orren-radius) * 0.9);
+  background: color-mix(in srgb, var(--orren-primary) 12%, transparent);
+  color: var(--orren-primary);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  margin-bottom: 14px;
+  overflow: hidden;
+}
+
+.orren-ui .orren-welcome-title {
+  margin: 0;
+  font-size: 18px;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  color: var(--orren-text);
+}
+
+.orren-ui .orren-welcome-subtitle {
+  margin: 6px 0 0;
+  font-size: 13.5px;
+  color: var(--orren-muted);
+}
+
+.orren-ui .orren-starters {
+  margin-top: 20px;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+  width: 100%;
+}
+
+.orren-ui .orren-starter-btn {
+  text-align: left;
+  padding: 8px 12px;
+  font-size: 12.5px;
+  color: var(--orren-text);
+  background: var(--orren-surface);
+  border: 1px solid var(--orren-border);
+  border-radius: calc(var(--orren-radius) * 0.7);
+  transition: border-color 0.15s, background 0.15s;
+}
+
+.orren-ui .orren-starter-btn:hover {
+  border-color: var(--orren-primary);
+  background: color-mix(in srgb, var(--orren-primary) 6%, var(--orren-surface));
+}
+
+/* Error & Compaction */
+.orren-ui .orren-error-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 9px 12px;
+  margin-bottom: 14px;
+  border-radius: calc(var(--orren-radius) * 0.65);
+  background: rgba(239, 68, 68, 0.1);
+  border: 1px solid rgba(239, 68, 68, 0.35);
+  color: #ef4444;
+  font-size: 12.5px;
+}
+
+.orren-ui .orren-error-left {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.orren-ui .orren-compaction-card {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  align-self: center;
+  padding: 4px 10px;
+  border-radius: 9999px;
+  background: var(--orren-surface);
+  border: 1px solid var(--orren-border);
+  color: var(--orren-muted);
+  font-size: 11.5px;
+}
+
+.orren-ui .orren-system-event {
+  align-self: center;
+  font-size: 11.5px;
+  color: var(--orren-muted);
+  padding: 2px 8px;
+}
+
+/* Messages */
+.orren-ui .orren-msg-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  width: 100%;
+}
+
+.orren-ui .orren-msg-row-user.orren-msg-style-bubble {
+  flex-direction: row-reverse;
+}
+
+.orren-ui .orren-avatar {
+  width: 30px;
+  height: 30px;
+  border-radius: 9999px;
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 11px;
+  font-weight: 600;
+  overflow: hidden;
+}
+
+.orren-ui .orren-avatar-sm {
+  width: 28px;
+  height: 28px;
+}
+
+.orren-ui .orren-avatar-user {
+  background: color-mix(in srgb, var(--orren-primary) 16%, var(--orren-surface));
+  color: var(--orren-primary);
+  border: 1px solid var(--orren-border);
+}
+
+.orren-ui .orren-avatar-agent {
+  background: var(--orren-primary);
+  color: var(--orren-primary-fg);
+}
+
+.orren-ui .orren-avatar-img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.orren-ui .orren-msg-column {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  flex: 1;
+  max-width: 100%;
+}
+
+.orren-ui .orren-msg-column-user-bubble {
+  align-items: flex-end;
+}
+
+.orren-ui .orren-msg-meta {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 4px;
+  font-size: 11.5px;
+}
+
+.orren-ui .orren-msg-meta-right {
+  justify-content: flex-end;
+}
+
+.orren-ui .orren-msg-sender {
+  font-weight: 600;
+  color: var(--orren-text);
+}
+
+.orren-ui .orren-msg-time {
+  color: var(--orren-muted);
+  font-size: 11px;
+}
+
+.orren-ui .orren-steer-pill {
+  font-size: 10px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  padding: 1px 6px;
+  border-radius: 9999px;
+  background: color-mix(in srgb, var(--orren-primary) 15%, transparent);
+  color: var(--orren-primary);
+}
+
+.orren-ui .orren-msg-surface {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-width: 100%;
+}
+
+.orren-ui .orren-bubble-user {
+  background: var(--orren-user-bubble-bg);
+  color: var(--orren-user-bubble-fg);
+  padding: 10px 14px;
+  border-radius: var(--orren-radius);
+  max-width: 82%;
+}
+
+.orren-ui .orren-bubble-agent {
+  background: var(--orren-agent-bubble-bg);
+  color: var(--orren-agent-bubble-fg);
+  padding: 11px 14px;
+  border-radius: var(--orren-radius);
+  border: 1px solid var(--orren-border);
+  max-width: 90%;
+}
+
+.orren-ui .orren-flat-surface {
+  background: transparent;
+  padding: 2px 0;
+  color: var(--orren-text);
+}
+
+.orren-ui .orren-user-text {
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.orren-ui .orren-msg-footer {
+  margin-top: 5px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+/* Token Badge */
+.orren-ui .orren-token-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 7px;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  color: var(--orren-muted);
+  background: var(--orren-surface);
+  border: 1px solid var(--orren-border);
+  border-radius: 9999px;
+}
+
+/* Reasoning */
+.orren-ui .orren-reasoning {
+  border: 1px solid var(--orren-border);
+  background: var(--orren-tool-bg);
+  border-radius: calc(var(--orren-radius) * 0.65);
+  overflow: hidden;
+  color: var(--orren-text);
+}
+
+.orren-ui .orren-reasoning-toggle {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 7px 10px;
+  background: transparent;
+  border: none;
+  color: var(--orren-muted);
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.orren-ui .orren-reasoning-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.orren-ui .orren-reasoning-body {
+  padding: 0 10px 9px;
+  font-size: 12.5px;
+  color: var(--orren-muted);
+  white-space: pre-wrap;
+  border-top: 1px solid color-mix(in srgb, var(--orren-border) 60%, transparent);
+  padding-top: 8px;
+}
+
+/* Tool Calls */
+.orren-ui .orren-tools-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.orren-ui .orren-tool-card {
+  border: 1px solid var(--orren-border);
+  background: var(--orren-tool-bg);
+  border-radius: calc(var(--orren-radius) * 0.65);
+  overflow: hidden;
+  color: var(--orren-text);
+}
+
+.orren-ui .orren-tool-card-error {
+  border-color: rgba(239, 68, 68, 0.45);
+}
+
+.orren-ui .orren-tool-header {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 10px;
+  border: none;
+  background: transparent;
+  color: var(--orren-text);
+  font-size: 12px;
+}
+
+.orren-ui .orren-tool-left,
+.orren-ui .orren-tool-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.orren-ui .orren-tool-name {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 11.5px;
+  font-weight: 500;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.orren-ui .orren-tool-status {
+  font-size: 11px;
+  color: var(--orren-muted);
+}
+
+.orren-ui .orren-tool-icon-ok {
+  color: #16a34a;
+}
+
+.orren-ui .orren-tool-icon-error {
+  color: #ef4444;
+}
+
+.orren-ui .orren-tool-icon-primary {
+  color: var(--orren-primary);
+}
+
+.orren-ui .orren-muted-icon {
+  color: var(--orren-muted);
+}
+
+.orren-ui .orren-tool-details {
+  border-top: 1px solid var(--orren-border);
+  padding: 8px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.orren-ui .orren-tool-label {
+  font-size: 10.5px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--orren-muted);
+  margin-bottom: 4px;
+}
+
+.orren-ui .orren-tool-pre {
+  margin: 0;
+  padding: 8px;
+  border-radius: 6px;
+  background: var(--orren-bg);
+  border: 1px solid var(--orren-border);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 11.5px;
+  overflow-x: auto;
+  max-height: 180px;
+}
+
+/* Markdown */
+.orren-ui .orren-md {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  word-break: break-word;
+}
+
+.orren-ui .orren-md-p {
+  margin: 0;
+  white-space: pre-wrap;
+}
+
+.orren-ui .orren-md-heading {
+  font-weight: 600;
+  letter-spacing: -0.015em;
+  margin-top: 4px;
+}
+
+.orren-ui .orren-md-h1 { font-size: 17px; }
+.orren-ui .orren-md-h2 { font-size: 15.5px; }
+.orren-ui .orren-md-h3 { font-size: 14px; }
+.orren-ui .orren-md-h4 { font-size: 13px; color: var(--orren-muted); }
+
+.orren-ui .orren-md-ul,
+.orren-ui .orren-md-ol {
+  margin: 0;
+  padding-left: 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.orren-ui .orren-md-hr {
+  border: none;
+  border-top: 1px solid var(--orren-border);
+  margin: 6px 0;
+  width: 100%;
+}
+
+.orren-ui .orren-md-del {
+  opacity: 0.72;
+  text-decoration: line-through;
+}
+
+.orren-ui .orren-math-inline {
+  font-family: "STIX Two Math", "Cambria Math", Georgia, "Times New Roman", serif;
+  font-size: 1.04em;
+  line-height: 1.3;
+}
+
+.orren-ui .orren-math-block {
+  font-family: "STIX Two Math", "Cambria Math", Georgia, "Times New Roman", serif;
+  font-size: 1.08em;
+  line-height: 1.5;
+  text-align: center;
+  padding: 10px 14px;
+  overflow-x: auto;
+  border-radius: calc(var(--orren-radius) * 0.55);
+  background: color-mix(in srgb, var(--orren-tool-bg) 55%, transparent);
+}
+
+.orren-ui .orren-math-frac {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  vertical-align: middle;
+  margin: 0 2px;
+  font-size: 0.88em;
+  line-height: 1.15;
+}
+
+.orren-ui .orren-math-num {
+  padding: 0 3px 1px;
+  border-bottom: 1px solid currentColor;
+}
+
+.orren-ui .orren-math-den {
+  padding: 1px 3px 0;
+}
+
+.orren-ui .orren-math-sqrt {
+  display: inline-flex;
+  align-items: baseline;
+}
+
+.orren-ui .orren-math-root-idx {
+  font-size: 0.65em;
+  margin-right: -2px;
+}
+
+.orren-ui .orren-math-radicand {
+  border-top: 1px solid currentColor;
+  padding: 0 2px;
+}
+
+.orren-ui .orren-math-rm,
+.orren-ui .orren-math-op {
+  font-family: var(--orren-font);
+  font-style: normal;
+}
+
+.orren-ui .orren-math-op {
+  margin-right: 0.18em;
+}
+
+.orren-ui .orren-math-script {
+  font-size: 0.74em;
+  line-height: 0;
+}
+
+.orren-ui .orren-md-img {
+  max-width: 100%;
+  height: auto;
+  border-radius: calc(var(--orren-radius) * 0.6);
+  border: 1px solid var(--orren-border);
+}
+
+.orren-ui .orren-md-table-wrap {
+  width: 100%;
+  max-width: 100%;
+  overflow-x: auto;
+  border: 1px solid var(--orren-border);
+  border-radius: calc(var(--orren-radius) * 0.6);
+  background: var(--orren-surface);
+}
+
+.orren-ui .orren-md-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12.5px;
+  line-height: 1.5;
+  font-variant-numeric: tabular-nums;
+}
+
+.orren-ui .orren-md-table th,
+.orren-ui .orren-md-table td {
+  padding: 7px 11px;
+  text-align: left;
+  border-bottom: 1px solid var(--orren-border);
+  vertical-align: top;
+}
+
+.orren-ui .orren-md-table thead th {
+  font-weight: 600;
+  background: color-mix(in srgb, var(--orren-tool-bg) 75%, transparent);
+  white-space: nowrap;
+}
+
+.orren-ui .orren-md-table tbody tr:last-child td {
+  border-bottom: none;
+}
+
+.orren-ui .orren-md-table tbody tr:hover td {
+  background: color-mix(in srgb, var(--orren-tool-bg) 40%, transparent);
+}
+
+.orren-ui .orren-md-task-list {
+  list-style: none;
+  padding-left: 2px;
+}
+
+.orren-ui .orren-md-task-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 7px;
+  list-style: none;
+}
+
+.orren-ui .orren-md-task-box {
+  margin-top: 3px;
+  accent-color: var(--orren-primary);
+  pointer-events: none;
+  flex-shrink: 0;
+}
+
+.orren-ui .orren-md-task-done {
+  opacity: 0.7;
+  text-decoration: line-through;
+}
+
+.orren-ui .orren-md-quote {
+  margin: 0;
+  padding: 4px 12px;
+  border-left: 3px solid var(--orren-primary);
+  color: var(--orren-muted);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+/* Keep rich markdown legible inside colored user bubbles */
+.orren-ui .orren-bubble-user .orren-md-user {
+  color: inherit;
+}
+
+.orren-ui .orren-bubble-user .orren-md-user .orren-md-h4 {
+  color: inherit;
+  opacity: 0.9;
+}
+
+.orren-ui .orren-bubble-user .orren-md-user .orren-link {
+  color: inherit;
+  text-decoration: underline;
+}
+
+.orren-ui .orren-bubble-user .orren-md-user .orren-inline-code {
+  background: rgba(255, 255, 255, 0.18);
+  color: inherit;
+}
+
+.orren-ui .orren-bubble-user .orren-md-user .orren-md-hr {
+  border-top-color: currentColor;
+  opacity: 0.3;
+}
+
+.orren-ui .orren-bubble-user .orren-md-user .orren-md-quote {
+  border-left-color: currentColor;
+  color: inherit;
+  opacity: 0.88;
+}
+
+.orren-ui .orren-bubble-user .orren-md-user .orren-md-table-wrap {
+  background: rgba(0, 0, 0, 0.12);
+  border-color: rgba(255, 255, 255, 0.25);
+}
+
+.orren-ui .orren-bubble-user .orren-md-user .orren-md-table th,
+.orren-ui .orren-bubble-user .orren-md-user .orren-md-table td {
+  border-bottom-color: rgba(255, 255, 255, 0.2);
+}
+
+.orren-ui .orren-bubble-user .orren-md-user .orren-md-table thead th {
+  background: rgba(255, 255, 255, 0.12);
+}
+
+.orren-ui .orren-bubble-user .orren-md-user .orren-code-block {
+  background: rgba(0, 0, 0, 0.22);
+  border-color: rgba(255, 255, 255, 0.22);
+  color: inherit;
+}
+
+.orren-ui .orren-bubble-user .orren-md-user .orren-code-header {
+  border-bottom-color: rgba(255, 255, 255, 0.18);
+  color: inherit;
+  opacity: 0.85;
+}
+
+.orren-ui .orren-bubble-user .orren-md-user .orren-math-block {
+  background: rgba(0, 0, 0, 0.16);
+}
+
+.orren-ui .orren-inline-code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 12px;
+  padding: 1.5px 5px;
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--orren-border) 55%, transparent);
+}
+
+.orren-ui .orren-link {
+  color: var(--orren-primary);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.orren-ui .orren-code-block {
+  border: 1px solid var(--orren-border);
+  border-radius: calc(var(--orren-radius) * 0.6);
+  overflow: hidden;
+  background: var(--orren-surface);
+}
+
+.orren-ui .orren-code-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 5px 10px;
+  border-bottom: 1px solid var(--orren-border);
+  font-size: 11px;
+  color: var(--orren-muted);
+}
+
+.orren-ui .orren-code-copy {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  border: none;
+  background: transparent;
+  color: var(--orren-muted);
+  font-size: 11px;
+}
+
+.orren-ui .orren-code-copy:hover {
+  color: var(--orren-text);
+}
+
+.orren-ui .orren-code-pre {
+  margin: 0;
+  padding: 10px 12px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 12px;
+  overflow-x: auto;
+}
+
+/* Typing dots */
+.orren-ui .orren-typing-dots {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 6px 2px;
+}
+
+.orren-ui .orren-typing-dots span {
+  width: 6px;
+  height: 6px;
+  border-radius: 9999px;
+  background: var(--orren-muted);
+  animation: orren-bounce-dot 1.2s infinite ease-in-out;
+}
+
+.orren-ui .orren-typing-dots span:nth-child(2) {
+  animation-delay: 0.15s;
+}
+
+.orren-ui .orren-typing-dots span:nth-child(3) {
+  animation-delay: 0.3s;
+}
+
+/* Attachments */
+.orren-ui .orren-attachments-row,
+.orren-ui .orren-composer-attachments {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.orren-ui .orren-composer-attachments {
+  max-width: 48rem;
+  margin: 0 auto 8px;
+}
+
+.orren-ui .orren-attachment-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  max-width: 220px;
+  padding: 3px 8px;
+  font-size: 11.5px;
+  border-radius: 9999px;
+  background: var(--orren-surface);
+  color: var(--orren-text);
+  border: 1px solid var(--orren-border);
+}
+
+.orren-ui .orren-attachment-remove {
+  display: inline-flex;
+  align-items: center;
+  border: none;
+  background: transparent;
+  color: var(--orren-muted);
+  padding: 0;
+}
+
+/* Composer */
+.orren-ui .orren-composer-wrap {
+  padding: 12px 14px;
+  background: var(--orren-bg);
+  border-top: 1px solid var(--orren-border);
+  flex-shrink: 0;
+}
+
+.orren-ui .orren-composer-box {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px 16px 12px;
+  background: var(--orren-surface);
+  border: 1px solid var(--orren-border);
+  border-radius: calc(var(--orren-radius) * 1.5);
+  box-shadow: 0 9px 32px #152e2610;
+  transition: border-color 0.15s, box-shadow 0.15s;
+}
+
+.orren-ui .orren-composer-box:focus-within {
+  border-color: var(--orren-primary);
+  box-shadow: 0 9px 32px #152e2610, 0 0 0 2px color-mix(in srgb, var(--orren-primary) 14%, transparent);
+}
+
+.orren-ui .orren-composer-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.orren-ui .orren-composer-tool-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 34px;
+  border-radius: 999px;
+  border: none;
+  background: transparent;
+  color: var(--orren-muted);
+  flex-shrink: 0;
+  transition: background-color 0.12s, color 0.12s;
+}
+
+.orren-ui .orren-composer-tool-btn:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--orren-border) 50%, transparent);
+  color: var(--orren-text);
+}
+
+.orren-ui .orren-composer-tool-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.orren-ui .orren-composer-textarea {
+  width: 100%;
+  min-width: 0;
+  min-height: 28px;
+  max-height: 140px;
+  resize: none;
+  border: none;
+  background: transparent;
+  color: var(--orren-text);
+  font-family: inherit;
+  font-size: 15px;
+  line-height: 1.45;
+  padding: 2px 0;
+  outline: none;
+}
+
+.orren-ui .orren-composer-textarea::placeholder {
+  color: var(--orren-muted);
+}
+
+.orren-ui .orren-composer-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-inline-start: auto;
+  flex-shrink: 0;
+}
+
+.orren-ui .orren-send-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 36px;
+  padding: 0 15px;
+  border-radius: 999px;
+  border: none;
+  background: var(--orren-primary);
+  color: var(--orren-primary-fg);
+  font-family: inherit;
+  font-size: 13.5px;
+  font-weight: 600;
+  white-space: nowrap;
+  transition: filter 0.15s, opacity 0.15s, transform 0.12s;
+}
+
+.orren-ui .orren-send-btn:hover:not(:disabled) {
+  filter: brightness(1.09);
+}
+
+.orren-ui .orren-send-btn:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.orren-ui .orren-send-split-wrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+}
+
+.orren-ui .orren-send-split {
+  display: inline-flex;
+  align-items: stretch;
+  height: 36px;
+  border-radius: 999px;
+  background: var(--orren-primary);
+  color: var(--orren-primary-fg);
+  overflow: hidden;
+}
+
+.orren-ui .orren-send-split-main {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 12px 0 14px;
+  border: none;
+  background: transparent;
+  color: inherit;
+  font-family: inherit;
+  font-size: 13.5px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: opacity 0.15s;
+}
+
+.orren-ui .orren-send-split-main:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.1);
+}
+
+.orren-ui .orren-send-split-main:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.orren-ui .orren-send-split-toggle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  padding-right: 2px;
+  border: none;
+  border-left: 1px solid rgba(255, 255, 255, 0.22);
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+  transition: background 0.12s;
+}
+
+.orren-ui .orren-send-split-toggle:hover {
+  background: rgba(255, 255, 255, 0.14);
+}
+
+.orren-ui .orren-send-menu {
+  position: absolute;
+  right: 0;
+  bottom: calc(100% + 6px);
+  min-width: 170px;
+  padding: 4px;
+  border-radius: var(--orren-radius);
+  border: 1px solid var(--orren-border);
+  background: var(--orren-surface);
+  color: var(--orren-text);
+  box-shadow: 0 10px 26px rgba(0, 0, 0, 0.16);
+  z-index: 30;
+}
+
+.orren-ui .orren-send-menu-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  width: 100%;
+  padding: 6px 8px;
+  border: none;
+  border-radius: calc(var(--orren-radius) * 0.55);
+  background: transparent;
+  color: var(--orren-text);
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background 0.12s;
+}
+
+.orren-ui .orren-send-menu-item:hover:not(:disabled) {
+  background: var(--orren-tool-bg);
+}
+
+.orren-ui .orren-send-menu-item:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.orren-ui .orren-send-menu-item-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.orren-ui .orren-send-menu-kbd {
+  font-family: inherit;
+  font-size: 10.5px;
+  font-weight: 600;
+  padding: 1px 5px;
+  border-radius: 4px;
+  border: 1px solid var(--orren-border);
+  background: var(--orren-bg);
+  color: var(--orren-muted);
+}
+
+.orren-ui .orren-stop-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 36px;
+  height: 36px;
+  border-radius: 999px;
+  border: 1px solid rgba(239, 68, 68, 0.4);
+  background: rgba(239, 68, 68, 0.12);
+  color: #ef4444;
+}
+
+/* Powered By */
+.orren-ui .orren-powered-by {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  padding: 5px 10px;
+  font-size: 11px;
+  color: var(--orren-muted);
+  background: var(--orren-surface);
+  border-top: 1px solid var(--orren-border);
+  flex-shrink: 0;
+}
+
+.orren-ui .orren-powered-by-link {
+  font-weight: 600;
+  color: var(--orren-text);
+  text-decoration: none;
+}
+
+.orren-ui .orren-powered-by-link:hover {
+  text-decoration: underline;
+}
+
+/* Floating Widget */
+.orren-ui .orren-widget-anchor {
+  position: fixed;
+  right: 20px;
+  bottom: 20px;
+  z-index: 50;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 12px;
+  pointer-events: none;
+}
+
+.orren-ui .orren-widget-anchor.orren-widget-contained {
+  position: relative;
+  right: auto;
+  bottom: auto;
+  width: 100%;
+  height: 100%;
+  justify-content: flex-end;
+  padding: 16px;
+}
+
+.orren-ui .orren-widget-popover,
+.orren-ui .orren-widget-launcher {
+  pointer-events: auto;
+}
+
+.orren-ui .orren-widget-popover {
+  width: min(var(--orren-widget-width, 448px), calc(100vw - 32px));
+  height: min(var(--orren-widget-height, 596px), calc(100dvh - 96px));
+  box-shadow: 0 20px 50px rgba(0, 0, 0, 0.22);
+  border-radius: var(--orren-radius);
+}
+
+.orren-ui .orren-widget-contained .orren-widget-popover {
+  width: min(var(--orren-widget-width, 448px), 100%);
+  height: min(var(--orren-widget-height, 596px), calc(100% - 58px));
+}
+
+.orren-ui .orren-widget-panel {
+  min-height: 0;
+  height: 100%;
+}
+
+.orren-ui .orren-widget-launcher {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  height: 46px;
+  padding: 0 18px;
+  border-radius: 9999px;
+  border: none;
+  background: var(--orren-primary);
+  color: var(--orren-primary-fg);
+  font-size: 13.5px;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+  box-shadow: 0 10px 26px color-mix(in srgb, var(--orren-primary) 35%, rgba(0, 0, 0, 0.2));
+  transition: transform 0.15s ease, opacity 0.15s ease;
+}
+
+.orren-ui .orren-widget-launcher:hover {
+  transform: translateY(-1px);
+  opacity: 0.95;
+}
+
+/* Clickable image chips & thumbnail grids */
+.orren-ui .orren-attachment-chip-clickable {
+  cursor: pointer;
+  transition: border-color 0.14s ease, background-color 0.14s ease, opacity 0.14s ease;
+}
+
+.orren-ui .orren-attachment-chip-clickable:hover {
+  border-color: var(--orren-primary);
+  opacity: 0.92;
+}
+
+.orren-ui .orren-attachment-chip-trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  border: none;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  padding: 0;
+  cursor: pointer;
+}
+
+.orren-ui .orren-attachment-chip-trigger:hover {
+  text-decoration: underline;
+}
+
+.orren-ui .orren-image-thumbs-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+
+.orren-ui .orren-image-thumb-wrap {
+  position: relative;
+  width: 96px;
+  height: 96px;
+  border-radius: calc(var(--orren-radius) * 0.75);
+  overflow: hidden;
+  border: 1px solid var(--orren-border);
+  background: var(--orren-surface);
+  flex-shrink: 0;
+}
+
+.orren-ui .orren-image-thumb-wrap-single {
+  width: 220px;
+  height: 152px;
+}
+
+.orren-ui .orren-image-thumb-wrap-sm {
+  width: 60px;
+  height: 60px;
+  border-radius: calc(var(--orren-radius) * 0.6);
+}
+
+.orren-ui .orren-image-thumb-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  cursor: zoom-in;
+  color: var(--orren-muted);
+}
+
+.orren-ui .orren-image-thumb-img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  transition: transform 0.18s ease;
+}
+
+.orren-ui .orren-image-thumb-btn:hover .orren-image-thumb-img {
+  transform: scale(1.04);
+}
+
+.orren-ui .orren-image-thumb-loading,
+.orren-ui .orren-image-thumb-fallback {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  width: 100%;
+  height: 100%;
+  padding: 6px;
+  font-size: 10px;
+  color: var(--orren-muted);
+}
+
+.orren-ui .orren-image-thumb-remove {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  width: 20px;
+  height: 20px;
+  border-radius: 9999px;
+  border: 1px solid rgba(255, 255, 255, 0.25);
+  background: rgba(10, 14, 20, 0.78);
+  color: #ffffff;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  cursor: pointer;
+}
+
+.orren-ui .orren-image-thumb-remove:hover {
+  background: rgba(10, 14, 20, 0.95);
+}
+
+/* Full-Viewport Image Gallery Lightbox */
+.orren-ui .orren-gallery-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 10000;
+  display: flex;
+  flex-direction: column;
+  background: rgba(6, 10, 16, 0.92);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  color: #f4f7fa;
+  padding: 12px 16px 16px;
+  box-sizing: border-box;
+}
+
+.orren-ui .orren-gallery-topbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 40px;
+  flex-shrink: 0;
+}
+
+.orren-ui .orren-gallery-meta {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.orren-ui .orren-gallery-filename {
+  font-size: 13px;
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.orren-ui .orren-gallery-counter {
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  padding: 2px 8px;
+  border-radius: 9999px;
+  background: rgba(255, 255, 255, 0.12);
+  color: rgba(255, 255, 255, 0.85);
+  flex-shrink: 0;
+}
+
+.orren-ui .orren-gallery-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.orren-ui .orren-gallery-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 36px;
+  height: 36px;
+  border-radius: 9999px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: rgba(255, 255, 255, 0.08);
+  color: #ffffff;
+  cursor: pointer;
+  transition: background-color 0.15s ease;
+}
+
+.orren-ui .orren-gallery-btn:hover {
+  background: rgba(255, 255, 255, 0.18);
+}
+
+.orren-ui .orren-gallery-stage {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 8px 44px;
+}
+
+.orren-ui .orren-gallery-frame {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  max-width: 100%;
+  max-height: 100%;
+}
+
+.orren-ui .orren-gallery-img {
+  max-width: min(92vw, 1180px);
+  max-height: 76dvh;
+  object-fit: contain;
+  border-radius: 10px;
+  box-shadow: 0 24px 70px rgba(0, 0, 0, 0.55);
+  user-select: none;
+}
+
+.orren-ui .orren-gallery-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  color: rgba(255, 255, 255, 0.7);
+}
+
+.orren-ui .orren-gallery-nav {
+  position: absolute;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 40px;
+  height: 40px;
+  border-radius: 9999px;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  background: rgba(15, 20, 28, 0.72);
+  color: #ffffff;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: background-color 0.15s ease;
+}
+
+.orren-ui .orren-gallery-nav:hover {
+  background: rgba(255, 255, 255, 0.22);
+}
+
+.orren-ui .orren-gallery-nav-prev {
+  left: 4px;
+}
+
+.orren-ui .orren-gallery-nav-next {
+  right: 4px;
+}
+
+.orren-ui .orren-gallery-strip {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding-top: 10px;
+  overflow-x: auto;
+  flex-shrink: 0;
+}
+
+.orren-ui .orren-gallery-strip-item {
+  width: 48px;
+  height: 48px;
+  border-radius: 8px;
+  overflow: hidden;
+  padding: 0;
+  border: 2px solid transparent;
+  background: rgba(255, 255, 255, 0.08);
+  color: rgba(255, 255, 255, 0.7);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  opacity: 0.6;
+  flex-shrink: 0;
+  transition: opacity 0.14s ease, border-color 0.14s ease;
+}
+
+.orren-ui .orren-gallery-strip-item:hover {
+  opacity: 0.9;
+}
+
+.orren-ui .orren-gallery-strip-item-active {
+  border-color: #ffffff;
+  opacity: 1;
+}
+
+.orren-ui .orren-gallery-strip-item img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+@media (max-width: 640px) {
+  .orren-ui .orren-gallery-stage {
+    padding: 8px 6px;
+  }
+
+  .orren-ui .orren-gallery-nav {
+    width: 34px;
+    height: 34px;
+  }
+}
+
+/* Header name + badges & session header slot */
+.orren-ui .orren-header-name-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.orren-ui .orren-session-header-slot {
+  border-bottom: 1px solid var(--orren-border);
+}
+
+.orren-ui .orren-session-custom-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  margin-top: 4px;
+}
+
+/* Workspace split (AgentList + SessionList) */
+.orren-ui .orren-workspace-agents-section {
+  max-height: 40%;
+  border-bottom: 1px solid var(--orren-border);
+  overflow-y: auto;
+  flex-shrink: 0;
+}
+
+.orren-ui .orren-workspace-sessions-section {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+/* Agent List */
+.orren-ui .orren-agent-list {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  height: 100%;
+  background: var(--orren-surface);
+  color: var(--orren-text);
+}
+
+.orren-ui .orren-agent-item {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  text-align: left;
+  padding: 8px 9px;
+  border-radius: calc(var(--orren-radius) * 0.65);
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--orren-text);
+  transition: background 0.14s, border-color 0.14s;
+}
+
+.orren-ui .orren-agent-item:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--orren-border) 35%, transparent);
+}
+
+.orren-ui .orren-agent-item:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.orren-ui .orren-agent-item-active {
+  background: var(--orren-bg);
+  border-color: var(--orren-primary);
+}
+
+.orren-ui .orren-agent-item-body {
+  flex: 1;
+  min-width: 0;
+}
+
+.orren-ui .orren-agent-item-name {
+  font-size: 12.5px;
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.orren-ui .orren-agent-item-sub {
+  font-size: 11px;
+  color: var(--orren-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.orren-ui .orren-agent-item-check {
+  color: var(--orren-primary);
+  flex-shrink: 0;
+}
+
+/* Composer @ Agent Picker */
+.orren-ui .orren-composer-relative {
+  position: relative;
+  max-width: 48rem;
+  margin-inline: auto;
+}
+
+.orren-ui .orren-composer-dragging .orren-composer-box {
+  border-color: var(--orren-primary);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--orren-primary) 22%, transparent);
+}
+
+.orren-ui .orren-composer-agent-face {
+  display: inline-grid;
+  flex: none;
+  place-items: center;
+  overflow: hidden;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  color: var(--orren-primary);
+  background: color-mix(in srgb, var(--orren-primary) 15%, var(--orren-surface));
+}
+
+.orren-ui .orren-composer-agent-face > img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.orren-ui .orren-composer-agent-face > svg {
+  width: 58%;
+  height: 58%;
+}
+
+.orren-ui .orren-at-trigger-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 34px;
+  max-width: min(100%, 240px);
+  padding: 4px 11px 4px 5px;
+  border-radius: 999px;
+  border: 1px solid var(--orren-border);
+  background: var(--orren-tool-bg);
+  color: var(--orren-text);
+  font-family: inherit;
+  font-size: 13.5px;
+  font-weight: 600;
+  flex-shrink: 0;
+  transition: border-color 0.15s, background 0.15s, color 0.15s;
+}
+
+.orren-ui .orren-at-trigger-btn:not(:has(.orren-composer-agent-face)) {
+  padding-left: 11px;
+}
+
+.orren-ui .orren-at-trigger-chevron {
+  flex: none;
+  color: var(--orren-muted);
+}
+
+.orren-ui .orren-at-trigger-btn:hover:not(:disabled),
+.orren-ui .orren-at-trigger-active {
+  border-color: var(--orren-primary);
+}
+
+.orren-ui .orren-at-trigger-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.orren-ui .orren-at-trigger-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.orren-ui .orren-at-popover {
+  position: absolute;
+  left: 0;
+  bottom: calc(100% + 8px);
+  z-index: 40;
+  width: min(300px, 100%);
+  background: var(--orren-surface);
+  border: 1px solid var(--orren-border);
+  border-radius: calc(var(--orren-radius) * 0.85);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.18);
+  overflow: hidden;
+}
+
+.orren-ui .orren-at-popover-header {
+  padding: 7px 10px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--orren-muted);
+  background: color-mix(in srgb, var(--orren-tool-bg) 55%, var(--orren-surface));
+  border-bottom: 1px solid var(--orren-border);
+}
+
+.orren-ui .orren-at-popover-list {
+  max-height: 220px;
+  overflow-y: auto;
+  padding: 4px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.orren-ui .orren-at-option {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 8px;
+  border-radius: calc(var(--orren-radius) * 0.55);
+  border: none;
+  background: transparent;
+  color: var(--orren-text);
+  text-align: left;
+}
+
+.orren-ui .orren-at-option:hover,
+.orren-ui .orren-at-option-active {
+  background: color-mix(in srgb, var(--orren-primary) 10%, var(--orren-surface));
+}
+
+.orren-ui .orren-at-option-icon {
+  color: var(--orren-primary);
+  flex-shrink: 0;
+}
+
+.orren-ui .orren-at-option-text {
+  flex: 1;
+  min-width: 0;
+}
+
+.orren-ui .orren-at-option-name {
+  font-size: 12.5px;
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.orren-ui .orren-at-option-sub {
+  font-size: 11px;
+  color: var(--orren-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.orren-ui .orren-at-empty {
+  padding: 12px;
+  text-align: center;
+  font-size: 12px;
+  color: var(--orren-muted);
+}
+
+/* Built-In Styleable MCP OAuth Connect Card */
+.orren-ui .orren-mcp-card {
+  border: 1px solid color-mix(in srgb, var(--orren-primary) 35%, var(--orren-border));
+  background: var(--orren-tool-bg);
+  border-radius: calc(var(--orren-radius) * 0.8);
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  color: var(--orren-text);
+}
+
+.orren-ui .orren-mcp-card-connected {
+  border-color: rgba(22, 163, 74, 0.4);
+}
+
+.orren-ui .orren-mcp-card-top {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+}
+
+.orren-ui .orren-mcp-card-icon {
+  width: 30px;
+  height: 30px;
+  border-radius: calc(var(--orren-radius) * 0.6);
+  background: color-mix(in srgb, var(--orren-primary) 14%, transparent);
+  color: var(--orren-primary);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.orren-ui .orren-mcp-card-connected .orren-mcp-card-icon {
+  background: rgba(22, 163, 74, 0.14);
+  color: #16a34a;
+}
+
+.orren-ui .orren-mcp-card-info {
+  flex: 1;
+  min-width: 0;
+}
+
+.orren-ui .orren-mcp-card-title {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.orren-ui .orren-mcp-pill {
+  font-size: 10.5px;
+  font-weight: 500;
+  padding: 1.5px 7px;
+  border-radius: 9999px;
+  background: color-mix(in srgb, var(--orren-primary) 14%, transparent);
+  color: var(--orren-primary);
+}
+
+.orren-ui .orren-mcp-pill-connected {
+  background: rgba(22, 163, 74, 0.14);
+  color: #16a34a;
+}
+
+.orren-ui .orren-mcp-card-desc {
+  margin-top: 3px;
+  font-size: 12px;
+  color: var(--orren-muted);
+  line-height: 1.45;
+}
+
+.orren-ui .orren-mcp-card-error {
+  font-size: 11.5px;
+  color: #ef4444;
+}
+
+.orren-ui .orren-mcp-card-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+/* Session Files Popover */
+.orren-ui .orren-files-anchor {
+  position: relative;
+}
+
+.orren-ui .orren-files-popover {
+  position: absolute;
+  right: 0;
+  top: calc(100% + 6px);
+  z-index: 50;
+  width: 280px;
+  background: var(--orren-surface);
+  border: 1px solid var(--orren-border);
+  border-radius: calc(var(--orren-radius) * 0.85);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.18);
+  overflow: hidden;
+}
+
+.orren-ui .orren-files-panel {
+  display: flex;
+  flex-direction: column;
+}
+
+.orren-ui .orren-files-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 9px 11px;
+  background: color-mix(in srgb, var(--orren-tool-bg) 55%, var(--orren-surface));
+  border-bottom: 1px solid var(--orren-border);
+}
+
+.orren-ui .orren-files-title {
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.orren-ui .orren-files-empty {
+  padding: 16px 12px;
+  text-align: center;
+  font-size: 12px;
+  color: var(--orren-muted);
+}
+
+.orren-ui .orren-files-list {
+  max-height: 240px;
+  overflow-y: auto;
+  padding: 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.orren-ui .orren-file-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px;
+  border-radius: calc(var(--orren-radius) * 0.55);
+  background: var(--orren-surface);
+  border: 1px solid var(--orren-border);
+}
+
+.orren-ui .orren-file-meta {
+  flex: 1;
+  min-width: 0;
+}
+
+.orren-ui .orren-file-name {
+  font-size: 12px;
+  font-weight: 500;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.orren-ui .orren-file-size {
+  font-size: 10.5px;
+  color: var(--orren-muted);
+}
+
+.orren-ui .orren-file-actions {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+/* Session Archiving */
+.orren-ui .orren-status-dot-archived {
+  background: #d97706;
+}
+
+.orren-ui .orren-archive-tabs {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 4px;
+  padding: 0 12px 10px;
+}
+
+.orren-ui .orren-archive-tab {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  padding: 5px 8px;
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--orren-muted);
+  background: var(--orren-bg);
+  border: 1px solid var(--orren-border);
+  border-radius: calc(var(--orren-radius) * 0.55);
+  transition: background 0.14s, color 0.14s, border-color 0.14s;
+}
+
+.orren-ui .orren-archive-tab:hover {
+  color: var(--orren-text);
+  border-color: color-mix(in srgb, var(--orren-primary) 50%, var(--orren-border));
+}
+
+.orren-ui .orren-archive-tab-active {
+  color: var(--orren-text);
+  background: color-mix(in srgb, var(--orren-primary) 12%, var(--orren-bg));
+  border-color: color-mix(in srgb, var(--orren-primary) 45%, var(--orren-border));
+  font-weight: 600;
+}
+
+.orren-ui .orren-session-item-wrap {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  width: 100%;
+  border-radius: calc(var(--orren-radius) * 0.65);
+  border: 1px solid transparent;
+  background: transparent;
+  transition: background 0.14s, border-color 0.14s;
+}
+
+.orren-ui .orren-session-item-wrap:hover {
+  background: color-mix(in srgb, var(--orren-border) 35%, transparent);
+}
+
+.orren-ui .orren-session-item-wrap.orren-session-item-active {
+  background: color-mix(in srgb, var(--orren-primary) 12%, var(--orren-bg));
+  border-color: color-mix(in srgb, var(--orren-primary) 35%, var(--orren-border));
+}
+
+.orren-ui .orren-session-item-main {
+  flex: 1;
+  min-width: 0;
+  text-align: left;
+  padding: 9px 6px 9px 10px;
+  border: none;
+  background: transparent;
+  color: var(--orren-text);
+}
+
+.orren-ui .orren-session-archive-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  width: 26px;
+  height: 26px;
+  margin-right: 6px;
+  border-radius: calc(var(--orren-radius) * 0.5);
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--orren-muted);
+  opacity: 0;
+  transition: opacity 0.14s, background 0.14s, color 0.14s;
+}
+
+.orren-ui .orren-session-item-wrap:hover .orren-session-archive-btn,
+.orren-ui .orren-session-item-wrap:focus-within .orren-session-archive-btn,
+.orren-ui .orren-session-item-wrap.orren-session-item-active .orren-session-archive-btn {
+  opacity: 1;
+}
+
+.orren-ui .orren-session-archive-btn:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--orren-border) 55%, transparent);
+  color: var(--orren-text);
+}
+
+.orren-ui .orren-session-archive-btn:disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
+}
+
+.orren-ui .orren-archived-tag {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  font-size: 10px;
+  font-weight: 600;
+  border-radius: 9999px;
+  color: #b45309;
+  background: color-mix(in srgb, #f59e0b 16%, transparent);
+  border: 1px solid color-mix(in srgb, #f59e0b 32%, transparent);
+}
+
+.orren-ui[data-orren-theme="dark"] .orren-archived-tag {
+  color: #fbbf24;
+}
+
+.orren-ui .orren-archived-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 8px;
+  padding: 8px 11px;
+  font-size: 12px;
+  color: var(--orren-text);
+  background: color-mix(in srgb, #f59e0b 11%, var(--orren-surface));
+  border: 1px solid color-mix(in srgb, #f59e0b 32%, var(--orren-border));
+  border-radius: calc(var(--orren-radius) * 0.65);
+}
+
+.orren-ui .orren-archived-banner-text {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  color: var(--orren-text);
+}
+
+.orren-ui .orren-archived-banner-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex-shrink: 0;
+  padding: 4px 10px;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--orren-text);
+  background: var(--orren-bg);
+  border: 1px solid var(--orren-border);
+  border-radius: calc(var(--orren-radius) * 0.55);
+  transition: border-color 0.14s, background 0.14s;
+}
+
+.orren-ui .orren-archived-banner-btn:hover:not(:disabled) {
+  border-color: var(--orren-primary);
+}
+
+.orren-ui .orren-archived-banner-btn:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.orren-ui .orren-subtle-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+/* Human Tool Approvals & Saved Tool Permissions */
+.orren-ui .orren-status-dot-waiting {
+  background: #f59e0b;
+  box-shadow: 0 0 0 3px color-mix(in srgb, #f59e0b 25%, transparent);
+}
+
+.orren-ui .orren-approval-lock-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 7px 10px;
+  margin-bottom: 8px;
+  border-radius: calc(var(--orren-radius) * 0.65);
+  border: 1px solid color-mix(in srgb, #f59e0b 40%, var(--orren-border));
+  background: color-mix(in srgb, #f59e0b 10%, var(--orren-surface));
+  color: #b45309;
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+.orren-ui[data-orren-theme="dark"] .orren-approval-lock-banner {
+  color: #fbbf24;
+}
+
+.orren-ui .orren-approval-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px;
+  border-radius: calc(var(--orren-radius) * 0.8);
+  border: 1px solid var(--orren-border);
+  background: var(--orren-tool-surface);
+  color: var(--orren-text);
+  font-size: 12.5px;
+}
+
+.orren-ui .orren-approval-card-pending {
+  border-color: color-mix(in srgb, #f59e0b 55%, var(--orren-border));
+  background: color-mix(in srgb, #f59e0b 6%, var(--orren-tool-surface));
+}
+
+.orren-ui .orren-approval-card-approved {
+  border-color: color-mix(in srgb, #10b981 42%, var(--orren-border));
+}
+
+.orren-ui .orren-approval-card-denied {
+  border-color: color-mix(in srgb, #ef4444 45%, var(--orren-border));
+}
+
+.orren-ui .orren-approval-header {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+}
+
+.orren-ui .orren-approval-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  flex-shrink: 0;
+  border-radius: calc(var(--orren-radius) * 0.55);
+  background: color-mix(in srgb, var(--orren-primary) 12%, var(--orren-surface));
+  color: var(--orren-primary);
+}
+
+.orren-ui .orren-approval-card-pending .orren-approval-icon {
+  background: color-mix(in srgb, #f59e0b 16%, var(--orren-surface));
+  color: #d97706;
+}
+
+.orren-ui[data-orren-theme="dark"] .orren-approval-card-pending .orren-approval-icon {
+  color: #fbbf24;
+}
+
+.orren-ui .orren-approval-card-approved .orren-approval-icon {
+  background: color-mix(in srgb, #10b981 16%, var(--orren-surface));
+  color: #059669;
+}
+
+.orren-ui[data-orren-theme="dark"] .orren-approval-card-approved .orren-approval-icon {
+  color: #34d399;
+}
+
+.orren-ui .orren-approval-card-denied .orren-approval-icon {
+  background: color-mix(in srgb, #ef4444 15%, var(--orren-surface));
+  color: #dc2626;
+}
+
+.orren-ui[data-orren-theme="dark"] .orren-approval-card-denied .orren-approval-icon {
+  color: #f87171;
+}
+
+.orren-ui .orren-approval-heading {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.orren-ui .orren-approval-title-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.orren-ui .orren-approval-server {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border-radius: calc(var(--orren-radius) * 0.4);
+  background: color-mix(in srgb, var(--orren-primary) 12%, var(--orren-surface));
+  color: var(--orren-primary);
+  font-size: 10.5px;
+  font-weight: 600;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
+.orren-ui .orren-approval-tool {
+  font-weight: 600;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 12px;
+  color: var(--orren-text);
+  word-break: break-word;
+}
+
+.orren-ui .orren-approval-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 7px;
+  border-radius: 9999px;
+  font-size: 10.5px;
+  font-weight: 600;
+  margin-left: auto;
+}
+
+.orren-ui .orren-approval-pill-pending {
+  color: #b45309;
+  background: color-mix(in srgb, #f59e0b 16%, transparent);
+  border: 1px solid color-mix(in srgb, #f59e0b 35%, transparent);
+}
+
+.orren-ui[data-orren-theme="dark"] .orren-approval-pill-pending {
+  color: #fbbf24;
+}
+
+.orren-ui .orren-approval-pill-approved {
+  color: #047857;
+  background: color-mix(in srgb, #10b981 16%, transparent);
+  border: 1px solid color-mix(in srgb, #10b981 35%, transparent);
+}
+
+.orren-ui[data-orren-theme="dark"] .orren-approval-pill-approved {
+  color: #34d399;
+}
+
+.orren-ui .orren-approval-pill-denied {
+  color: #b91c1c;
+  background: color-mix(in srgb, #ef4444 15%, transparent);
+  border: 1px solid color-mix(in srgb, #ef4444 35%, transparent);
+}
+
+.orren-ui[data-orren-theme="dark"] .orren-approval-pill-denied {
+  color: #f87171;
+}
+
+.orren-ui .orren-approval-pill-cancelled {
+  color: var(--orren-muted);
+  background: color-mix(in srgb, var(--orren-border) 45%, transparent);
+  border: 1px solid var(--orren-border);
+}
+
+.orren-ui .orren-approval-subtitle {
+  font-size: 11.5px;
+  color: var(--orren-muted);
+  line-height: 1.4;
+}
+
+.orren-ui .orren-approval-section {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.orren-ui .orren-approval-section-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  align-self: flex-start;
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: var(--orren-muted);
+  font-size: 11px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  cursor: pointer;
+}
+
+.orren-ui .orren-approval-section-toggle:hover {
+  color: var(--orren-text);
+}
+
+.orren-ui .orren-approval-pre {
+  margin: 0;
+  padding: 8px 10px;
+  border-radius: calc(var(--orren-radius) * 0.55);
+  border: 1px solid var(--orren-border);
+  background: var(--orren-bg);
+  color: var(--orren-text);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 11.5px;
+  line-height: 1.45;
+  overflow-x: auto;
+  max-height: 220px;
+  overflow-y: auto;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.orren-ui .orren-approval-pre-error {
+  border-color: color-mix(in srgb, #ef4444 35%, var(--orren-border));
+  background: color-mix(in srgb, #ef4444 5%, var(--orren-bg));
+}
+
+.orren-ui .orren-approval-controls {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-top: 4px;
+  border-top: 1px solid var(--orren-border);
+}
+
+.orren-ui .orren-approval-reason-row {
+  display: flex;
+}
+
+.orren-ui .orren-approval-reason-input {
+  width: 100%;
+  padding: 6px 9px;
+  border-radius: calc(var(--orren-radius) * 0.5);
+  border: 1px solid var(--orren-border);
+  background: var(--orren-bg);
+  color: var(--orren-text);
+  font-size: 12px;
+  outline: none;
+}
+
+.orren-ui .orren-approval-reason-input:focus {
+  border-color: var(--orren-primary);
+}
+
+.orren-ui .orren-approval-btn-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.orren-ui .orren-approval-btn-group {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.orren-ui .orren-approval-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  padding: 5px 10px;
+  border-radius: calc(var(--orren-radius) * 0.55);
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: opacity 0.14s, background 0.14s, border-color 0.14s;
+}
+
+.orren-ui .orren-approval-btn:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.orren-ui .orren-approval-btn-primary {
+  border: 1px solid var(--orren-primary);
+  background: var(--orren-primary);
+  color: var(--orren-primary-fg);
+}
+
+.orren-ui .orren-approval-btn-primary:hover:not(:disabled) {
+  opacity: 0.92;
+}
+
+.orren-ui .orren-approval-btn-secondary {
+  border: 1px solid var(--orren-border);
+  background: var(--orren-bg);
+  color: var(--orren-text);
+}
+
+.orren-ui .orren-approval-btn-secondary:hover:not(:disabled) {
+  border-color: color-mix(in srgb, var(--orren-primary) 50%, var(--orren-border));
+}
+
+.orren-ui .orren-approval-btn-danger {
+  border: 1px solid color-mix(in srgb, #ef4444 45%, var(--orren-border));
+  background: color-mix(in srgb, #ef4444 12%, var(--orren-bg));
+  color: #dc2626;
+}
+
+.orren-ui[data-orren-theme="dark"] .orren-approval-btn-danger {
+  color: #f87171;
+}
+
+.orren-ui .orren-approval-btn-danger:hover:not(:disabled) {
+  background: color-mix(in srgb, #ef4444 20%, var(--orren-bg));
+}
+
+.orren-ui .orren-approval-btn-ghost-danger {
+  border: 1px solid var(--orren-border);
+  background: transparent;
+  color: #dc2626;
+}
+
+.orren-ui[data-orren-theme="dark"] .orren-approval-btn-ghost-danger {
+  color: #f87171;
+}
+
+.orren-ui .orren-approval-btn-ghost-danger:hover:not(:disabled) {
+  border-color: color-mix(in srgb, #ef4444 40%, var(--orren-border));
+  background: color-mix(in srgb, #ef4444 8%, transparent);
+}
+
+.orren-ui .orren-approval-btn-ghost {
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--orren-muted);
+}
+
+.orren-ui .orren-approval-btn-ghost:hover:not(:disabled) {
+  color: var(--orren-text);
+  background: color-mix(in srgb, var(--orren-border) 35%, transparent);
+}
+
+.orren-ui .orren-approval-executing {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 12px;
+  color: var(--orren-muted);
+}
+
+.orren-ui .orren-auto-approval-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border-radius: 9999px;
+  font-size: 10px;
+  font-weight: 600;
+  color: #047857;
+  background: color-mix(in srgb, #10b981 14%, transparent);
+  border: 1px solid color-mix(in srgb, #10b981 30%, transparent);
+}
+
+.orren-ui[data-orren-theme="dark"] .orren-auto-approval-pill {
+  color: #34d399;
+}
+
+.orren-ui .orren-auto-approval-pill-denied {
+  color: #b91c1c;
+  background: color-mix(in srgb, #ef4444 14%, transparent);
+  border-color: color-mix(in srgb, #ef4444 30%, transparent);
+}
+
+.orren-ui[data-orren-theme="dark"] .orren-auto-approval-pill-denied {
+  color: #f87171;
+}
+
+.orren-ui .orren-perms-popover {
+  width: 290px;
+  padding: 0;
+  overflow: hidden;
+  background: var(--orren-surface);
+}
+
+.orren-ui .orren-perms-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 9px 11px;
+  border-bottom: 1px solid var(--orren-border);
+  background: color-mix(in srgb, var(--orren-tool-bg) 55%, var(--orren-surface));
+}
+
+.orren-ui .orren-perms-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--orren-text);
+}
+
+.orren-ui .orren-perms-body {
+  padding: 8px;
+  max-height: 260px;
+  overflow-y: auto;
+}
+
+.orren-ui .orren-perms-empty {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 14px 8px;
+  text-align: center;
+  font-size: 11.5px;
+  color: var(--orren-muted);
+}
+
+.orren-ui .orren-perms-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.orren-ui .orren-perms-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 7px 8px;
+  border-radius: calc(var(--orren-radius) * 0.55);
+  border: 1px solid var(--orren-border);
+  background: color-mix(in srgb, var(--orren-tool-bg) 45%, var(--orren-surface));
+}
+
+.orren-ui .orren-perms-item-info {
+  min-width: 0;
+  flex: 1;
+}
+
+.orren-ui .orren-perms-item-tool {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+  font-size: 11.5px;
+  font-weight: 600;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  color: var(--orren-text);
+}
+
+.orren-ui .orren-perms-item-sub {
+  font-size: 10.5px;
+  color: var(--orren-muted);
+  margin-top: 2px;
+}
+
+/* AI Elements Chat. Only the transcript and the session rows scroll. */
+.orren-ui .orren-scroller {
+  position: relative;
+  display: flex;
+  flex: 1 1 0%;
+  flex-direction: column;
+  min-height: 0;
+  min-width: 0;
+  height: 100%;
+  overflow: hidden;
+}
+.orren-ui .orren-message-list,
+.orren-ui .orren-session-items {
+  scrollbar-gutter: stable;
+  overscroll-behavior-y: contain;
+  min-height: 0;
+}
+.orren-ui .orren-scroller-content {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  min-height: 100%;
+  padding: 22px clamp(12px, 4%, 30px);
+  overflow-wrap: anywhere;
+}
+.orren-ui .orren-jump-latest {
+  position: absolute;
+  inset: auto auto 14px 50%;
+  transform: translateX(-50%);
+  z-index: 20;
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  color: var(--orren-text);
+  background: var(--orren-surface);
+  border: 1px solid color-mix(in srgb, var(--orren-text) 16%, var(--orren-border));
+  box-shadow: 0 4px 14px rgb(0 0 0 / 16%), 0 1px 3px rgb(0 0 0 / 10%);
+  cursor: pointer;
+  transition: border-color 140ms ease, color 140ms ease, box-shadow 140ms ease;
+}
+.orren-ui .orren-jump-latest:hover {
+  border-color: var(--orren-primary);
+  color: var(--orren-primary);
+  box-shadow: 0 6px 18px rgb(0 0 0 / 20%), 0 2px 4px rgb(0 0 0 / 10%);
+}
+.orren-ui .orren-chat-panel { container: orren-chat / inline-size; }
+.orren-ui .orren-workspace-main,
+.orren-ui .orren-session-list { min-height: 0; }
+.orren-ui .orren-session-items > * { flex-shrink: 0; }
+.orren-ui .orren-header { gap: 8px; background: var(--orren-bg); }
+.orren-ui.orren-embedded-root {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  flex: 1;
+  background: transparent;
+}
+.orren-ui .orren-header.orren-header-embedded {
+  width: 100%;
+  min-width: 0;
+  padding: 0;
+  border-bottom: none;
+  background: transparent;
+}
+.orren-ui .orren-header-left { flex: 1; }
+.orren-ui .orren-header-right { flex-wrap: wrap; justify-content: flex-end; max-width: 66%; }
+.orren-ui .orren-header-status { flex-wrap: wrap; }
+.orren-ui .orren-msg-column { gap: 4px; }
+.orren-ui .orren-msg-meta { min-height: 18px; margin: 0; }
+.orren-ui .orren-msg-time { font-variant-numeric: tabular-nums; }
+.orren-ui .orren-msg-footer { margin-top: 0; min-height: 26px; flex-wrap: wrap; }
+.orren-ui .orren-msg-footer-right { justify-content: flex-end; }
+.orren-ui .orren-msg-footer:empty { display: none; }
+.orren-ui .orren-md { line-height: 1.65; gap: 0.75em; }
+.orren-ui .orren-md :is(ul,ol) { margin-block: 0; padding-inline-start: 1.5em; }
+.orren-ui .orren-md ul { list-style: disc; }
+.orren-ui .orren-md ul.orren-md-task-list { list-style: none; padding-inline-start: 2px; }
+.orren-ui .orren-md ol { list-style: decimal; }
+.orren-ui .orren-md pre { max-width: 100%; overflow-x: auto; }
+.orren-ui .orren-code-block { min-width: 0; }
+.orren-ui .orren-composer-wrap { padding: 10px clamp(12px, 4%, 30px) 14px; border-top: none; }
+.orren-ui .orren-composer-box { width: 100%; padding: 14px 16px 12px; }
+.orren-ui .orren-composer-attachments { max-height: 88px; overflow: auto; }
+.orren-ui .orren-session-item { padding-block: 10px; }
+.orren-ui .orren-session-item-active { box-shadow: none; }
+
+/* Compact trace rows, with a distinct surface for expanded details. */
+.orren-ui .orren-tools-stack { gap: 3px; }
+.orren-ui .orren-reasoning,
+.orren-ui .orren-tool-card:not(.orren-tool-card-error) {
+  background: color-mix(in srgb, var(--orren-tool-bg) 60%, transparent);
+  border-color: transparent;
+}
+.orren-ui :is(.orren-tool-card, .orren-reasoning):has([aria-expanded="true"]) {
+  border-color: var(--orren-border);
+}
+.orren-ui :is(.orren-reasoning-toggle, .orren-tool-header) { min-height: 34px; gap: 8px; }
+.orren-ui :is(.orren-reasoning-toggle, .orren-tool-header):enabled:hover {
+  background: color-mix(in srgb, var(--orren-border) 32%, transparent);
+}
+.orren-ui :is(.orren-reasoning-toggle, .orren-tool-header):disabled { cursor: default; }
+.orren-ui .orren-reasoning-body { line-height: 1.6; max-height: 18rem; overflow: auto; }
+.orren-ui .orren-tool-right { flex-wrap: wrap; justify-content: flex-end; }
+.orren-ui .orren-tool-status { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.orren-ui .orren-tool-card-error .orren-tool-status { color: var(--orren-text); font-weight: 600; }
+.orren-ui .orren-tool-pre { max-height: 16rem; overflow: auto; }
+.orren-ui .orren-token-badge { padding: 3px 0; border: 0; background: transparent; }
+.orren-ui .orren-usage { min-width: 0; }
+.orren-ui button.orren-token-badge:hover { color: var(--orren-text); }
+.orren-ui .orren-usage-dialog {
+  position: fixed;
+  margin: auto;
+  padding: 0;
+  width: min(340px, calc(100vw - 32px));
+  max-height: calc(100dvh - 32px);
+  overflow: auto;
+  border-radius: var(--orren-radius);
+  border: 1px solid var(--orren-border);
+  background: var(--orren-surface);
+  color: var(--orren-text);
+  box-shadow: 0 12px 44px rgb(0 0 0 / 16%);
+}
+.orren-ui .orren-usage-dialog::backdrop { background: rgb(15 23 42 / 22%); }
+.orren-ui .orren-usage-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 12px 12px 0 16px;
+}
+.orren-ui .orren-usage dl {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 5px 20px;
+  margin: 12px 16px 16px;
+  padding: 12px;
+  background: var(--orren-surface);
+  border: 1px solid var(--orren-border);
+  border-radius: calc(var(--orren-radius) * .75);
+  font-size: 12px;
+  color: var(--orren-muted);
+}
+.orren-ui .orren-usage dd { margin: 0; text-align: end; font-variant-numeric: tabular-nums; color: var(--orren-text); }
+.orren-ui .orren-copy-answer {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  background: none;
+  border: 0;
+  border-radius: 5px;
+  color: var(--orren-muted);
+  opacity: 0;
+  transition: opacity 150ms ease, background-color 150ms ease, color 150ms ease;
+}
+.orren-ui .orren-copy-answer:hover {
+  background: var(--orren-surface);
+  color: var(--orren-text);
+}
+.orren-ui .orren-msg-footer .orren-token-badge,
+.orren-ui .orren-msg-footer .orren-msg-feedback-wrap {
+  opacity: 0;
+  transition: opacity 150ms ease, color 150ms ease;
+}
+.orren-ui .orren-msg-row:hover .orren-copy-answer,
+.orren-ui .orren-msg-row:focus-within .orren-copy-answer,
+.orren-ui .orren-copy-answer[data-status="copied"],
+.orren-ui .orren-copy-answer[data-status="failed"],
+.orren-ui .orren-msg-row:hover .orren-msg-footer .orren-token-badge,
+.orren-ui .orren-msg-row:focus-within .orren-msg-footer .orren-token-badge,
+.orren-ui .orren-msg-row:hover .orren-msg-footer .orren-msg-feedback-wrap,
+.orren-ui .orren-msg-row:focus-within .orren-msg-footer .orren-msg-feedback-wrap,
+.orren-ui .orren-msg-footer .orren-msg-feedback-wrap:has(
+  .orren-msg-feedback-btn-positive,
+  .orren-msg-feedback-btn-negative,
+  .orren-msg-feedback-saved,
+  .orren-msg-feedback-comment-form,
+  .orren-msg-feedback-readonly
+) {
+  opacity: 1;
+}
+.orren-ui .orren-copy-answer[data-status="copied"] {
+  color: #16a34a;
+}
+.orren-ui[data-orren-theme="dark"] .orren-copy-answer[data-status="copied"] {
+  color: #4ade80;
+}
+.orren-ui .orren-copy-answer[data-status="failed"] {
+  color: #dc2626;
+}
+@media (hover: none) {
+  .orren-ui .orren-copy-answer,
+  .orren-ui .orren-msg-footer .orren-token-badge,
+  .orren-ui .orren-msg-footer .orren-msg-feedback-wrap {
+    opacity: 0.7;
+  }
+}
+.orren-ui .orren-generating {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--orren-muted);
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  user-select: none;
+}
+
+.orren-ui .orren-generating-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  background: var(--orren-primary);
+  animation: orren-generating-pulse 1.5s ease-in-out infinite;
+}
+
+.orren-ui .orren-generating-text {
+  background: linear-gradient(
+    90deg,
+    var(--orren-muted) 0%,
+    var(--orren-muted) 30%,
+    var(--orren-text) 50%,
+    var(--orren-muted) 70%,
+    var(--orren-muted) 100%
+  );
+  background-size: 250% 100%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  animation: orren-shimmer 1.8s linear infinite;
+}
+
+.orren-ui .orren-generating-ellipsis {
+  display: inline-flex;
+  margin-left: -4px;
+  letter-spacing: 0.5px;
+}
+
+.orren-ui .orren-generating-ellipsis > span {
+  display: inline-block;
+  animation: orren-ellipsis-bounce 1.3s ease-in-out infinite;
+}
+
+.orren-ui .orren-generating-ellipsis > span:nth-child(2) {
+  animation-delay: 0.18s;
+}
+
+.orren-ui .orren-generating-ellipsis > span:nth-child(3) {
+  animation-delay: 0.36s;
+}
+
+@keyframes orren-generating-pulse {
+  0%, 100% {
+    opacity: 0.45;
+    transform: scale(0.85);
+    box-shadow: 0 0 0 0 color-mix(in srgb, var(--orren-primary) 35%, transparent);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1.05);
+    box-shadow: 0 0 0 4px color-mix(in srgb, var(--orren-primary) 0%, transparent);
+  }
+}
+
+@keyframes orren-shimmer {
+  0% { background-position: 100% 0; }
+  100% { background-position: -100% 0; }
+}
+
+@keyframes orren-ellipsis-bounce {
+  0%, 60%, 100% {
+    opacity: 0.25;
+    transform: translateY(0);
+  }
+  30% {
+    opacity: 1;
+    transform: translateY(-2px);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .orren-ui .orren-generating-dot,
+  .orren-ui .orren-generating-text,
+  .orren-ui .orren-generating-ellipsis > span {
+    animation: none;
+  }
+  .orren-ui .orren-generating-text {
+    background: none;
+    color: var(--orren-muted);
+  }
+}
+.orren-ui button:focus-visible { outline: 2px solid var(--orren-primary); outline-offset: -2px; }
+@container orren-chat (max-width: 640px) {
+  .orren-ui .orren-header { padding: 8px 10px; flex-wrap: wrap; max-height: 32%; overflow-y: auto; }
+  .orren-ui .orren-header-left { min-width: min(180px, 100%); }
+  .orren-ui .orren-header-right { max-width: 100%; gap: 4px; }
+  .orren-ui .orren-header-right > * { flex-wrap: wrap; }
+  .orren-ui .orren-composer-box { gap: 8px; padding: 12px 12px 10px; }
+  .orren-ui .orren-composer-actions { gap: 4px; }
+  .orren-ui .orren-timeline { gap: 18px; }
+  .orren-ui .orren-msg-row { gap: 7px; }
+}
+@container orren-chat (max-width: 470px) {
+  .orren-ui .orren-at-trigger-btn { max-width: 58%; font-size: 13px; }
+  .orren-ui .orren-send-btn { width: 36px; height: 36px; padding: 0; }
+  .orren-ui .orren-send-btn-label { display: none; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .orren-ui .orren-spin, .orren-ui .orren-typing-dots span { animation: none; }
+}
+
+/* ============================================================================
+   User Question Card, Inline Feedback Card, Message Feedback & Session Feedback
+   ============================================================================ */
+
+.orren-ui .orren-question-card,
+.orren-ui .orren-feedback-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 13px 14px;
+  border-radius: calc(var(--orren-radius) * 0.85);
+  border: 1px solid var(--orren-border);
+  background: var(--orren-surface);
+  color: var(--orren-text);
+  font-size: 13px;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.03);
+}
+
+.orren-ui .orren-question-card-pending,
+.orren-ui .orren-feedback-card-pending {
+  border-color: color-mix(in srgb, var(--orren-primary) 45%, var(--orren-border));
+  background: color-mix(in srgb, var(--orren-primary) 4%, var(--orren-surface));
+}
+
+.orren-ui .orren-question-card-answered,
+.orren-ui .orren-feedback-card-done,
+.orren-ui .orren-feedback-card-logged {
+  border-color: color-mix(in srgb, #10b981 36%, var(--orren-border));
+}
+
+.orren-ui .orren-question-card-muted,
+.orren-ui .orren-feedback-card-muted {
+  opacity: 0.78;
+}
+
+.orren-ui .orren-question-card-header,
+.orren-ui .orren-feedback-card-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.orren-ui .orren-question-card-title-group,
+.orren-ui .orren-feedback-card-title-row,
+.orren-ui .orren-feedback-card-header-right {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+}
+
+.orren-ui .orren-question-card-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  flex-shrink: 0;
+  border-radius: calc(var(--orren-radius) * 0.5);
+  background: color-mix(in srgb, var(--orren-primary) 13%, var(--orren-bg));
+  color: var(--orren-primary);
+}
+
+.orren-ui .orren-question-card-answered .orren-question-card-icon {
+  background: color-mix(in srgb, #10b981 14%, var(--orren-bg));
+  color: #059669;
+}
+
+.orren-ui[data-orren-theme="dark"] .orren-question-card-answered .orren-question-card-icon {
+  color: #34d399;
+}
+
+.orren-ui .orren-question-card-title,
+.orren-ui .orren-feedback-card-title {
+  font-weight: 600;
+  font-size: 13px;
+  color: var(--orren-text);
+}
+
+.orren-ui .orren-question-status-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 9999px;
+  font-size: 10.5px;
+  font-weight: 600;
+  flex-shrink: 0;
+}
+
+.orren-ui .orren-question-status-pending {
+  color: var(--orren-primary);
+  background: color-mix(in srgb, var(--orren-primary) 12%, transparent);
+  border: 1px solid color-mix(in srgb, var(--orren-primary) 30%, transparent);
+}
+
+.orren-ui .orren-question-status-answered,
+.orren-ui .orren-question-status-answered_via_message {
+  color: #059669;
+  background: color-mix(in srgb, #10b981 14%, transparent);
+  border: 1px solid color-mix(in srgb, #10b981 30%, transparent);
+}
+
+.orren-ui[data-orren-theme="dark"] .orren-question-status-answered,
+.orren-ui[data-orren-theme="dark"] .orren-question-status-answered_via_message {
+  color: #34d399;
+}
+
+.orren-ui .orren-question-status-dismissed,
+.orren-ui .orren-question-status-cancelled {
+  color: var(--orren-muted);
+  background: color-mix(in srgb, var(--orren-border) 50%, transparent);
+}
+
+.orren-ui .orren-question-card-body {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.orren-ui .orren-question-block {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.orren-ui .orren-question-prompt-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 6px;
+}
+
+.orren-ui .orren-question-num {
+  font-weight: 600;
+  font-size: 12px;
+  color: var(--orren-muted);
+}
+
+.orren-ui .orren-question-header-tag {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border-radius: calc(var(--orren-radius) * 0.4);
+  background: color-mix(in srgb, var(--orren-primary) 10%, var(--orren-bg));
+  color: var(--orren-primary);
+  font-size: 10.5px;
+  font-weight: 600;
+}
+
+.orren-ui .orren-question-prompt {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.45;
+  color: var(--orren-text);
+  font-weight: 500;
+}
+
+.orren-ui .orren-question-options {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.orren-ui .orren-question-option {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  width: 100%;
+  text-align: left;
+  padding: 8px 10px;
+  border-radius: calc(var(--orren-radius) * 0.65);
+  border: 1px solid var(--orren-border);
+  background: var(--orren-bg);
+  color: var(--orren-text);
+  cursor: pointer;
+  transition: border-color 0.14s ease, background-color 0.14s ease;
+}
+
+.orren-ui .orren-question-option:hover:not(:disabled) {
+  border-color: color-mix(in srgb, var(--orren-primary) 50%, var(--orren-border));
+}
+
+.orren-ui .orren-question-option-selected {
+  border-color: var(--orren-primary);
+  background: color-mix(in srgb, var(--orren-primary) 7%, var(--orren-bg));
+}
+
+.orren-ui .orren-question-check {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  margin-top: 1px;
+  flex-shrink: 0;
+  border: 1.5px solid var(--orren-border);
+  background: var(--orren-bg);
+  color: var(--orren-primary-fg);
+}
+
+.orren-ui .orren-question-check-radio {
+  border-radius: 9999px;
+}
+
+.orren-ui .orren-question-check-box {
+  border-radius: 4px;
+}
+
+.orren-ui .orren-question-check-active {
+  border-color: var(--orren-primary);
+  background: var(--orren-primary);
+}
+
+.orren-ui .orren-question-option-content {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  flex: 1;
+}
+
+.orren-ui .orren-question-option-label-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.orren-ui .orren-question-option-label {
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--orren-text);
+}
+
+.orren-ui .orren-question-recommended-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 1px 6px;
+  border-radius: 9999px;
+  font-size: 10px;
+  font-weight: 600;
+  color: var(--orren-primary);
+  background: color-mix(in srgb, var(--orren-primary) 12%, transparent);
+}
+
+.orren-ui .orren-question-option-desc {
+  font-size: 11.5px;
+  line-height: 1.35;
+  color: var(--orren-muted);
+}
+
+.orren-ui .orren-question-other-wrap {
+  flex-direction: column;
+  gap: 7px;
+  cursor: default;
+}
+
+.orren-ui .orren-question-other-trigger {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  width: 100%;
+  background: transparent;
+  border: none;
+  padding: 0;
+  text-align: left;
+  cursor: pointer;
+  color: inherit;
+}
+
+.orren-ui .orren-question-other-input,
+.orren-ui .orren-question-free-input,
+.orren-ui .orren-feedback-textarea {
+  width: 100%;
+  padding: 7px 9px;
+  border-radius: calc(var(--orren-radius) * 0.55);
+  border: 1px solid var(--orren-border);
+  background: var(--orren-bg);
+  color: var(--orren-text);
+  font-size: 12.5px;
+  font-family: inherit;
+  outline: none;
+  resize: vertical;
+}
+
+.orren-ui .orren-question-other-input:focus,
+.orren-ui .orren-question-free-input:focus,
+.orren-ui .orren-feedback-textarea:focus {
+  border-color: var(--orren-primary);
+}
+
+.orren-ui .orren-question-card-footer,
+.orren-ui .orren-feedback-card-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding-top: 2px;
+}
+
+.orren-ui .orren-question-hint {
+  font-size: 11px;
+  color: var(--orren-muted);
+}
+
+.orren-ui .orren-question-actions,
+.orren-ui .orren-feedback-footer-left {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.orren-ui .orren-question-btn-submit {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 6px 12px;
+  border-radius: calc(var(--orren-radius) * 0.6);
+  border: 1px solid transparent;
+  background: var(--orren-primary);
+  color: var(--orren-primary-fg);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: opacity 0.14s ease;
+}
+
+.orren-ui .orren-question-btn-submit:disabled {
+  opacity: 0.48;
+  cursor: not-allowed;
+}
+
+.orren-ui .orren-question-btn-skip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 6px 10px;
+  border-radius: calc(var(--orren-radius) * 0.6);
+  border: 1px solid var(--orren-border);
+  background: transparent;
+  color: var(--orren-muted);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.orren-ui .orren-question-btn-skip:hover:not(:disabled) {
+  color: var(--orren-text);
+  background: color-mix(in srgb, var(--orren-border) 35%, transparent);
+}
+
+.orren-ui .orren-question-resolved-summary,
+.orren-ui .orren-question-resolved-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.orren-ui .orren-question-resolved-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border-radius: 9999px;
+  font-size: 11.5px;
+  font-weight: 500;
+  background: color-mix(in srgb, var(--orren-primary) 10%, var(--orren-bg));
+  border: 1px solid color-mix(in srgb, var(--orren-primary) 24%, var(--orren-border));
+  color: var(--orren-text);
+}
+
+.orren-ui .orren-question-resolved-muted {
+  font-size: 11.5px;
+  color: var(--orren-muted);
+  margin: 0;
+}
+
+/* Feedback Card & Controls */
+.orren-ui .orren-feedback-thumb-row {
+  display: flex;
+  gap: 8px;
+}
+
+.orren-ui .orren-feedback-thumb-btn {
+  flex: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 7px 10px;
+  border-radius: calc(var(--orren-radius) * 0.6);
+  border: 1px solid var(--orren-border);
+  background: var(--orren-bg);
+  color: var(--orren-text);
+  font-size: 12.5px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: border-color 0.14s ease, background-color 0.14s ease, color 0.14s ease;
+}
+
+.orren-ui .orren-feedback-thumb-btn-positive {
+  border-color: #10b981;
+  background: color-mix(in srgb, #10b981 12%, var(--orren-bg));
+  color: #059669;
+}
+
+.orren-ui[data-orren-theme="dark"] .orren-feedback-thumb-btn-positive {
+  color: #34d399;
+}
+
+.orren-ui .orren-feedback-thumb-btn-negative {
+  border-color: #ef4444;
+  background: color-mix(in srgb, #ef4444 12%, var(--orren-bg));
+  color: #dc2626;
+}
+
+.orren-ui[data-orren-theme="dark"] .orren-feedback-thumb-btn-negative {
+  color: #f87171;
+}
+
+.orren-ui .orren-feedback-categories {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.orren-ui .orren-feedback-cat-chip {
+  padding: 3px 9px;
+  border-radius: 9999px;
+  border: 1px solid var(--orren-border);
+  background: var(--orren-bg);
+  color: var(--orren-muted);
+  font-size: 11.5px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.orren-ui .orren-feedback-cat-chip-active {
+  border-color: var(--orren-primary);
+  background: color-mix(in srgb, var(--orren-primary) 12%, var(--orren-bg));
+  color: var(--orren-primary);
+}
+
+.orren-ui .orren-feedback-positive {
+  color: #059669;
+}
+.orren-ui[data-orren-theme="dark"] .orren-feedback-positive {
+  color: #34d399;
+}
+.orren-ui .orren-feedback-negative {
+  color: #dc2626;
+}
+.orren-ui[data-orren-theme="dark"] .orren-feedback-negative {
+  color: #f87171;
+}
+
+.orren-ui .orren-feedback-rating-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border-radius: 9999px;
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.orren-ui .orren-feedback-badge-positive {
+  color: #059669;
+  background: color-mix(in srgb, #10b981 14%, transparent);
+}
+.orren-ui[data-orren-theme="dark"] .orren-feedback-badge-positive {
+  color: #34d399;
+}
+.orren-ui .orren-feedback-badge-negative {
+  color: #dc2626;
+  background: color-mix(in srgb, #ef4444 14%, transparent);
+}
+.orren-ui[data-orren-theme="dark"] .orren-feedback-badge-negative {
+  color: #f87171;
+}
+
+.orren-ui .orren-feedback-edit-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 2px 7px;
+  border-radius: calc(var(--orren-radius) * 0.45);
+  border: 1px solid var(--orren-border);
+  background: transparent;
+  color: var(--orren-muted);
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.orren-ui .orren-feedback-edit-btn:hover {
+  color: var(--orren-text);
+}
+
+.orren-ui .orren-feedback-submitted-details {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.orren-ui .orren-feedback-category-pill {
+  display: inline-flex;
+  align-self: flex-start;
+  padding: 1px 7px;
+  border-radius: 9999px;
+  font-size: 10.5px;
+  font-weight: 600;
+  background: color-mix(in srgb, var(--orren-primary) 10%, var(--orren-bg));
+  color: var(--orren-primary);
+}
+
+.orren-ui .orren-feedback-logged-comment {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--orren-muted);
+}
+
+/* Per-message feedback bar */
+.orren-ui .orren-msg-feedback-wrap {
+  display: inline-flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.orren-ui .orren-msg-feedback-btns {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.orren-ui .orren-msg-feedback-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  border-radius: calc(var(--orren-radius) * 0.45);
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--orren-muted);
+  cursor: pointer;
+  transition: background-color 0.12s ease, color 0.12s ease;
+}
+
+.orren-ui .orren-msg-feedback-btn:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--orren-border) 50%, transparent);
+  color: var(--orren-text);
+}
+
+.orren-ui .orren-msg-feedback-btn-positive {
+  color: #059669;
+  background: color-mix(in srgb, #10b981 14%, transparent);
+}
+.orren-ui[data-orren-theme="dark"] .orren-msg-feedback-btn-positive {
+  color: #34d399;
+}
+
+.orren-ui .orren-msg-feedback-btn-negative {
+  color: #dc2626;
+  background: color-mix(in srgb, #ef4444 14%, transparent);
+}
+.orren-ui[data-orren-theme="dark"] .orren-msg-feedback-btn-negative {
+  color: #f87171;
+}
+
+.orren-ui .orren-msg-feedback-saved {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  margin-left: 4px;
+  font-size: 11px;
+  color: #059669;
+}
+.orren-ui[data-orren-theme="dark"] .orren-msg-feedback-saved {
+  color: #34d399;
+}
+
+.orren-ui .orren-msg-feedback-readonly {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 5px;
+}
+
+.orren-ui .orren-msg-feedback-comment-form {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 6px;
+  border-radius: calc(var(--orren-radius) * 0.6);
+  border: 1px solid var(--orren-border);
+  background: var(--orren-surface);
+  max-width: 340px;
+}
+
+.orren-ui .orren-msg-feedback-comment-input {
+  flex: 1;
+  min-width: 0;
+  border: none;
+  background: transparent;
+  color: var(--orren-text);
+  font-size: 12px;
+  outline: none;
+}
+
+.orren-ui .orren-msg-feedback-comment-save {
+  padding: 3px 8px;
+  border-radius: calc(var(--orren-radius) * 0.45);
+  border: none;
+  background: var(--orren-primary);
+  color: var(--orren-primary-fg);
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.orren-ui .orren-msg-feedback-comment-close {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: none;
+  background: transparent;
+  color: var(--orren-muted);
+  cursor: pointer;
+  padding: 2px;
+}
+
+/* Header session feedback popover */
+.orren-ui .orren-session-feedback-anchor {
+  position: relative;
+}
+
+.orren-ui .orren-session-feedback-btn-positive {
+  color: #059669;
+  border-color: color-mix(in srgb, #10b981 40%, var(--orren-border));
+}
+.orren-ui[data-orren-theme="dark"] .orren-session-feedback-btn-positive {
+  color: #34d399;
+}
+.orren-ui .orren-session-feedback-btn-negative {
+  color: #dc2626;
+  border-color: color-mix(in srgb, #ef4444 40%, var(--orren-border));
+}
+.orren-ui[data-orren-theme="dark"] .orren-session-feedback-btn-negative {
+  color: #f87171;
+}
+
+.orren-ui .orren-session-feedback-popover {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  width: 290px;
+  max-width: calc(100vw - 24px);
+  z-index: 40;
+  padding: 12px;
+  border-radius: calc(var(--orren-radius) * 0.85);
+  border: 1px solid var(--orren-border);
+  background: var(--orren-surface);
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.16);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.orren-ui .orren-session-feedback-popover-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.orren-ui .orren-session-feedback-popover-title {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--orren-text);
+}
+
+.orren-ui .orren-session-feedback-form,
+.orren-ui .orren-session-feedback-readonly {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+
+/* ============================================================================
+   Floating Session Message Queue & Composer Edit / Mid-Run Controls
+   ============================================================================ */
+
+.orren-ui .orren-queue-float {
+  max-width: 48rem;
+  margin: 0 auto 8px;
+  background: var(--orren-surface);
+  border: 1px solid var(--orren-border);
+  border-radius: var(--orren-radius);
+  box-shadow: 0 4px 14px color-mix(in srgb, #000000 7%, transparent);
+  overflow: hidden;
+  transition: border-color 0.15s ease;
+}
+
+.orren-ui .orren-queue-float-paused {
+  border-color: color-mix(in srgb, #f59e0b 55%, var(--orren-border));
+}
+
+.orren-ui .orren-queue-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 8px 6px 10px;
+  min-height: 34px;
+}
+
+.orren-ui .orren-queue-toggle-btn {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  flex: 1;
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: var(--orren-text);
+  font-size: 12px;
+  font-family: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.orren-ui .orren-queue-header-icon {
+  color: var(--orren-primary);
+  flex-shrink: 0;
+}
+
+.orren-ui .orren-queue-count {
+  font-weight: 600;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.orren-ui .orren-queue-paused-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border-radius: 999px;
+  font-size: 10.5px;
+  font-weight: 600;
+  background: color-mix(in srgb, #f59e0b 18%, transparent);
+  color: #d97706;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.orren-ui[data-orren-theme="dark"] .orren-queue-paused-badge {
+  color: #fbbf24;
+}
+
+.orren-ui .orren-queue-preview {
+  min-width: 0;
+  flex: 1;
+  color: var(--orren-muted);
+  font-size: 12px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.orren-ui .orren-queue-header-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.orren-ui .orren-queue-ctrl-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 24px;
+  padding: 0 8px;
+  border-radius: calc(var(--orren-radius) * 0.5);
+  border: 1px solid var(--orren-border);
+  background: var(--orren-bg);
+  color: var(--orren-text);
+  font-size: 11px;
+  font-weight: 500;
+  font-family: inherit;
+  cursor: pointer;
+  transition: background-color 0.12s, border-color 0.12s, color 0.12s;
+}
+
+.orren-ui .orren-queue-ctrl-btn:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--orren-border) 45%, var(--orren-bg));
+}
+
+.orren-ui .orren-queue-ctrl-btn-resume {
+  background: var(--orren-primary);
+  border-color: var(--orren-primary);
+  color: var(--orren-primary-fg);
+}
+
+.orren-ui .orren-queue-ctrl-btn-resume:hover:not(:disabled) {
+  filter: brightness(1.06);
+  background: var(--orren-primary);
+}
+
+.orren-ui .orren-queue-ctrl-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.orren-ui .orren-queue-list {
+  display: flex;
+  flex-direction: column;
+  max-height: 220px;
+  overflow-y: auto;
+  border-top: 1px solid var(--orren-border);
+  background: var(--orren-bg);
+}
+
+.orren-ui .orren-queue-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 7px;
+  padding: 7px 8px;
+  border-bottom: 1px solid color-mix(in srgb, var(--orren-border) 60%, transparent);
+  transition: background-color 0.12s ease, opacity 0.12s ease;
+}
+
+.orren-ui .orren-queue-item:last-child {
+  border-bottom: none;
+}
+
+.orren-ui .orren-queue-item:hover {
+  background: color-mix(in srgb, var(--orren-surface) 75%, transparent);
+}
+
+.orren-ui .orren-queue-item-editing {
+  background: color-mix(in srgb, var(--orren-primary) 9%, var(--orren-bg));
+}
+
+.orren-ui .orren-queue-item-dragging {
+  opacity: 0.45;
+}
+
+.orren-ui .orren-queue-item-dragover {
+  box-shadow: inset 0 2px 0 var(--orren-primary);
+}
+
+.orren-ui .orren-queue-drag-handle {
+  display: inline-flex;
+  align-items: center;
+  color: var(--orren-muted);
+  cursor: grab;
+  padding-top: 2px;
+  flex-shrink: 0;
+}
+
+.orren-ui .orren-queue-index {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 18px;
+  height: 18px;
+  border-radius: 999px;
+  background: var(--orren-surface);
+  border: 1px solid var(--orren-border);
+  color: var(--orren-muted);
+  font-size: 10px;
+  font-weight: 600;
+  flex-shrink: 0;
+  margin-top: 1px;
+}
+
+.orren-ui .orren-queue-item-body {
+  min-width: 0;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.orren-ui .orren-queue-item-text {
+  font-size: 12.5px;
+  line-height: 1.4;
+  color: var(--orren-text);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  word-break: break-word;
+}
+
+.orren-ui .orren-queue-item-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+}
+
+.orren-ui .orren-queue-editing-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border-radius: 999px;
+  font-size: 10px;
+  font-weight: 600;
+  background: color-mix(in srgb, var(--orren-primary) 16%, transparent);
+  color: var(--orren-primary);
+}
+
+.orren-ui .orren-queue-file-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  max-width: 160px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  font-size: 10.5px;
+  background: var(--orren-surface);
+  border: 1px solid var(--orren-border);
+  color: var(--orren-muted);
+}
+
+.orren-ui .orren-queue-item-actions {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  flex-shrink: 0;
+}
+
+.orren-ui .orren-queue-icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  border-radius: calc(var(--orren-radius) * 0.45);
+  border: none;
+  background: transparent;
+  color: var(--orren-muted);
+  cursor: pointer;
+  transition: background-color 0.12s, color 0.12s;
+}
+
+.orren-ui .orren-queue-icon-btn:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--orren-border) 55%, transparent);
+  color: var(--orren-text);
+}
+
+.orren-ui .orren-queue-icon-btn:disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
+}
+
+.orren-ui .orren-queue-icon-btn-active {
+  background: color-mix(in srgb, var(--orren-primary) 16%, transparent);
+  color: var(--orren-primary);
+}
+
+.orren-ui .orren-queue-send-now-btn:hover:not(:disabled) {
+  color: var(--orren-primary);
+  background: color-mix(in srgb, var(--orren-primary) 14%, transparent);
+}
+
+.orren-ui .orren-queue-delete-btn:hover:not(:disabled) {
+  color: #ef4444;
+  background: color-mix(in srgb, #ef4444 12%, transparent);
+}
+
+/* Composer Edit Mode Banner & Box Highlight */
+.orren-ui .orren-queue-edit-banner {
+  max-width: 48rem;
+  margin: 0 auto 6px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 10px;
+  border-radius: var(--orren-radius);
+  border: 1px solid color-mix(in srgb, var(--orren-primary) 45%, var(--orren-border));
+  background: color-mix(in srgb, var(--orren-primary) 10%, var(--orren-surface));
+  color: var(--orren-text);
+  font-size: 12px;
+}
+
+.orren-ui .orren-queue-edit-banner-left {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: 600;
+  color: var(--orren-primary);
+  min-width: 0;
+}
+
+.orren-ui .orren-queue-edit-sub {
+  font-weight: 400;
+  color: var(--orren-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.orren-ui .orren-queue-edit-banner-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.orren-ui .orren-queue-edit-cancel-btn,
+.orren-ui .orren-queue-edit-save-btn {
+  height: 24px;
+  padding: 0 9px;
+  border-radius: calc(var(--orren-radius) * 0.45);
+  font-size: 11.5px;
+  font-weight: 500;
+  font-family: inherit;
+  cursor: pointer;
+}
+
+.orren-ui .orren-queue-edit-cancel-btn {
+  border: 1px solid var(--orren-border);
+  background: var(--orren-bg);
+  color: var(--orren-text);
+}
+
+.orren-ui .orren-queue-edit-cancel-btn:hover {
+  background: color-mix(in srgb, var(--orren-border) 45%, var(--orren-bg));
+}
+
+.orren-ui .orren-queue-edit-save-btn {
+  border: 1px solid var(--orren-primary);
+  background: var(--orren-primary);
+  color: var(--orren-primary-fg);
+}
+
+.orren-ui .orren-queue-edit-save-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.orren-ui .orren-composer-box.orren-composer-editing {
+  border-color: var(--orren-primary);
+  background: color-mix(in srgb, var(--orren-primary) 5%, var(--orren-surface));
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--orren-primary) 18%, transparent);
+}
+
+.orren-ui .orren-composer-secondary-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 36px;
+  height: 36px;
+  border-radius: 999px;
+  border: 1px solid var(--orren-border);
+  background: var(--orren-bg);
+  color: var(--orren-text);
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background-color 0.12s, border-color 0.12s, color 0.12s;
+}
+
+.orren-ui .orren-composer-secondary-btn:hover:not(:disabled) {
+  border-color: var(--orren-primary);
+  color: var(--orren-primary);
+}
+
+.orren-ui .orren-composer-secondary-btn:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+.orren-ui .orren-composer-notice {
+  max-width: 48rem;
+  margin: 0 auto 6px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 10px;
+  border-radius: var(--orren-radius);
+  border: 1px solid color-mix(in srgb, #f59e0b 50%, var(--orren-border));
+  background: color-mix(in srgb, #f59e0b 12%, var(--orren-surface));
+  color: var(--orren-text);
+  font-size: 11.5px;
+}
+
+.orren-ui .orren-composer-notice-close {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: none;
+  background: transparent;
+  color: var(--orren-muted);
+  cursor: pointer;
+  padding: 2px;
+}
+
+.orren-ui .orren-composer-hint {
+  max-width: 48rem;
+  margin: 5px auto 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 0 4px;
+  font-size: 11px;
+  color: var(--orren-muted);
+}
+
+.orren-ui .orren-composer-hint-text {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 3px;
+}
+
+.orren-ui .orren-composer-hint kbd {
+  font-family: inherit;
+  font-size: 10px;
+  font-weight: 600;
+  padding: 0.5px 4px;
+  border-radius: 4px;
+  border: 1px solid var(--orren-border);
+  background: var(--orren-surface);
+  color: var(--orren-text);
+}
+
+.orren-ui .orren-composer-mode-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 1px 7px;
+  border-radius: 999px;
+  border: 1px solid var(--orren-border);
+  background: var(--orren-surface);
+  color: var(--orren-text);
+  font-size: 10.5px;
+  font-weight: 500;
+  font-family: inherit;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: border-color 0.12s, color 0.12s;
+}
+
+.orren-ui .orren-composer-mode-pill:hover {
+  border-color: var(--orren-primary);
+  color: var(--orren-primary);
+}
+
+/* ============================================================================
+   Persistent Agent List & Shared Computer Viewer
+   ============================================================================ */
+
+.orren-ui .orren-persistent-list {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  background: var(--orren-surface);
+  color: var(--orren-text);
+}
+
+.orren-ui .orren-persistent-list-compact {
+  background: transparent;
+}
+
+.orren-ui .orren-persistent-list-collapsed {
+  align-items: center;
+  padding: 8px 0;
+  gap: 8px;
+}
+
+.orren-ui .orren-persistent-rail-items {
+  flex: 1;
+  min-height: 0;
+  width: 100%;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 0;
+}
+
+.orren-ui .orren-persistent-rail-btn {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 34px;
+  padding: 0;
+  border-radius: 10px;
+  border: 1.5px solid transparent;
+  background: transparent;
+  cursor: pointer;
+  transition: background-color 0.14s ease, border-color 0.14s ease, transform 0.12s ease;
+}
+
+.orren-ui .orren-persistent-rail-btn:hover {
+  background: color-mix(in srgb, var(--orren-border) 45%, transparent);
+}
+
+.orren-ui .orren-persistent-rail-btn-active {
+  border-color: var(--orren-primary);
+  background: color-mix(in srgb, var(--orren-primary) 12%, transparent);
+}
+
+.orren-ui .orren-persistent-rail-add {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  margin-top: 2px;
+  border-radius: 8px;
+  border: 1px dashed var(--orren-border);
+  background: transparent;
+  color: var(--orren-muted);
+  cursor: pointer;
+  transition: border-color 0.12s ease, color 0.12s ease, background-color 0.12s ease;
+}
+
+.orren-ui .orren-persistent-rail-add:hover {
+  border-color: var(--orren-primary);
+  color: var(--orren-primary);
+  background: color-mix(in srgb, var(--orren-primary) 8%, transparent);
+}
+
+.orren-ui .orren-persistent-rail-computer {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  border-radius: 8px;
+  color: var(--orren-muted);
+  flex-shrink: 0;
+}
+
+.orren-ui .orren-persistent-top-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.orren-ui .orren-persistent-add-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 6px;
+  border: 1px solid var(--orren-border);
+  background: var(--orren-bg);
+  color: var(--orren-text);
+  cursor: pointer;
+  transition: border-color 0.12s, background 0.12s, color 0.12s;
+}
+
+.orren-ui .orren-persistent-add-btn:hover {
+  border-color: var(--orren-primary);
+  color: var(--orren-primary);
+}
+
+.orren-ui .orren-persistent-picker {
+  margin: 0 8px 8px;
+  padding: 8px;
+  border-radius: var(--orren-radius);
+  border: 1px solid var(--orren-border);
+  background: var(--orren-surface);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.1);
+}
+
+.orren-ui .orren-persistent-picker-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--orren-muted);
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+}
+
+.orren-ui .orren-persistent-picker-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  max-height: 220px;
+  overflow-y: auto;
+}
+
+.orren-ui .orren-persistent-picker-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 6px 8px;
+  border-radius: 6px;
+  border: none;
+  background: transparent;
+  color: var(--orren-text);
+  text-align: left;
+  cursor: pointer;
+  font-family: inherit;
+}
+
+.orren-ui .orren-persistent-picker-item:hover {
+  background: var(--orren-tool-bg);
+}
+
+.orren-ui .orren-persistent-picker-empty {
+  font-size: 12px;
+  color: var(--orren-muted);
+  padding: 8px 4px;
+  text-align: center;
+}
+
+.orren-ui .orren-persistent-item-wrap {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  border-radius: var(--orren-radius);
+}
+
+.orren-ui .orren-persistent-item {
+  padding-right: 48px;
+}
+
+.orren-ui .orren-persistent-avatar-wrap {
+  position: relative;
+  flex-shrink: 0;
+}
+
+.orren-ui .orren-persistent-dot {
+  position: absolute;
+  right: -2px;
+  bottom: -2px;
+  width: 8px;
+  height: 8px;
+  border-radius: 999px;
+  border: 1.5px solid var(--orren-surface);
+}
+
+.orren-ui .orren-persistent-dot-running {
+  background: #22c55e;
+  box-shadow: 0 0 0 2px rgba(34, 197, 94, 0.25);
+}
+
+.orren-ui .orren-persistent-dot-attention {
+  background: #f59e0b;
+}
+
+.orren-ui .orren-persistent-row-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.orren-ui .orren-persistent-disp-pill,
+.orren-ui .orren-persistent-env-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border-radius: 999px;
+  border: 1px solid var(--orren-border);
+  background: var(--orren-tool-bg);
+  color: var(--orren-muted);
+  font-size: 10px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.orren-ui .orren-persistent-env-select {
+  height: 24px;
+  padding: 0 8px;
+  border-radius: 999px;
+  border: 1px solid var(--orren-border);
+  background: var(--orren-bg);
+  color: var(--orren-text);
+  font-size: 11px;
+  font-weight: 500;
+  font-family: inherit;
+  cursor: pointer;
+}
+
+.orren-ui .orren-persistent-row-actions {
+  position: absolute;
+  right: 6px;
+  top: 50%;
+  transform: translateY(-50%);
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  opacity: 0;
+  transition: opacity 0.12s;
+}
+
+.orren-ui .orren-persistent-item-wrap:hover .orren-persistent-row-actions,
+.orren-ui .orren-persistent-item-wrap:focus-within .orren-persistent-row-actions {
+  opacity: 1;
+}
+
+.orren-ui .orren-persistent-row-action-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  border-radius: 5px;
+  border: none;
+  background: transparent;
+  color: var(--orren-muted);
+  cursor: pointer;
+}
+
+.orren-ui .orren-persistent-row-action-btn:hover {
+  background: var(--orren-tool-bg);
+  color: var(--orren-text);
+}
+
+.orren-ui .orren-persistent-confirm-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 6px 8px;
+  margin: 2px 4px 4px;
+  border-radius: 6px;
+  background: var(--orren-tool-bg);
+  border: 1px solid var(--orren-border);
+  font-size: 11px;
+}
+
+.orren-ui .orren-persistent-confirm-yes {
+  padding: 2px 8px;
+  border-radius: 5px;
+  border: none;
+  background: var(--orren-primary);
+  color: var(--orren-primary-fg);
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.orren-ui .orren-persistent-confirm-no {
+  padding: 2px 8px;
+  border-radius: 5px;
+  border: 1px solid var(--orren-border);
+  background: transparent;
+  color: var(--orren-text);
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.orren-ui .orren-persistent-empty-cta {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 8px;
+  padding: 6px 12px;
+  border-radius: var(--orren-radius);
+  border: 1px solid var(--orren-border);
+  background: var(--orren-primary);
+  color: var(--orren-primary-fg);
+  font-size: 12px;
+  font-weight: 500;
+  font-family: inherit;
+  cursor: pointer;
+}
+
+.orren-ui .orren-persistent-computer-bar {
+  margin-top: auto;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 10px;
+  border-top: 1px solid var(--orren-border);
+  font-size: 11.5px;
+  color: var(--orren-muted);
+  transition: background-color 0.15s ease, border-color 0.15s ease;
+}
+
+.orren-ui .orren-persistent-computer-bar[role="button"]:hover {
+  background: color-mix(in srgb, var(--orren-primary) 8%, transparent);
+}
+
+.orren-ui .orren-persistent-computer-bar-active {
+  background: color-mix(in srgb, var(--orren-primary) 12%, transparent);
+  color: var(--orren-text);
+}
+
+.orren-ui .orren-persistent-computer-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.orren-ui .orren-persistent-computer-running .orren-persistent-computer-meta {
+  color: #16a34a;
+}
+
+.orren-ui .orren-persistent-computer-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 500;
+}
+
+.orren-ui .orren-persistent-computer-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 6px;
+  border: 1px solid var(--orren-border);
+  background: var(--orren-bg);
+  color: var(--orren-text);
+  cursor: pointer;
+}
+
+.orren-ui .orren-persistent-header-badges,
+.orren-ui .orren-persistent-header-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.orren-ui .orren-persistent-viewer-dock {
+  border-bottom: 1px solid var(--orren-border);
+  background: var(--orren-surface);
+  padding: 10px 12px;
+}
+
+.orren-ui .orren-persistent-empty-main {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  height: 100%;
+  padding: 32px;
+  text-align: center;
+  color: var(--orren-muted);
+}
+
+.orren-ui .orren-persistent-empty-main strong {
+  color: var(--orren-text);
+  font-size: 15px;
+}
+
+.orren-ui .orren-persistent-empty-main p {
+  max-width: 380px;
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+/* Computer Display Viewer */
+.orren-ui .orren-computer-viewer {
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--orren-border);
+  border-radius: var(--orren-radius);
+  overflow: hidden;
+  background: var(--orren-bg);
+}
+
+.orren-ui .orren-computer-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 7px 10px;
+  border-bottom: 1px solid var(--orren-border);
+  background: var(--orren-surface);
+  flex-wrap: wrap;
+}
+
+.orren-ui .orren-computer-toolbar-left,
+.orren-ui .orren-computer-toolbar-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.orren-ui .orren-computer-title {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--orren-text);
+}
+
+.orren-ui .orren-computer-badge {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 10.5px;
+  padding: 1px 6px;
+  border-radius: 5px;
+  background: var(--orren-tool-bg);
+  border: 1px solid var(--orren-border);
+  color: var(--orren-muted);
+}
+
+.orren-ui .orren-computer-status-pill {
+  font-size: 10.5px;
+  font-weight: 600;
+  padding: 1px 7px;
+  border-radius: 999px;
+}
+
+.orren-ui .orren-computer-pill-running {
+  background: rgba(34, 197, 94, 0.14);
+  color: #16a34a;
+}
+
+.orren-ui .orren-computer-pill-starting {
+  background: rgba(245, 158, 11, 0.16);
+  color: #d97706;
+}
+
+.orren-ui .orren-computer-pill-paused {
+  background: var(--orren-tool-bg);
+  color: var(--orren-muted);
+}
+
+.orren-ui .orren-computer-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 26px;
+  padding: 0 8px;
+  border-radius: 6px;
+  border: 1px solid var(--orren-border);
+  background: var(--orren-bg);
+  color: var(--orren-text);
+  font-size: 11.5px;
+  font-weight: 500;
+  font-family: inherit;
+  cursor: pointer;
+}
+
+.orren-ui .orren-computer-btn:hover {
+  border-color: var(--orren-primary);
+}
+
+.orren-ui .orren-computer-btn-active {
+  background: var(--orren-primary);
+  color: var(--orren-primary-fg);
+  border-color: var(--orren-primary);
+}
+
+.orren-ui .orren-computer-reset-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 10px;
+  background: rgba(245, 158, 11, 0.12);
+  border-bottom: 1px solid var(--orren-border);
+  font-size: 11.5px;
+  color: var(--orren-text);
+}
+
+.orren-ui .orren-computer-reset-actions {
+  display: inline-flex;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.orren-ui .orren-computer-warning {
+  padding: 6px 10px;
+  background: rgba(239, 68, 68, 0.1);
+  color: #dc2626;
+  font-size: 11.5px;
+  border-bottom: 1px solid var(--orren-border);
+}
+
+.orren-ui .orren-computer-stage {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 16 / 10;
+  max-height: 360px;
+  background: #0f172a;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  outline: none;
+}
+
+.orren-ui .orren-computer-stage-interactive {
+  cursor: crosshair;
+  box-shadow: inset 0 0 0 2px var(--orren-primary);
+}
+
+.orren-ui .orren-computer-frame {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  user-select: none;
+}
+
+.orren-ui .orren-computer-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 20px;
+  text-align: center;
+  color: #cbd5e1;
+  font-size: 12.5px;
+}
+
+.orren-ui .orren-computer-empty p {
+  max-width: 340px;
+  margin: 0;
+  font-size: 11.5px;
+  color: #94a3b8;
+}
+
+.orren-ui .orren-computer-preview-mock {
+  width: 100%;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  background: linear-gradient(145deg, #0f172a, #1e293b);
+  color: #e2e8f0;
+}
+
+.orren-ui .orren-computer-preview-chrome {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 10px;
+  background: rgba(15, 23, 42, 0.8);
+  border-bottom: 1px solid rgba(148, 163, 184, 0.18);
+}
+
+.orren-ui .orren-computer-preview-chrome > span {
+  width: 8px;
+  height: 8px;
+  border-radius: 999px;
+  background: rgba(148, 163, 184, 0.45);
+}
+
+.orren-ui .orren-computer-preview-url {
+  margin-left: 8px;
+  font-size: 11px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  color: #94a3b8;
+}
+
+.orren-ui .orren-computer-preview-body {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 20px;
+  text-align: center;
+}
+
+.orren-ui .orren-computer-preview-body p {
+  max-width: 340px;
+  margin: 0;
+  font-size: 12px;
+  color: #94a3b8;
+}
+
+/* Fieldguide history with the Inkwell first-message composer. Container queries
+   follow the actual host panel, including split panes and Studio previews. */
+.orren-ui .orren-guide { container: guide / inline-size; }
+.orren-ui .orren-guide .orren-workspace-sidebar {
+  width: clamp(230px, 24%, 302px);
+  background: color-mix(in srgb, var(--orren-tool-bg) 78%, var(--orren-surface));
+}
+.orren-ui .orren-guide .orren-session-list { background: transparent; }
+.orren-ui .orren-guide .orren-search-input { background: var(--orren-surface); }
+.orren-ui .orren-guide .orren-session-item-active { border-color: var(--orren-border); }
+.orren-ui .orren-guide-heading { display: grid; gap: 12px; padding: 15px 15px 6px; }
+.orren-ui .orren-guide-heading > div, .orren-ui .orren-start-actions, .orren-ui .orren-start-tools,
+.orren-ui .orren-start-agent, .orren-ui .orren-start-files, .orren-ui .orren-start-option,
+.orren-ui .orren-start-picker label, .orren-ui .orren-start-alert, .orren-ui .orren-start-recent button {
+  display: flex; align-items: center; gap: 9px; min-width: 0;
+}
+.orren-ui .orren-guide-heading > div, .orren-ui .orren-start-picker .orren-start-actions,
+.orren-ui .orren-start-recent button { justify-content: space-between; }
+.orren-ui .orren-guide-heading strong { font-size: 22px; letter-spacing: -.05em; }
+.orren-ui .orren-guide-heading > button, .orren-ui .orren-start-send {
+  border: none; display: inline-flex; align-items: center; justify-content: center;
+  font-weight: 600; font-size: 14px; gap: 6px; padding: 11px 16px;
+  border-radius: 999px; color: var(--orren-primary-fg); background: var(--orren-primary);
+}
+.orren-ui .orren-guide-heading > button:hover, .orren-ui .orren-start-send:hover { filter: brightness(1.09); }
+.orren-ui .orren-start-send:disabled { cursor: default; opacity: .55; }
+.orren-ui .orren-start {
+  container: start / inline-size; min-height: 0; flex: 1; display: flex; flex-direction: column;
+  overflow: auto; padding: clamp(16px, 4%, 52px); text-align: center;
+  background: radial-gradient(ellipse at center, color-mix(in srgb, var(--orren-tool-bg) 52%, transparent), transparent 72%);
+}
+.orren-ui .orren-start-center { margin: auto; width: min(100%, 700px); }
+.orren-ui .orren-start-face {
+  display: inline-grid; flex: none; place-items: center; overflow: hidden; width: 32px; height: 32px;
+  border-radius: 50%; color: var(--orren-primary); background: color-mix(in srgb,var(--orren-primary) 15%,var(--orren-surface));
+}
+.orren-ui .orren-start-face > img { width: 100%; height: 100%; object-fit: cover; }
+.orren-ui .orren-start-face > svg { width: 58%; height: 58%; }
+.orren-ui .orren-start-hero { display: flex; align-items: center; justify-content: center; gap: 10px; }
+.orren-ui .orren-start-hero .orren-start-face { width: clamp(58px, 12cqw, 88px); height: auto; aspect-ratio: 1; }
+.orren-ui .orren-start-hero::before, .orren-ui .orren-start-hero::after { content: '✦'; color: var(--orren-primary); font: 27px Georgia,serif; transform: translateY(12px); }
+.orren-ui .orren-start-hero::after { font-size: 34px; transform: translateY(-16px); }
+.orren-ui .orren-start h2 { margin: 14px 0 24px; font: 600 clamp(34px,8cqw,60px)/1.1 var(--orren-font); letter-spacing: -.065em; overflow-wrap: anywhere; }
+.orren-ui .orren-start h2 em { color: var(--orren-primary); font: italic 1.07em/1 Georgia,serif; letter-spacing: -.05em; }
+.orren-ui .orren-start-card {
+  margin: 0; padding: 20px 18px 14px; min-inline-size: 0; border-radius: calc(var(--orren-radius) * 1.5);
+  border: 1px solid var(--orren-border); background: var(--orren-surface); color: var(--orren-text);
+  box-shadow: 0 9px 32px #152e2610; text-align: left;
+}
+.orren-ui .orren-start-card:focus-within { border-color: var(--orren-primary); }
+.orren-ui .orren-start-card textarea, .orren-ui .orren-start-picker input {
+  color: inherit; border: none; outline: none; font: inherit; padding: 0; background: transparent; width: 100%;
+}
+.orren-ui .orren-start-card textarea { resize: vertical; display: block; min-height: 80px; max-height: 35vh; font-size: clamp(16px, 3cqw, 19px); margin-bottom: 14px; }
+.orren-ui .orren-start-card textarea::placeholder { color: var(--orren-muted); }
+.orren-ui .orren-start-actions { flex-wrap: wrap; }
+.orren-ui .orren-start-tools { margin-inline-start: auto; flex: none; }
+.orren-ui .orren-start-agent { max-width: min(100%, 255px); font-size: 14px; font-weight: 600; border: 1px solid var(--orren-border); padding: 5px 12px 5px 6px; border-radius: 999px; background: var(--orren-tool-bg); color: inherit; }
+.orren-ui .orren-start-agent svg, .orren-ui .orren-start-files svg { flex: none; }
+.orren-ui .orren-start-hint { color: var(--orren-muted); font-size: 12px; margin: 12px auto; }
+.orren-ui .orren-start-alert { justify-content: center; padding: 8px; color: var(--orren-text); overflow-wrap: anywhere; }
+.orren-ui .orren-start-files { justify-content: center; flex-wrap: wrap; margin-block: 12px; }
+.orren-ui .orren-start-files button { color: inherit; display: flex; gap: 6px; align-items: center; max-width: 100%; padding: 8px 12px; font-size: 13px; border: 1px solid var(--orren-border); background: var(--orren-surface); border-radius: var(--orren-radius); overflow-wrap: anywhere; }
+.orren-ui .orren-start-picker {
+  position: fixed; inset: 0; margin: auto; width: min(430px,92vw); max-height: 80dvh; overflow: auto;
+  padding: 20px; background: var(--orren-surface); color: var(--orren-text); border: 1px solid var(--orren-border); border-radius: var(--orren-radius);
+}
+.orren-ui .orren-start-picker::backdrop { background: #142d2566; backdrop-filter: blur(3px); }
+.orren-ui .orren-start-picker label { border: 1px solid var(--orren-border); border-radius: var(--orren-radius); padding: 10px; margin: 16px 0 8px; }
+.orren-ui .orren-start-picker label:focus-within { border-color: var(--orren-primary); }
+.orren-ui .orren-start-option, .orren-ui .orren-start-recent button { width: 100%; padding: 12px 8px; text-align: left; font-size: 14px; border: 0; background: transparent; color: inherit; border-radius: var(--orren-radius); }
+.orren-ui .orren-start-option span:nth-last-child(1), .orren-ui .orren-start-option span:nth-last-child(2):not(.orren-start-face) { flex: 1; overflow-wrap: anywhere; }
+.orren-ui .orren-start-option small { display: block; color: var(--orren-muted); margin-top: 3px; }
+.orren-ui .orren-start-option:hover, .orren-ui .orren-start-files button:hover, .orren-ui .orren-start-recent button:hover { background: var(--orren-tool-bg); }
+.orren-ui .orren-start-recent, .orren-ui .orren-guide-mobile { display: none; }
+@container start (max-width: 470px) {
+  .orren-ui .orren-start-card { padding: 14px 10px 10px; }
+  .orren-ui .orren-start-actions, .orren-ui .orren-start-tools { gap: 4px; }
+  .orren-ui .orren-start-send { width: 38px; height: 38px; padding: 0; }
+  .orren-ui .orren-start-send span { display: none; }
+  .orren-ui .orren-start-agent { max-width: 55%; font-size: 13px; }
+  .orren-ui .orren-start-agent .orren-start-face { width: 24px; height: 24px; }
+}
+@container guide (max-width: 720px) {
+  .orren-ui .orren-guide .orren-workspace-sidebar { position: absolute; inset: 0 auto 0 0; width: min(88%,310px); z-index: 20; visibility: hidden; transform: translateX(-100%); }
+  .orren-ui .orren-guide .orren-workspace-sidebar-open { transform: none; visibility: visible; }
+  .orren-ui .orren-guide .orren-mobile-sidebar-close, .orren-ui .orren-guide-mobile { display: flex; justify-content: space-between; align-items: center; padding: 10px 14px; }
+  .orren-ui .orren-guide .orren-mobile-sidebar-close { justify-content: flex-end; padding: 8px 12px 0; }
+  .orren-ui .orren-guide .orren-mobile-backdrop { display: block; position: absolute; inset: 0; z-index: 15; background: #112c2555; }
+  .orren-ui .orren-start-recent { display: block; margin-top: 24px; text-align: left; }
+  .orren-ui .orren-start-recent button { border-top: 1px solid var(--orren-border); border-radius: 0; }
+}
+
+/* Dashboard-style session title and overflow actions */
+.orren-ui .orren-compact-header {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  min-width: 0;
+  gap: 8px;
+}
+.orren-ui .orren-compact-heading {
+  display: flex;
+  align-items: baseline;
+  flex: 1;
+  min-width: 0;
+  gap: 10px;
+  color: var(--orren-muted);
+}
+.orren-ui .orren-compact-heading strong {
+  flex: none;
+  max-width: 48%;
+  color: var(--orren-text);
+  font-weight: 600;
+  font-size: 15px;
+}
+.orren-ui .orren-compact-heading [aria-hidden] { opacity: .52; }
+.orren-ui .orren-compact-header > .orren-icon-btn {
+  flex: none;
+  width: 36px;
+  height: 36px;
+  color: var(--orren-text);
+  border-radius: 50%;
+}
+.orren-ui .orren-compact-header:has(:popover-open) > button {
+  background: color-mix(in srgb, var(--orren-border) 50%, transparent);
+}
+.orren-ui .orren-session-menu {
+  position: fixed;
+  inset: auto;
+  width: min(320px, calc(100vw - 24px));
+  margin: 0;
+  padding: 6px;
+  border: 1px solid var(--orren-border);
+  border-radius: 15px;
+  background: var(--orren-surface);
+  color: var(--orren-text);
+  box-shadow: 0 12px 42px rgb(0 26 18 / 14%), 0 2px 6px rgb(0 26 18 / 5%);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.orren-ui .orren-session-menu > .orren-header-status { padding: 6px 10px; }
+.orren-ui .orren-session-menu > button,
+.orren-ui .orren-session-menu > div > :is(.orren-token-badge, .orren-subtle-btn) {
+  display: flex;
+  width: 100%;
+  min-height: 40px;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 10px;
+  padding: 8px 10px;
+  font-size: 13px;
+  font-weight: 500;
+  text-align: left;
+  color: inherit;
+  background: transparent;
+  border: 0;
+  border-radius: 9px;
+}
+.orren-ui .orren-session-menu > button > svg,
+.orren-ui .orren-session-menu > div > button > svg:first-child {
+  flex: none;
+  width: 16px;
+  height: 16px;
+}
+.orren-ui .orren-session-menu .orren-token-badge svg:last-child,
+.orren-ui .orren-session-menu .orren-files-anchor > button span:last-child {
+  margin-left: auto;
+  color: var(--orren-muted);
+}
+.orren-ui .orren-session-menu > .orren-usage {
+  padding-bottom: 5px;
+  margin-bottom: 5px;
+  border-bottom: 1px solid var(--orren-border);
+}
+.orren-ui .orren-session-menu button:disabled { opacity: .5; cursor: default; }
+.orren-ui .orren-session-menu button:enabled:hover,
+.orren-ui .orren-session-menu button[aria-expanded=true] {
+  background: color-mix(in srgb, var(--orren-border) 42%, transparent);
+}
+.orren-ui .orren-session-menu :is(.orren-files-popover, .orren-session-feedback-popover) {
+  position: static;
+  width: 100%;
+  max-width: none;
+  box-shadow: none;
+  margin-block: 4px;
+}
+@media (max-width: 560px) {
+  .orren-ui .orren-compact-heading { gap: 5px; font-size: 13px; }
+  .orren-ui .orren-compact-heading strong { font-size: 14px; }
+  .orren-ui .orren-session-menu > button,
+  .orren-ui .orren-session-menu > div > button { min-height: 44px; }
+}
