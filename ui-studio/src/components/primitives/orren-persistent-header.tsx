@@ -1,6 +1,7 @@
 "use client";
 
 import React from "react";
+import { EnvironmentIcon, EnvironmentSelect } from "./environment-icon";
 import { Monitor } from "lucide-react";
 import { useOrren } from "../../context/orren-provider";
 import { cn } from "../../lib/utils";
@@ -62,7 +63,8 @@ export function OrrenPersistentHeader({
   const persistentBadges = (
     <div className="orren-persistent-header-badges">
       {persistentCanSwitchEnvironment && !readOnly ? (
-        <select
+        <EnvironmentSelect
+          slug={activePersistentThread.trackedEnvironmentSlug}
           aria-label="Tracked environment"
           className="orren-persistent-env-select"
           value={activePersistentThread.trackedEnvironmentSlug}
@@ -80,9 +82,10 @@ export function OrrenPersistentHeader({
               {slug.charAt(0).toUpperCase() + slug.slice(1)}
             </option>
           ))}
-        </select>
+        </EnvironmentSelect>
       ) : (
         <span className="orren-persistent-env-pill">
+          <EnvironmentIcon slug={activePersistentThread.trackedEnvironmentSlug} size={12} spaced />
           {activePersistentThread.trackedEnvironmentName}
         </span>
       )}

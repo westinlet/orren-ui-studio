@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useMemo, useState } from "react";
+import { EnvironmentIcon } from "./environment-icon";
 import {
   Bot,
   EyeOff,
@@ -414,7 +415,10 @@ export function OrrenPersistentAgentList({
                         ? "Working…"
                         : needsAttention
                           ? "Waiting for you"
-                          : `${thread.trackedEnvironmentName} · ${formatRelativeTime(thread.lastMessageAt)}`}
+                          : <>
+                            <EnvironmentIcon slug={thread.trackedEnvironmentSlug} size={12} spaced />
+                            {thread.trackedEnvironmentName} · {formatRelativeTime(thread.lastMessageAt)}
+                          </>}
                     </div>
                   </div>
                   {isBusy && <Loader2 size={13} className="orren-spin" />}
