@@ -3101,6 +3101,48 @@
 .orren-ui .orren-tool-status { white-space: nowrap; font-variant-numeric: tabular-nums; }
 .orren-ui .orren-tool-card-error .orren-tool-status { color: var(--orren-text); font-weight: 600; }
 .orren-ui .orren-tool-pre { max-height: 16rem; overflow: auto; }
+.orren-ui .orren-tool-web-meta {
+  font-size: 11px;
+  color: var(--orren-muted);
+  margin-left: 4px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 220px;
+}
+.orren-ui .orren-web-result { display: flex; flex-direction: column; gap: 8px; font-size: 12px; }
+.orren-ui .orren-web-query { color: var(--orren-muted); }
+.orren-ui .orren-web-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.orren-ui .orren-web-item { display: flex; flex-direction: column; gap: 2px; }
+.orren-ui .orren-web-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--orren-primary, inherit);
+  font-weight: 500;
+  text-decoration: none;
+}
+.orren-ui .orren-web-link:hover { text-decoration: underline; }
+.orren-ui .orren-web-domain { font-size: 11px; color: var(--orren-muted); }
+.orren-ui .orren-web-snippet { margin: 0; font-size: 11.5px; color: var(--orren-muted); line-height: 1.4; }
+.orren-ui .orren-web-fetch-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+.orren-ui .orren-web-summary { color: var(--orren-text); line-height: 1.45; }
+.orren-ui .orren-web-visited { display: flex; flex-wrap: wrap; gap: 4px; }
+.orren-ui .orren-web-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 7px;
+  border-radius: 999px;
+  border: 1px solid var(--orren-border);
+  background: var(--orren-bg);
+  color: var(--orren-muted);
+  font-size: 11px;
+  text-decoration: none;
+}
+.orren-ui .orren-web-chip:hover { color: var(--orren-text); }
+.orren-ui .orren-web-actions summary { cursor: pointer; font-size: 11.5px; color: var(--orren-muted); }
+.orren-ui .orren-web-action-list { margin: 6px 0 0 16px; padding: 0; display: flex; flex-direction: column; gap: 3px; font-size: 11px; color: var(--orren-muted); }
 .orren-ui .orren-token-badge { padding: 3px 0; border: 0; background: transparent; }
 .orren-ui .orren-usage { min-width: 0; }
 .orren-ui button.orren-token-badge:hover { color: var(--orren-text); }
@@ -5283,4 +5325,170 @@
   .orren-ui .orren-compact-heading strong { font-size: 14px; }
   .orren-ui .orren-session-menu > button,
   .orren-ui .orren-session-menu > div > button { min-height: 44px; }
+}
+
+/* Generated Images Card (generate_image platform tool) */
+.orren-ui .orren-gen-image-card {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-block: 4px;
+  max-width: 560px;
+}
+
+.orren-ui .orren-gen-image-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.orren-ui .orren-gen-image-grid-single {
+  grid-template-columns: minmax(0, 1fr);
+  max-width: 420px;
+}
+
+.orren-ui .orren-gen-image-tile {
+  position: relative;
+  width: 100%;
+  overflow: hidden;
+  border-radius: calc(var(--orren-radius, 12px) * 0.9);
+  border: 1px solid var(--orren-border);
+  background: color-mix(in srgb, var(--orren-surface) 92%, var(--orren-border));
+}
+
+.orren-ui .orren-gen-image-tile-single {
+  max-height: 440px;
+}
+
+.orren-ui .orren-gen-image-btn {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  cursor: zoom-in;
+  color: var(--orren-muted);
+}
+
+.orren-ui .orren-gen-image-img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  transition: transform 0.2s ease;
+}
+
+.orren-ui .orren-gen-image-btn:hover .orren-gen-image-img {
+  transform: scale(1.015);
+}
+
+.orren-ui .orren-gen-image-hover-badge {
+  position: absolute;
+  top: 8px;
+  left: 8px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 999px;
+  background: rgba(0, 0, 0, 0.56);
+  color: #fff;
+  opacity: 0;
+  transition: opacity 0.15s ease;
+  pointer-events: none;
+}
+
+.orren-ui .orren-gen-image-tile:hover .orren-gen-image-hover-badge,
+.orren-ui .orren-gen-image-btn:focus-visible .orren-gen-image-hover-badge {
+  opacity: 1;
+}
+
+.orren-ui .orren-gen-image-dl-btn {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border: 0;
+  border-radius: 999px;
+  background: rgba(0, 0, 0, 0.56);
+  color: #fff;
+  cursor: pointer;
+  opacity: 0;
+  transition: opacity 0.15s ease, background 0.15s ease;
+}
+
+.orren-ui .orren-gen-image-tile:hover .orren-gen-image-dl-btn,
+.orren-ui .orren-gen-image-dl-btn:focus-visible {
+  opacity: 1;
+}
+
+.orren-ui .orren-gen-image-dl-btn:hover {
+  background: rgba(0, 0, 0, 0.78);
+}
+
+.orren-ui .orren-gen-image-loading,
+.orren-ui .orren-gen-image-fallback,
+.orren-ui .orren-gen-image-skeleton {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  width: 100%;
+  height: 100%;
+  min-height: 140px;
+  padding: 16px;
+  font-size: 12px;
+  color: var(--orren-muted);
+  text-align: center;
+}
+
+.orren-ui .orren-gen-image-skeleton {
+  border-radius: calc(var(--orren-radius, 12px) * 0.9);
+  border: 1px dashed var(--orren-border);
+  background: color-mix(in srgb, var(--orren-surface) 90%, var(--orren-border));
+}
+
+.orren-ui .orren-gen-image-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11px;
+  color: var(--orren-muted);
+}
+
+.orren-ui .orren-gen-image-error {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 9px 12px;
+  margin-block: 4px;
+  border-radius: calc(var(--orren-radius, 12px) * 0.75);
+  border: 1px solid color-mix(in srgb, #ef4444 35%, var(--orren-border));
+  background: color-mix(in srgb, #ef4444 8%, transparent);
+  color: var(--orren-text);
+  font-size: 12.5px;
+  line-height: 1.45;
+}
+
+.orren-ui .orren-gen-image-error svg {
+  flex: none;
+  margin-top: 2px;
+  color: #ef4444;
+}
+
+@media (max-width: 560px) {
+  .orren-ui .orren-gen-image-hover-badge,
+  .orren-ui .orren-gen-image-dl-btn {
+    opacity: 1;
+  }
 }

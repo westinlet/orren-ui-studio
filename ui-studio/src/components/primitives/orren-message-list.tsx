@@ -16,6 +16,7 @@ import {
   type OrrenNestedSubagentStep,
   type OrrenToolCallDescriptor,
 } from "./orren-message-item";
+import { parseGeneratedImagesToolResult } from "./orren-generated-image-card";
 
 type GroupedTimelineItem =
   | {
@@ -338,6 +339,7 @@ export interface OrrenMessageListProps {
   renderToolApprovalCard?: (tool: OrrenToolCallDescriptor) => React.ReactNode;
   renderUserQuestionCard?: (tool: OrrenToolCallDescriptor) => React.ReactNode;
   renderFeedbackCard?: (tool: OrrenToolCallDescriptor) => React.ReactNode;
+  renderGeneratedImages?: (tool: OrrenToolCallDescriptor) => React.ReactNode;
 }
 
 export function OrrenMessageList({
@@ -347,6 +349,7 @@ export function OrrenMessageList({
   renderToolApprovalCard,
   renderUserQuestionCard,
   renderFeedbackCard,
+  renderGeneratedImages,
 }: OrrenMessageListProps) {
   const {
     config,
@@ -393,7 +396,8 @@ export function OrrenMessageList({
               Boolean(t.approvalId) ||
               Boolean(t.questionId) ||
               t.toolName === "ask_user" ||
-              t.toolName === "request_feedback"
+              t.toolName === "request_feedback" ||
+              t.toolName === "generate_image"
           )
         : dedupedLiveTools,
     [config.behavior.streamingMode, dedupedLiveTools]
@@ -491,6 +495,7 @@ export function OrrenMessageList({
                   renderToolApprovalCard={renderToolApprovalCard}
                   renderUserQuestionCard={renderUserQuestionCard}
                   renderFeedbackCard={renderFeedbackCard}
+                  renderGeneratedImages={renderGeneratedImages}
                 />
               );
             }
@@ -546,8 +551,10 @@ export function OrrenMessageList({
                 t.toolName === "ask_user" ||
                 t.toolName === "request_feedback" ||
                 t.toolName === "submit_feedback" ||
+                t.toolName === "generate_image" ||
                 Boolean(parseFeedbackRequestToolResult(t.result)) ||
-                Boolean(parseFeedbackSubmittedToolResult(t.result))
+                Boolean(parseFeedbackSubmittedToolResult(t.result)) ||
+                Boolean(parseGeneratedImagesToolResult(t.result))
             );
             const subagentDisplay = config.behavior.subagentDisplay ?? "hidden";
             const visibleToolsCount = item.tools.filter((t) => {
@@ -609,6 +616,7 @@ export function OrrenMessageList({
                 renderToolApprovalCard={renderToolApprovalCard}
                 renderUserQuestionCard={renderUserQuestionCard}
                 renderFeedbackCard={renderFeedbackCard}
+                renderGeneratedImages={renderGeneratedImages}
               />
             );
           })}

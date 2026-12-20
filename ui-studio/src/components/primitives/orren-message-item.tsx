@@ -24,6 +24,10 @@ import { OrrenMcpConnectCard } from "./orren-mcp-connect-card";
 import { OrrenToolApprovalCard } from "./orren-tool-approval-card";
 import { OrrenUserQuestionCard } from "./orren-user-question-card";
 import { OrrenFeedbackCard } from "./orren-feedback-card";
+import {
+  OrrenGeneratedImageCard,
+  parseGeneratedImagesToolResult,
+} from "./orren-generated-image-card";
 import { OrrenMessageFeedbackBar } from "./orren-message-feedback-bar";
 import { OrrenMessageAttachments } from "./orren-image-gallery";
 
@@ -259,6 +263,8 @@ export interface OrrenMessageItemProps {
   renderUserQuestionCard?: (tool: OrrenToolCallDescriptor) => React.ReactNode;
   /** Optional custom feedback card renderer (return null/undefined to fall back to default card). */
   renderFeedbackCard?: (tool: OrrenToolCallDescriptor) => React.ReactNode;
+  /** Optional custom generated images card renderer (return null/undefined to fall back to default card). */
+  renderGeneratedImages?: (tool: OrrenToolCallDescriptor) => React.ReactNode;
   className?: string;
 }
 
@@ -292,6 +298,7 @@ export function OrrenMessageItem({
   renderToolApprovalCard,
   renderUserQuestionCard,
   renderFeedbackCard,
+  renderGeneratedImages,
   className,
 }: OrrenMessageItemProps) {
   const isUser = role === "user";
@@ -454,6 +461,30 @@ export function OrrenMessageItem({
                 questionStatus={tool.questionStatus}
                 args={tool.args}
                 result={tool.result}
+              />
+            );
+          }
+          // First-class Generated Image cards ALWAYS render (ignoring toolCallsDisplay: "hidden")
+          const isGeneratedImageTool =
+            tool.toolName === "generate_image" ||
+            Boolean(parseGeneratedImagesToolResult(tool.result));
+          if (isGeneratedImageTool) {
+            if (renderGeneratedImages) {
+              const customImg = renderGeneratedImages(tool);
+              if (customImg !== undefined && customImg !== null) {
+                return (
+                  <React.Fragment key={tool.toolCallId}>{customImg}</React.Fragment>
+                );
+              }
+            }
+            return (
+              <OrrenGeneratedImageCard
+                key={tool.toolCallId}
+                toolCallId={tool.toolCallId}
+                args={tool.args}
+                result={tool.result}
+                isError={tool.isError}
+                done={tool.done ?? tool.result !== undefined}
               />
             );
           }

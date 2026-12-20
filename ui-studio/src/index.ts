@@ -59,6 +59,13 @@ export {
   type OrrenFeedbackCardProps,
 } from "./components/primitives/orren-feedback-card";
 export {
+  OrrenGeneratedImageCard,
+  parseGeneratedImagesToolResult,
+  type OrrenGeneratedImageCardProps,
+  type OrrenGeneratedImagesPayload,
+  type OrrenGeneratedImageItem,
+} from "./components/primitives/orren-generated-image-card";
+export {
   OrrenMessageFeedbackBar,
   type OrrenMessageFeedbackBarProps,
 } from "./components/primitives/orren-message-feedback-bar";

@@ -1045,6 +1045,12 @@ const SAMPLE_IMG_BOARD =
     `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 500"><rect width="800" height="500" fill="#131c26"/><text x="48" y="68" fill="#f5fafd" font-family="system-ui,sans-serif" font-size="26" font-weight="700">Enterprise Renewal Blockers</text><rect x="48" y="106" width="216" height="330" rx="12" fill="#1b2938" stroke="#2d4356"/><rect x="292" y="106" width="216" height="330" rx="12" fill="#1b2938" stroke="#2d4356"/><rect x="536" y="106" width="216" height="330" rx="12" fill="#1b2938" stroke="#2d4356"/><rect x="66" y="150" width="180" height="68" rx="8" fill="#24384c"/><rect x="66" y="234" width="180" height="68" rx="8" fill="#24384c"/><rect x="310" y="150" width="180" height="84" rx="8" fill="#176ca0" opacity="0.55"/><rect x="554" y="150" width="180" height="68" rx="8" fill="#6ac8a6" opacity="0.45"/><text x="68" y="136" fill="#8ac8f0" font-family="monospace" font-size="15">IN REVIEW</text><text x="312" y="136" fill="#cfae6b" font-family="monospace" font-size="15">BLOCKED</text><text x="556" y="136" fill="#6ac8a6" font-family="monospace" font-size="15">READY</text></svg>`
   );
 
+const SAMPLE_IMG_GENERATED =
+  "data:image/svg+xml;utf8," +
+  encodeURIComponent(
+    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 500"><defs><linearGradient id="bg" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#141e30"/><stop offset="100%" stop-color="#243b55"/></linearGradient><linearGradient id="sun" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#fbbf24"/><stop offset="100%" stop-color="#f97316"/></linearGradient></defs><rect width="800" height="500" fill="url(#bg)"/><circle cx="560" cy="170" r="78" fill="url(#sun)" opacity="0.92"/><path d="M0 360 L190 210 L350 320 L510 190 L800 370 L800 500 L0 500 Z" fill="#0f172a" opacity="0.88"/><path d="M0 410 L240 290 L460 390 L670 270 L800 350 L800 500 L0 500 Z" fill="#1e293b" opacity="0.92"/></svg>`
+  );
+
 export const ORREN_SAMPLE_STEPS_BY_SESSION: Record<string, OrrenStep[]> = {
   sample_session_1: [
     {
@@ -1175,6 +1181,41 @@ Connect **Linear** above and I'll automatically pull the open renewal blockers f
       outputTokens: 612,
       totalTokens: 3452,
       createdAt: sampleBaseTime + 6200,
+    },
+    {
+      _id: "step_5b_gen_image",
+      sequence: 5.5,
+      kind: "tool_call",
+      agentId: "sample_agent_rev",
+      agentName: "Revenue Analyst",
+      toolCallId: "tc_gen_img_01",
+      toolName: "generate_image",
+      mcpServerName: "image_generation",
+      toolArgs: JSON.stringify({
+        prompt: "Minimalist twilight mountain horizon cover illustration for the Q4 board deck",
+        aspectRatio: "16:9",
+      }),
+      toolResult: JSON.stringify({
+        type: "orren_generated_images",
+        prompt: "Minimalist twilight mountain horizon cover illustration for the Q4 board deck",
+        aspectRatio: "16:9",
+        model: "openai/gpt-image-2.6-flare",
+        modelName: "GPT Image 2.6 Flare",
+        images: [
+          {
+            fileId: "sample_gen_img_1",
+            virtualPath: "/generated/q4-cover-horizon.png",
+            filename: "q4-cover-horizon.png",
+            mimeType: "image/png",
+            width: 1600,
+            height: 1000,
+            sizeBytes: 248320,
+            previewUrl: SAMPLE_IMG_GENERATED,
+          },
+        ],
+      }),
+      isError: false,
+      createdAt: sampleBaseTime + 6600,
     },
     {
       _id: "step_6_question",
