@@ -21,6 +21,10 @@ import type {
   OrrenToolApprovalStatus,
 } from "../../types";
 import { cn } from "../../lib/utils";
+import {
+  formatToolCallDisplay,
+  type OrrenToolCallDisplayStatus,
+} from "../../lib/format-tool-call";
 
 export interface OrrenToolApprovalCardProps {
   approvalId: string;
@@ -92,6 +96,8 @@ export function OrrenToolApprovalCard({
     isAnonymousUser,
     resolvingApprovalId,
     resolveToolApproval,
+    agentNamesById,
+    formatToolCall,
   } = useOrren();
 
   const [showReasonBox, setShowReasonBox] = useState(false);
@@ -109,6 +115,39 @@ export function OrrenToolApprovalCard({
   const { server, tool } = useMemo(
     () => parseDisplayTool(toolName, serverName),
     [toolName, serverName]
+  );
+  const displayStatus: OrrenToolCallDisplayStatus = isPending
+    ? "pending"
+    : isExecuting
+      ? "running"
+      : isDenied
+        ? "denied"
+        : isError
+          ? "error"
+          : "complete";
+  const formatted = useMemo(
+    () =>
+      formatToolCallDisplay(
+        {
+          toolName,
+          mcpServerName: serverName ?? server ?? undefined,
+          args,
+          result,
+          status: displayStatus,
+          agentNamesById,
+        },
+        formatToolCall
+      ),
+    [
+      toolName,
+      serverName,
+      server,
+      args,
+      result,
+      displayStatus,
+      agentNamesById,
+      formatToolCall,
+    ]
   );
   const formattedArgs = useMemo(() => formatJsonBlock(args), [args]);
   const formattedResult = useMemo(() => formatJsonBlock(result), [result]);
@@ -166,8 +205,21 @@ export function OrrenToolApprovalCard({
 
         <div className="orren-approval-heading">
           <div className="orren-approval-title-row">
-            {server && <span className="orren-approval-server">{server}</span>}
-            <span className="orren-approval-tool">{tool}</span>
+            <span
+              className="orren-approval-tool"
+              title={formatted.rawToolName}
+            >
+              <span>{formatted.action}</span>
+              {formatted.detail && (
+                <span className="orren-tool-detail">: {formatted.detail}</span>
+              )}
+              {formatted.serverLabel && (
+                <span className="orren-tool-server">
+                  {" "}
+                  · {formatted.serverLabel}
+                </span>
+              )}
+            </span>
             <span
               className={cn(
                 "orren-approval-pill",
@@ -183,7 +235,11 @@ export function OrrenToolApprovalCard({
           </div>
           {isPending && (
             <div className="orren-approval-subtitle">
-              Review the input parameters below before allowing this tool call.
+              Review the input parameters below before allowing{" "}
+              <code className="orren-tool-raw-id">
+                {server ? `${server} / ${tool}` : formatted.rawToolName}
+              </code>
+              .
             </div>
           )}
           {isDenied && reason && (

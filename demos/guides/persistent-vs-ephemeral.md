@@ -10,7 +10,7 @@ Orren supports two fundamentally different conversation lifecycles—and lets yo
 | **Cardinality** | Exactly **one** continuous 1:1 thread per `(user, agent)` | Unlimited separate threads (`+ New chat`) per user |
 | **Release Tracking** | Dynamically tracks live `production` releases on every turn (seamless upgrades without resetting history) | Pins the exact `agentVersionId` at session creation |
 | **Long Context** | Auto-compacts seamlessly over weeks/months into a single continuous relationship | Clean slate per support ticket, quote, or task; independently archivable |
-| **Shared Computer** | Optional shared per-user E2B computer with dedicated `DISPLAY=:N` per persistent agent | Per-session sandbox (when Computer tool enabled) |
+| **Shared Computer** | Optional shared per-user cloud computer with dedicated `DISPLAY=:N` per persistent agent | Per-session sandbox (when Computer tool enabled) |
 | **UI Studio Template** | `<OrrenProvider persistentMode>` + `<OrrenPersistentWorkspace />` | `<OrrenProvider>` + `<OrrenAgentWorkspace />` or `<OrrenChatPanel />` |
 | **Best For** | Dedicated Account Concierge, Executive Copilot, Ongoing Ops Partner | Per-ticket Support Desk, RMA Claims, Ad-Hoc Research & `@` Multi-Agent Threads |
 

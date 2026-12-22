@@ -16,6 +16,8 @@ import {
   type OrrenUserQuestionStatus,
 } from "../../types";
 import { cn, formatTime, formatTokens, getInitials } from "../../lib/utils";
+import { formatToolCallDisplay } from "../../lib/format-tool-call";
+import { useOptionalOrren } from "../../context/orren-provider";
 import { MessageCopy, OrrenMarkdown } from "./orren-markdown";
 import { OrrenReasoningBlock } from "./orren-reasoning-block";
 import { OrrenToolCallCard } from "./orren-tool-call-card";
@@ -83,6 +85,7 @@ export interface OrrenToolCallDescriptor {
 
 function OrrenSubagentTraceCard({ tool }: { tool: OrrenToolCallDescriptor }) {
   const [open, setOpen] = useState(Boolean(tool.isError));
+  const orrenCtx = useOptionalOrren();
   const parsedArgs =
     typeof tool.args === "string"
       ? (() => {
@@ -183,33 +186,62 @@ function OrrenSubagentTraceCard({ tool }: { tool: OrrenToolCallDescriptor }) {
               <div style={{ fontSize: "11px", opacity: 0.65 }}>
                 Subagent steps ({tool.nestedSteps.length})
               </div>
-              {tool.nestedSteps.map((st) => (
-                <details
-                  key={st.id}
-                  style={{
-                    border: "1px solid var(--orren-border, rgba(128,128,128,0.2))",
-                    borderRadius: "6px",
-                    padding: "4px 8px",
-                  }}
-                >
-                  <summary style={{ cursor: "pointer", fontSize: "11px" }}>
-                    {st.kind === "thinking"
-                      ? "Reasoning"
-                      : st.toolName || "Tool call"}
-                    {st.isError ? " · Error" : ""}
-                  </summary>
-                  {st.args && (
-                    <pre style={{ fontSize: "11px", overflowX: "auto", margin: "4px 0" }}>
-                      {st.args}
-                    </pre>
-                  )}
-                  {(st.result || st.content) && (
-                    <pre style={{ fontSize: "11px", overflowX: "auto", margin: "4px 0", whiteSpace: "pre-wrap" }}>
-                      {st.result || st.content}
-                    </pre>
-                  )}
-                </details>
-              ))}
+              {tool.nestedSteps.map((st) => {
+                const nestedFormatted =
+                  st.kind === "tool_call" && st.toolName
+                    ? formatToolCallDisplay(
+                        {
+                          toolName: st.toolName,
+                          args: st.args,
+                          result: st.result,
+                          status: st.isError ? "error" : "complete",
+                          agentNamesById: orrenCtx?.agentNamesById,
+                        },
+                        orrenCtx?.formatToolCall
+                      )
+                    : null;
+                return (
+                  <details
+                    key={st.id}
+                    style={{
+                      border: "1px solid var(--orren-border, rgba(128,128,128,0.2))",
+                      borderRadius: "6px",
+                      padding: "4px 8px",
+                    }}
+                  >
+                    <summary
+                      style={{ cursor: "pointer", fontSize: "11px" }}
+                      title={nestedFormatted?.rawToolName}
+                    >
+                      {st.kind === "thinking"
+                        ? "Reasoning"
+                        : nestedFormatted?.label || st.toolName || "Tool call"}
+                    </summary>
+                    {nestedFormatted && (
+                      <div
+                        style={{
+                          fontSize: "10.5px",
+                          opacity: 0.65,
+                          fontFamily: "ui-monospace, SFMono-Regular, Menlo, monospace",
+                          marginTop: "4px",
+                        }}
+                      >
+                        {nestedFormatted.rawToolName}
+                      </div>
+                    )}
+                    {st.args && (
+                      <pre style={{ fontSize: "11px", overflowX: "auto", margin: "4px 0" }}>
+                        {st.args}
+                      </pre>
+                    )}
+                    {(st.result || st.content) && (
+                      <pre style={{ fontSize: "11px", overflowX: "auto", margin: "4px 0", whiteSpace: "pre-wrap" }}>
+                        {st.result || st.content}
+                      </pre>
+                    )}
+                  </details>
+                );
+              })}
             </div>
           )}
           {tool.result && (
@@ -350,6 +382,7 @@ export function OrrenMessageItem({
                 <OrrenToolCallCard
                   key={tool.toolCallId}
                   toolName={tool.toolName}
+                  mcpServerName={tool.mcpServerName}
                   args={tool.args}
                   result={tool.result}
                   isError={true}
@@ -510,6 +543,7 @@ export function OrrenMessageItem({
             <OrrenToolCallCard
               key={tool.toolCallId}
               toolName={tool.toolName}
+              mcpServerName={tool.mcpServerName}
               args={tool.args}
               result={tool.result}
               isError={tool.isError}

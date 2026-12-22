@@ -10,6 +10,16 @@ export {
   getInitials,
   themeToCssVariables,
 } from "./lib/utils";
+export {
+  formatToolCallDisplay,
+  humanizeMcpToolName,
+  extractDomainFromUrl,
+  type OrrenToolCallDisplayStatus,
+  type OrrenToolCallIconKind,
+  type OrrenToolCallFormatContext,
+  type OrrenFormattedToolCall,
+  type OrrenToolCallFormatter,
+} from "./lib/format-tool-call";
 
 // REST / SSE Client
 export {

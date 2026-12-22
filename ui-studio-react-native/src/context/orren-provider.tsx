@@ -18,6 +18,7 @@ import {
   resolveNativeTheme,
   type ResolvedOrrenTheme,
 } from "../theme";
+import type { OrrenToolCallFormatter } from "../lib/format-tool-call";
 import type {
   OrrenAgentInfo,
   OrrenCustomContext,
@@ -122,6 +123,8 @@ export interface OrrenContextValue {
   refreshPersistentAgents: () => Promise<void>;
   agentIdentity: { name: string; avatarUrl?: string };
   userIdentity: { name: string; avatarUrl?: string };
+  agentNamesById: Record<string, string>;
+  formatToolCall?: OrrenToolCallFormatter;
   simulateStream: () => void;
 }
 
@@ -144,6 +147,7 @@ interface RawGatewayStep {
   reasoning?: string;
   toolCallId?: string;
   toolName?: string;
+  mcpServerName?: string;
   toolArgs?: string;
   toolResult?: string;
   toolCalls?: OrrenStep["toolCalls"];
@@ -248,6 +252,7 @@ function normalizeGatewaySteps(rawSteps: unknown[]): OrrenStep[] {
         const tc = {
           id: raw.toolCallId || raw._id,
           name: raw.toolName || "tool",
+          mcpServerName: raw.mcpServerName,
           args: parsedArgs,
           result: raw.toolResult,
           isError: isErr,
@@ -336,6 +341,8 @@ export interface OrrenProviderProps extends OrrenNativeClientOptions {
     | null
     | undefined
     | Promise<OrrenCustomContext | null | undefined>;
+  /** Optional custom formatter to override default human-readable tool call display labels. */
+  formatToolCall?: OrrenToolCallFormatter;
   children: React.ReactNode;
 }
 
@@ -351,6 +358,7 @@ export function OrrenProvider({
   onError,
   clientContext,
   getTurnContext,
+  formatToolCall,
   children,
   ...clientOpts
 }: OrrenProviderProps) {
@@ -647,6 +655,7 @@ export function OrrenProvider({
           {
             id,
             name: evt.toolName || "tool",
+            mcpServerName: evt.mcpServerName,
             args: evt.args,
             status: "running",
           },
@@ -670,6 +679,7 @@ export function OrrenProvider({
           t.id === id
             ? {
                 ...t,
+                mcpServerName: evt.mcpServerName ?? t.mcpServerName,
                 result: evt.result,
                 isError: evt.isError,
                 status: evt.isError ? "error" : "done",
@@ -1239,6 +1249,17 @@ export function OrrenProvider({
     [userOverride, config.identity]
   );
 
+  const agentNamesById = useMemo<Record<string, string>>(() => {
+    const map: Record<string, string> = {};
+    for (const a of agents) {
+      if (a._id && a.name) map[a._id] = a.name;
+    }
+    for (const p of persistentAgents) {
+      if (p.agentId && p.agentName) map[p.agentId] = p.agentName;
+    }
+    return map;
+  }, [agents, persistentAgents]);
+
   const value = useMemo<OrrenContextValue>(
     () => ({
       client,
@@ -1299,6 +1320,8 @@ export function OrrenProvider({
       refreshPersistentAgents,
       agentIdentity,
       userIdentity,
+      agentNamesById,
+      formatToolCall,
       simulateStream,
     }),
     [
@@ -1306,6 +1329,7 @@ export function OrrenProvider({
       activeSessionId,
       adapters,
       agentIdentity,
+      agentNamesById,
       agents,
       answerUserQuestion,
       archiveFilter,
@@ -1321,6 +1345,7 @@ export function OrrenProvider({
       enqueueMessage,
       error,
       filesModalOpen,
+      formatToolCall,
       gallery,
       isLoadingConfig,
       isLoadingSessions,

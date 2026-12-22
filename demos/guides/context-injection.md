@@ -27,7 +27,7 @@ const upstream = await fetch(`${process.env.ORREN_GATEWAY_URL}/v1/embed/tokens`,
     userId: customer.id,
     agentId: process.env.ORREN_AGENT_ID,
     environment: "production",
-    // Server-staged in Convex — only a compact hash handle enters the JWT!
+    // Staged server-side by Orren — only a compact hash handle enters the JWT!
     // Auto-seeds new sessions and auto-syncs existing sessions whenever the hash changes.
     context: {
       user: {

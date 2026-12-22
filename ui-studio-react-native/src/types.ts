@@ -243,6 +243,7 @@ export interface OrrenTokenUsage {
 export interface OrrenToolCall {
   id: string;
   name: string;
+  mcpServerName?: string;
   args?: Record<string, unknown>;
   result?: string;
   isError?: boolean;

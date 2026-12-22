@@ -74,6 +74,7 @@ export interface OrrenStreamEvent {
   delta?: string;
   toolCallId?: string;
   toolName?: string;
+  mcpServerName?: string;
   args?: Record<string, unknown>;
   result?: string;
   isError?: boolean;

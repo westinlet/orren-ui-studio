@@ -1,26 +1,65 @@
-import React, { useState } from "react";
+import React, { useMemo, useState } from "react";
 import { ActivityIndicator, Pressable, Text, View } from "react-native";
 import { useOrren } from "../../context/orren-provider";
+import {
+  formatToolCallDisplay,
+  type OrrenToolCallDisplayStatus,
+  type OrrenToolCallFormatter,
+} from "../../lib/format-tool-call";
 import type { OrrenToolCall, OrrenToolCallsDisplay } from "../../types";
 
 export interface OrrenToolCallCardProps {
   toolCall: OrrenToolCall;
   display?: OrrenToolCallsDisplay;
+  formatToolCall?: OrrenToolCallFormatter;
 }
 
 export function OrrenToolCallCard({
   toolCall,
   display,
+  formatToolCall: explicitFormatter,
 }: OrrenToolCallCardProps) {
-  const { config, theme } = useOrren();
+  const { config, theme, agentNamesById, formatToolCall: ctxFormatter } =
+    useOrren();
   const mode = display ?? config.behavior.toolCallsDisplay;
   const [open, setOpen] = useState(false);
-
-  if (mode === "hidden") return null;
 
   const isRunning = toolCall.status === "running";
   const isError = Boolean(toolCall.isError || toolCall.status === "error");
   const canExpand = mode === "detailed";
+
+  const displayStatus: OrrenToolCallDisplayStatus = isRunning
+    ? "running"
+    : isError
+      ? "error"
+      : "complete";
+
+  const formatted = useMemo(
+    () =>
+      formatToolCallDisplay(
+        {
+          toolName: toolCall.name,
+          mcpServerName: toolCall.mcpServerName,
+          args: toolCall.args,
+          result: toolCall.result,
+          status: displayStatus,
+          agentNamesById,
+        },
+        explicitFormatter ?? ctxFormatter
+      ),
+    [
+      toolCall.name,
+      toolCall.mcpServerName,
+      toolCall.args,
+      toolCall.result,
+      displayStatus,
+      agentNamesById,
+      explicitFormatter,
+      ctxFormatter,
+    ]
+  );
+
+  if (mode === "hidden") return null;
 
   return (
     <View
@@ -35,6 +74,7 @@ export function OrrenToolCallCard({
       <Pressable
         disabled={!canExpand}
         onPress={() => setOpen((v) => !v)}
+        accessibilityLabel={formatted.label}
         style={{
           flexDirection: "row",
           alignItems: "center",
@@ -61,13 +101,23 @@ export function OrrenToolCallCard({
             numberOfLines={1}
             style={{
               fontSize: 12.5,
-              fontWeight: "600",
+              fontWeight: "500",
               color: theme.colors.text,
-              fontFamily: theme.monoFontFamily,
+              fontFamily: theme.fontFamily,
               flex: 1,
             }}
           >
-            {toolCall.name}
+            {formatted.action}
+            {formatted.detail ? (
+              <Text style={{ fontWeight: "400", color: theme.colors.mutedText }}>
+                {`: ${formatted.detail}`}
+              </Text>
+            ) : null}
+            {formatted.serverLabel ? (
+              <Text style={{ fontWeight: "400", color: theme.colors.mutedText }}>
+                {` · ${formatted.serverLabel}`}
+              </Text>
+            ) : null}
           </Text>
         </View>
         {canExpand && (
@@ -86,6 +136,21 @@ export function OrrenToolCallCard({
             gap: 8,
           }}
         >
+          <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+            <Text style={{ fontSize: 11, fontWeight: "600", color: theme.colors.mutedText }}>
+              Tool
+            </Text>
+            <Text
+              selectable
+              style={{
+                fontSize: 11,
+                color: theme.colors.mutedText,
+                fontFamily: theme.monoFontFamily,
+              }}
+            >
+              {formatted.rawToolName}
+            </Text>
+          </View>
           {toolCall.args && (
             <View style={{ gap: 4 }}>
               <Text style={{ fontSize: 11, fontWeight: "600", color: theme.colors.mutedText }}>

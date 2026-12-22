@@ -3,28 +3,56 @@
 import React, { useMemo, useState } from "react";
 import {
   AlertCircle,
-  CheckCircle2,
+  BarChart3,
+  BookOpen,
+  Bot,
+  Brain,
   ChevronDown,
   ChevronRight,
   ExternalLink,
+  FilePenLine,
+  FileText,
+  FolderOpen,
+  GitBranch,
   Globe,
+  Image as ImageIcon,
   Loader2,
+  MessageSquare,
+  Monitor,
+  Plug,
+  Rocket,
   Search,
+  Shield,
+  SlidersHorizontal,
+  Sparkles,
+  Terminal,
+  Trash2,
+  Wrench,
 } from "lucide-react";
 import type {
   OrrenToolApprovalResolution,
   OrrenToolCallsDisplay,
 } from "../../types";
+import { useOptionalOrren } from "../../context/orren-provider";
+import {
+  formatToolCallDisplay,
+  type OrrenToolCallDisplayStatus,
+  type OrrenToolCallFormatter,
+  type OrrenToolCallIconKind,
+} from "../../lib/format-tool-call";
 import { cn } from "../../lib/utils";
 
 export interface OrrenToolCallCardProps {
   toolName: string;
+  mcpServerName?: string;
   args?: string | Record<string, unknown>;
   result?: string;
   isError?: boolean;
   done?: boolean;
   approvalResolution?: OrrenToolApprovalResolution;
   display: OrrenToolCallsDisplay;
+  agentNamesById?: Record<string, string>;
+  formatToolCall?: OrrenToolCallFormatter;
   className?: string;
 }
 
@@ -119,21 +147,6 @@ function tryParseWebResult(
   }
 }
 
-function tryParseArgsObject(
-  args?: string | Record<string, unknown>
-): Record<string, unknown> | null {
-  if (!args) return null;
-  if (typeof args === "object") return args;
-  try {
-    const parsed = JSON.parse(args);
-    return parsed && typeof parsed === "object"
-      ? (parsed as Record<string, unknown>)
-      : null;
-  } catch {
-    return null;
-  }
-}
-
 function autoResolutionBadge(
   resolution?: OrrenToolApprovalResolution
 ): { label: string; isDenied: boolean } | null {
@@ -165,23 +178,114 @@ function formatJsonPreview(value?: string | Record<string, unknown>): string {
   }
 }
 
+function renderCategoryIcon(icon: OrrenToolCallIconKind) {
+  const props = { size: 13, className: "orren-tool-icon-ok" };
+  switch (icon) {
+    case "search":
+      return <Search {...props} />;
+    case "globe":
+      return <Globe {...props} />;
+    case "terminal":
+      return <Terminal {...props} />;
+    case "file":
+      return <FileText {...props} />;
+    case "file-edit":
+      return <FilePenLine {...props} />;
+    case "folder":
+      return <FolderOpen {...props} />;
+    case "book":
+      return <BookOpen {...props} />;
+    case "brain":
+      return <Brain {...props} />;
+    case "image":
+      return <ImageIcon {...props} />;
+    case "monitor":
+      return <Monitor {...props} />;
+    case "bot":
+      return <Bot {...props} />;
+    case "branch":
+      return <GitBranch {...props} />;
+    case "rocket":
+      return <Rocket {...props} />;
+    case "shield":
+      return <Shield {...props} />;
+    case "plug":
+      return <Plug {...props} />;
+    case "sliders":
+      return <SlidersHorizontal {...props} />;
+    case "trash":
+      return <Trash2 {...props} />;
+    case "chart":
+      return <BarChart3 {...props} />;
+    case "message":
+      return <MessageSquare {...props} />;
+    case "sparkles":
+      return <Sparkles {...props} />;
+    case "wrench":
+    default:
+      return <Wrench {...props} />;
+  }
+}
+
 export function OrrenToolCallCard({
   toolName,
+  mcpServerName,
   args,
   result,
   isError = false,
   done = true,
   approvalResolution,
   display,
+  agentNamesById: explicitAgentNamesById,
+  formatToolCall: explicitFormatter,
   className,
 }: OrrenToolCallCardProps) {
   const [expanded, setExpanded] = useState(false);
+  const orrenCtx = useOptionalOrren();
+
+  const agentNamesById = explicitAgentNamesById ?? orrenCtx?.agentNamesById;
+  const customFormatter = explicitFormatter ?? orrenCtx?.formatToolCall;
+
+  const autoBadge = autoResolutionBadge(approvalResolution);
+  const isDenied = Boolean(autoBadge?.isDenied);
+  const failed = isError || isDenied;
+
+  const displayStatus: OrrenToolCallDisplayStatus = !done
+    ? "running"
+    : isDenied
+      ? "denied"
+      : isError
+        ? "error"
+        : "complete";
+
+  const formatted = useMemo(
+    () =>
+      formatToolCallDisplay(
+        {
+          toolName,
+          mcpServerName,
+          args,
+          result,
+          status: displayStatus,
+          agentNamesById,
+        },
+        customFormatter
+      ),
+    [
+      toolName,
+      mcpServerName,
+      args,
+      result,
+      displayStatus,
+      agentNamesById,
+      customFormatter,
+    ]
+  );
 
   const webResult = useMemo(
     () => (done && !isError ? tryParseWebResult(toolName, result) : null),
     [done, isError, toolName, result]
   );
-  const argsObj = useMemo(() => tryParseArgsObject(args), [args]);
 
   if (display === "hidden") return null;
 
@@ -190,16 +294,12 @@ export function OrrenToolCallCard({
     isDetailed && expanded && !webResult ? formatJsonPreview(args) : "";
   const resultText =
     isDetailed && expanded && !webResult ? formatJsonPreview(result) : "";
-  const autoBadge = autoResolutionBadge(approvalResolution);
-  const failed = isError || autoBadge?.isDenied;
 
+  // Only show non-redundant compact outcome metadata (domain is already in the title for web_fetch)
   const webHeaderMeta = (() => {
     if (webResult?.type === "orren_web_search") {
       const count = webResult.resultCount ?? webResult.results?.length ?? 0;
       return `${count} result${count === 1 ? "" : "s"}`;
-    }
-    if (webResult?.type === "orren_web_fetch") {
-      return webResult.domain || undefined;
     }
     if (webResult?.type === "orren_web_browse") {
       const backendLabel =
@@ -207,25 +307,10 @@ export function OrrenToolCallCard({
       const steps = webResult.stepsTaken ?? 0;
       return `${backendLabel} · ${steps} step${steps === 1 ? "" : "s"}`;
     }
-    if (!done && toolName === "web_search" && typeof argsObj?.query === "string") {
-      return `"${argsObj.query.slice(0, 40)}"`;
-    }
-    if (
-      !done &&
-      (toolName === "web_browse" || toolName === "web_browse_interact") &&
-      typeof argsObj?.startUrl === "string"
-    ) {
-      return argsObj.startUrl.replace(/^https?:\/\//i, "").slice(0, 40);
-    }
     return undefined;
   })();
 
-  const isWebSearch = toolName === "web_search";
-  const isWebTool =
-    toolName === "web_search" ||
-    toolName === "web_fetch" ||
-    toolName === "web_browse" ||
-    toolName === "web_browse_interact";
+  const hasRightContent = Boolean(webHeaderMeta || autoBadge || isDetailed);
 
   return (
     <div
@@ -247,49 +332,54 @@ export function OrrenToolCallCard({
             <Loader2 size={13} className="orren-spin orren-tool-icon-primary" />
           ) : failed ? (
             <AlertCircle size={13} className="orren-tool-icon-error" />
-          ) : isWebTool ? (
-            isWebSearch ? (
-              <Search size={13} className="orren-tool-icon-ok" />
-            ) : (
-              <Globe size={13} className="orren-tool-icon-ok" />
-            )
           ) : (
-            <CheckCircle2 size={13} className="orren-tool-icon-ok" />
+            renderCategoryIcon(formatted.icon)
           )}
-          <span className="orren-tool-name" title={toolName}>
-            {toolName}
+          <span className="orren-tool-title" title={formatted.rawToolName}>
+            <span className="orren-tool-action">{formatted.action}</span>
+            {formatted.detail && (
+              <span className="orren-tool-detail">: {formatted.detail}</span>
+            )}
+            {formatted.serverLabel && (
+              <span className="orren-tool-server">
+                {" "}
+                · {formatted.serverLabel}
+              </span>
+            )}
           </span>
-          {webHeaderMeta && (
-            <span className="orren-tool-web-meta">{webHeaderMeta}</span>
-          )}
         </span>
-        <span className="orren-tool-right">
-          {autoBadge && (
-            <span
-              className={cn(
-                "orren-auto-approval-pill",
-                autoBadge.isDenied && "orren-auto-approval-pill-denied"
-              )}
-            >
-              {autoBadge.label}
-            </span>
-          )}
-          <span className="orren-tool-status">
-            {!done
-              ? "Running"
-              : autoBadge?.isDenied
-                ? "Denied"
-                : isError
-                  ? "Failed"
-                  : "Complete"}
+        {hasRightContent && (
+          <span className="orren-tool-right">
+            {webHeaderMeta && (
+              <span className="orren-tool-web-meta">{webHeaderMeta}</span>
+            )}
+            {autoBadge && (
+              <span
+                className={cn(
+                  "orren-auto-approval-pill",
+                  autoBadge.isDenied && "orren-auto-approval-pill-denied"
+                )}
+              >
+                {autoBadge.label}
+              </span>
+            )}
+            {isDetailed &&
+              (expanded ? (
+                <ChevronDown size={13} />
+              ) : (
+                <ChevronRight size={13} />
+              ))}
           </span>
-          {isDetailed &&
-            (expanded ? <ChevronDown size={13} /> : <ChevronRight size={13} />)}
-        </span>
+        )}
       </button>
 
       {isDetailed && expanded && (
         <div className="orren-tool-details">
+          <div className="orren-tool-raw-row">
+            <span className="orren-tool-raw-label">Tool</span>
+            <code className="orren-tool-raw-id">{formatted.rawToolName}</code>
+          </div>
+
           {webResult?.type === "orren_web_search" && (
             <div className="orren-web-result">
               {webResult.query && (

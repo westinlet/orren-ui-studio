@@ -58,6 +58,7 @@ import {
   type OrrenUserQuestionRecord,
 } from "../types";
 import { cn, themeToCssVariables } from "../lib/utils";
+import type { OrrenToolCallFormatter } from "../lib/format-tool-call";
 import { OrrenImageGalleryProvider, useOrrenImageGallery } from "./orren-image-gallery";
 import {
   OrrenImageGallery,
@@ -128,9 +129,9 @@ export interface OrrenProviderProps {
   onSessionChange?: (sessionId: string | null) => void;
   /** Callback invoked when selected agent changes. */
   onAgentChange?: (agentId: string) => void;
-  /** Enables 1:1 persistent agent sessions + shared per-user E2B computer mode. */
+  /** Enables 1:1 persistent agent sessions + shared per-user cloud computer mode. */
   persistentMode?: boolean;
-  /** Optional host-pushed persistent agents payload (e.g., reactive Convex query in Orren's sidebar). */
+  /** Optional host-pushed persistent agents payload (e.g., reactive sidebar query). */
   livePersistentPayload?: OrrenPersistentListPayload | null;
   /** Optional callback when a user selects/opens a persistent agent in persistent mode. */
   onSelectPersistentAgent?: (agentId: string, sessionId: string) => void;
@@ -148,6 +149,8 @@ export interface OrrenProviderProps {
   sessionContext?: OrrenCustomContext | null;
   /** Optional server-trusted per-turn context (for server-authenticated or proxy callers). */
   turnContext?: OrrenCustomContext | null;
+  /** Optional custom formatter to override default human-readable tool call display labels. */
+  formatToolCall?: OrrenToolCallFormatter;
 }
 
 export interface OrrenContextValue {
@@ -332,7 +335,7 @@ export interface OrrenContextValue {
     options: { path?: string; agentId?: string; clearAll?: boolean }
   ) => Promise<{ deleted?: boolean; deletedCount?: number; freedBytes: number }>;
   simulateStream: () => void;
-  /** Persistent 1:1 agent sessions & shared per-user E2B computer API */
+  /** Persistent 1:1 agent sessions & shared per-user cloud computer API */
   persistentMode: boolean;
   persistentThreads: OrrenPersistentAgentThread[];
   availablePersistentAgents: OrrenPersistentAvailableAgent[];
@@ -371,6 +374,10 @@ export interface OrrenContextValue {
   openImageGallery: (images: OrrenGalleryImage[], initialIndex?: number) => void;
   closeImageGallery: () => void;
   setGalleryIndex: (index: number) => void;
+  /** Lookup map of known agent IDs to display names (used to enrich tool call labels). */
+  agentNamesById: Record<string, string>;
+  /** Optional custom formatter for tool call display labels. */
+  formatToolCall?: OrrenToolCallFormatter;
 }
 
 const OrrenContext = createContext<OrrenContextValue | null>(null);
@@ -472,6 +479,7 @@ export function OrrenProvider({
   getTurnContext,
   sessionContext,
   turnContext,
+  formatToolCall,
 }: OrrenProviderProps) {
   const config = useMemo(() => {
     const merged = mergeOrrenConfig(partialConfig);
@@ -819,6 +827,8 @@ export function OrrenProvider({
           toolCallId: ev.toolCallId || `tc_${Date.now()}`,
           toolName: ev.toolName || "tool",
           args: ev.args || {},
+          mcpServerId: ev.mcpServerId,
+          mcpServerName: ev.mcpServerName,
           done: false,
         },
       ]);
@@ -4537,12 +4547,30 @@ export function OrrenProvider({
     [mode]
   );
 
+  const agentNamesById = useMemo<Record<string, string>>(() => {
+    const map: Record<string, string> = {};
+    for (const a of agents) {
+      if (a._id && a.name) map[a._id] = a.name;
+    }
+    if (effectivePersistentPayload) {
+      for (const t of effectivePersistentPayload.started) {
+        if (t.agentId && t.agentName) map[t.agentId] = t.agentName;
+      }
+      for (const a of effectivePersistentPayload.available) {
+        if (a.agentId && a.name) map[a.agentId] = a.name;
+      }
+    }
+    return map;
+  }, [agents, effectivePersistentPayload]);
+
   const value = useMemo<OrrenContextValue>(
     () => ({
       mode,
       readOnly,
       config,
       agents,
+      agentNamesById,
+      formatToolCall,
       selectedAgentId: effectiveSelectedAgentId,
       selectedAgent,
       switchingAgent,
@@ -4803,6 +4831,8 @@ export function OrrenProvider({
       openImageGallery,
       closeImageGallery,
       setGalleryIndex,
+      agentNamesById,
+      formatToolCall,
     ]
   );
 
@@ -4828,4 +4858,8 @@ export function useOrren(): OrrenContextValue {
     throw new Error("useOrren() must be used inside <OrrenProvider>.");
   }
   return ctx;
+}
+
+export function useOptionalOrren(): OrrenContextValue | null {
+  return useContext(OrrenContext);
 }

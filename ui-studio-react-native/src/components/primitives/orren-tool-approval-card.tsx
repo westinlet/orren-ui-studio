@@ -1,6 +1,7 @@
-import React, { useState } from "react";
+import React, { useMemo, useState } from "react";
 import { Pressable, Text, View } from "react-native";
 import { useOrren } from "../../context/orren-provider";
+import { formatToolCallDisplay } from "../../lib/format-tool-call";
 import type { OrrenToolApprovalRecord } from "../../types";
 
 export interface OrrenToolApprovalCardProps {
@@ -8,8 +9,30 @@ export interface OrrenToolApprovalCardProps {
 }
 
 export function OrrenToolApprovalCard({ approval }: OrrenToolApprovalCardProps) {
-  const { theme, resolveToolApproval } = useOrren();
+  const { theme, resolveToolApproval, agentNamesById, formatToolCall } =
+    useOrren();
   const [busy, setBusy] = useState(false);
+
+  const formatted = useMemo(
+    () =>
+      formatToolCallDisplay(
+        {
+          toolName: approval.toolName,
+          mcpServerName: approval.mcpServerName,
+          args: approval.args,
+          status: "pending",
+          agentNamesById,
+        },
+        formatToolCall
+      ),
+    [
+      approval.toolName,
+      approval.mcpServerName,
+      approval.args,
+      agentNamesById,
+      formatToolCall,
+    ]
+  );
 
   const act = async (
     decision: "approve" | "deny",
@@ -35,14 +58,35 @@ export function OrrenToolApprovalCard({ approval }: OrrenToolApprovalCardProps) 
       }}
     >
       <View style={{ gap: 2 }}>
-        <Text style={{ fontSize: 13.5, fontWeight: "700", color: theme.colors.text }}>
-          Approval required: {approval.toolName}
+        <Text
+          style={{
+            fontSize: 13.5,
+            fontWeight: "700",
+            color: theme.colors.text,
+            fontFamily: theme.fontFamily,
+          }}
+        >
+          {formatted.action}
+          {formatted.detail ? (
+            <Text style={{ fontWeight: "500", color: theme.colors.mutedText }}>
+              {`: ${formatted.detail}`}
+            </Text>
+          ) : null}
+          {formatted.serverLabel ? (
+            <Text style={{ fontWeight: "500", color: theme.colors.mutedText }}>
+              {` · ${formatted.serverLabel}`}
+            </Text>
+          ) : null}
         </Text>
-        {approval.mcpServerName && (
-          <Text style={{ fontSize: 12, color: theme.colors.mutedText }}>
-            {approval.mcpServerName}
-          </Text>
-        )}
+        <Text
+          style={{
+            fontSize: 11.5,
+            color: theme.colors.mutedText,
+            fontFamily: theme.monoFontFamily,
+          }}
+        >
+          Approval required · {formatted.rawToolName}
+        </Text>
       </View>
 
       {approval.args && (

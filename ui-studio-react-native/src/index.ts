@@ -9,6 +9,16 @@ export {
   type OrrenThemePreset,
   type ResolvedOrrenTheme,
 } from "./theme";
+export {
+  formatToolCallDisplay,
+  humanizeMcpToolName,
+  extractDomainFromUrl,
+  type OrrenToolCallDisplayStatus,
+  type OrrenToolCallIconKind,
+  type OrrenToolCallFormatContext,
+  type OrrenFormattedToolCall,
+  type OrrenToolCallFormatter,
+} from "./lib/format-tool-call";
 
 // Attestation & Proof-of-Possession bridge
 export {

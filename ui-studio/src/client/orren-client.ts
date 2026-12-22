@@ -140,6 +140,14 @@ export interface CreateSessionOverrides {
   branchId?: string;
   versionId?: string;
   title?: string;
+  reasoningEffort?:
+    | "off"
+    | "minimal"
+    | "low"
+    | "medium"
+    | "high"
+    | "xhigh"
+    | "max";
   context?: OrrenCustomContext;
   mcpPlaceholders?: Record<string, string>;
   cliPlaceholders?: Record<string, string>;
@@ -419,6 +427,7 @@ export class OrrenRestClient {
     if (versionId) body.versionId = versionId;
     if (this.opts.userId) body.userId = this.opts.userId;
     if (params?.title) body.title = params.title;
+    if (params?.reasoningEffort) body.reasoningEffort = params.reasoningEffort;
     if (params?.context !== undefined) body.context = params.context;
     if (params?.mcpPlaceholders) body.mcpPlaceholders = params.mcpPlaceholders;
     if (params?.cliPlaceholders) body.cliPlaceholders = params.cliPlaceholders;

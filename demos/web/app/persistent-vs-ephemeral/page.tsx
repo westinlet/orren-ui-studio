@@ -50,7 +50,7 @@ export default function PersistentVsEphemeralDemoPage() {
               <li className="flex items-start gap-1.5">
                 <Check className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#143d2b]" />
                 One continuous 1:1 thread per (user, agent) with automatic
-                compaction &amp; optional shared E2B computer.
+                compaction &amp; optional shared cloud computer.
               </li>
               <li className="flex items-start gap-1.5">
                 <Check className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#143d2b]" />

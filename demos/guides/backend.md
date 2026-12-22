@@ -47,7 +47,7 @@ export async function POST(req: Request) {
       agentId: process.env.ORREN_AGENT_ID,
       environment: process.env.ORREN_ENVIRONMENT ?? "production",
       ttlSeconds: 900,
-      // Optional: server-trusted sessionContext staged in Convex (never bloats JWT)
+      // Optional: server-trusted sessionContext staged server-side by Orren (never bloats JWT)
       context: {
         user: {
           name: user.name,
