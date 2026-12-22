@@ -372,6 +372,9 @@ export function OrrenProvider({
       clientOpts.agentId,
       clientOpts.environment,
       clientOpts.environmentId,
+      clientOpts.traceparent,
+      clientOpts.tracestate,
+      clientOpts.getTraceHeaders,
     ]
   );
 

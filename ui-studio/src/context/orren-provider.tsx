@@ -94,6 +94,16 @@ export interface OrrenProviderProps {
   versionId?: string;
   /** Optional end-user ID (when using proxyUrl). */
   userId?: string;
+  /** Optional static W3C Trace Context `traceparent` header propagated into Orren runs. */
+  traceparent?: string;
+  /** Optional static W3C Trace Context `tracestate` header. */
+  tracestate?: string;
+  /** Optional callback returning W3C Trace Context headers (`traceparent`, `tracestate`) per request. */
+  getTraceHeaders?: () =>
+    | Record<string, string>
+    | null
+    | undefined
+    | Promise<Record<string, string> | null | undefined>;
   /** Initial sessionId to select automatically. */
   initialSessionId?: string;
   /** Optional host subscription to the active, unfiltered session list. */
@@ -439,6 +449,9 @@ export function OrrenProvider({
   branchId,
   versionId,
   userId,
+  traceparent,
+  tracestate,
+  getTraceHeaders,
   initialSessionId,
   liveSessions,
   liveSessionsHasMore = false,
@@ -562,6 +575,9 @@ export function OrrenProvider({
       branchId,
       versionId,
       userId,
+      traceparent,
+      tracestate,
+      getTraceHeaders,
     });
   }
 
@@ -580,6 +596,9 @@ export function OrrenProvider({
       branchId,
       versionId,
       userId,
+      traceparent,
+      tracestate,
+      getTraceHeaders,
     });
   }, [
     gatewayUrl,
@@ -595,6 +614,9 @@ export function OrrenProvider({
     branchId,
     versionId,
     userId,
+    traceparent,
+    tracestate,
+    getTraceHeaders,
   ]);
 
   const [previewAllSessions, setPreviewAllSessions] = useState<OrrenSession[]>(

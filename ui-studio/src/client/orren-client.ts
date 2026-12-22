@@ -58,6 +58,19 @@ export interface OrrenRestClientOptions {
   versionId?: string;
   /** Optional userId when using a backend proxy. */
   userId?: string;
+  /** Optional static W3C Trace Context `traceparent` header to propagate into Orren agent runs. */
+  traceparent?: string;
+  /** Optional static W3C Trace Context `tracestate` header. */
+  tracestate?: string;
+  /**
+   * Optional callback returning W3C Trace Context headers (`traceparent`, `tracestate`)
+   * per request (e.g. from OpenTelemetry browser/server context).
+   */
+  getTraceHeaders?: () =>
+    | Record<string, string>
+    | null
+    | undefined
+    | Promise<Record<string, string> | null | undefined>;
 }
 
 export interface OrrenStreamEvent {
@@ -291,6 +304,31 @@ export class OrrenRestClient {
     }
     if (this.opts.organizationId) {
       headers["X-Organization-Id"] = this.opts.organizationId;
+    }
+    if (this.opts.traceparent) {
+      headers["traceparent"] = this.opts.traceparent;
+    }
+    if (this.opts.tracestate) {
+      headers["tracestate"] = this.opts.tracestate;
+    }
+    if (this.opts.getTraceHeaders) {
+      try {
+        const dynamicHeaders = await this.opts.getTraceHeaders();
+        if (dynamicHeaders && typeof dynamicHeaders === "object") {
+          for (const [key, val] of Object.entries(dynamicHeaders)) {
+            const lower = key.toLowerCase();
+            if (
+              (lower === "traceparent" || lower === "tracestate") &&
+              typeof val === "string" &&
+              val.trim().length > 0
+            ) {
+              headers[lower] = val.trim();
+            }
+          }
+        }
+      } catch {
+        // Ignore dynamic trace header errors so requests are never blocked
+      }
     }
     return headers;
   }
