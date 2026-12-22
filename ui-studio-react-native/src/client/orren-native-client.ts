@@ -1,10 +1,17 @@
 import { createNativeAttestationProvider } from "../attestation/native-attestation";
 import type {
   OrrenAgentInfo,
+  OrrenArtifactComment,
+  OrrenArtifactDetail,
+  OrrenArtifactSummary,
+  OrrenArtifactWorkspace,
   OrrenAttestationProvider,
   OrrenCustomContext,
+  OrrenEndUserStatus,
   OrrenFeedbackRating,
   OrrenFeedbackRecord,
+  OrrenLimitErrorCode,
+  OrrenLimitEventInfo,
   OrrenMessageQueueState,
   OrrenPersistentAgentSummary,
   OrrenPickedFile,
@@ -13,6 +20,7 @@ import type {
   OrrenSession,
   OrrenStep,
   OrrenStorageAdapter,
+  OrrenTaskPlan,
   OrrenToolApprovalDecision,
   OrrenToolApprovalRecord,
   OrrenToolApprovalScope,
@@ -100,6 +108,7 @@ export interface OrrenStreamEvent {
   questionId?: string;
   questionStatus?: string;
   feedback?: OrrenFeedbackRecord;
+  taskPlan?: OrrenTaskPlan | null;
   queue?: OrrenMessageQueueState;
   sessionId?: string;
   title?: string;
@@ -128,6 +137,99 @@ function parseSseChunk(
       // Ignore malformed SSE lines
     }
   }
+}
+
+const ORREN_LIMIT_ERROR_CODES = new Set<string>([
+  "end_user_disabled",
+  "end_user_quota_exceeded",
+  "end_user_spend_limit_exceeded",
+  "session_cost_limit_exceeded",
+  "end_user_rate_limited",
+  "user_group_limit_exceeded",
+  "external_usage_limit_exceeded",
+  "usage_limit_exceeded",
+  "billing_required",
+]);
+
+export class OrrenApiError extends Error {
+  readonly status: number;
+  readonly code?: string;
+  readonly reason?: string | null;
+  readonly retryAfterSeconds?: number | null;
+  readonly readOnly?: boolean;
+  readonly blockReadAccess?: boolean;
+  readonly quota?: OrrenEndUserStatus["quota"] | null;
+  readonly rateLimit?: OrrenEndUserStatus["rateLimit"] | null;
+  readonly limitInfo?: OrrenLimitEventInfo;
+
+  constructor(
+    message: string,
+    status: number,
+    payload?: Record<string, unknown>,
+    retryAfterHeader?: string | null
+  ) {
+    super(message);
+    this.name = "OrrenApiError";
+    this.status = status;
+    const code = typeof payload?.code === "string" ? payload.code : undefined;
+    this.code = code;
+    this.reason = typeof payload?.reason === "string" ? payload.reason : null;
+    const headerRetry = retryAfterHeader ? Number(retryAfterHeader) : NaN;
+    const bodyRetry =
+      typeof payload?.retryAfterSeconds === "number"
+        ? payload.retryAfterSeconds
+        : NaN;
+    this.retryAfterSeconds = Number.isFinite(bodyRetry)
+      ? bodyRetry
+      : Number.isFinite(headerRetry)
+        ? headerRetry
+        : null;
+    this.readOnly =
+      typeof payload?.readOnly === "boolean" ? payload.readOnly : undefined;
+    this.blockReadAccess =
+      typeof payload?.blockReadAccess === "boolean"
+        ? payload.blockReadAccess
+        : undefined;
+    this.quota =
+      (payload?.quota as OrrenEndUserStatus["quota"] | null | undefined) ?? null;
+    this.rateLimit =
+      (payload?.rateLimit as OrrenEndUserStatus["rateLimit"] | null | undefined) ??
+      null;
+
+    if (code && ORREN_LIMIT_ERROR_CODES.has(code)) {
+      const limitStatus: OrrenEndUserStatus["status"] =
+        code === "end_user_disabled"
+          ? "disabled"
+          : code === "end_user_quota_exceeded"
+            ? "quota_exceeded"
+            : code === "end_user_spend_limit_exceeded"
+              ? "spend_limit_exceeded"
+              : code === "session_cost_limit_exceeded"
+                ? "session_cost_limit_exceeded"
+                : code === "end_user_rate_limited"
+                  ? "rate_limited"
+                  : code === "user_group_limit_exceeded"
+                    ? "group_limit_exceeded"
+                    : "global_limit_exceeded";
+      this.limitInfo = {
+        code: code as OrrenLimitErrorCode,
+        status: limitStatus,
+        message,
+        reason: this.reason,
+        readOnly: this.readOnly ?? true,
+        blockReadAccess: this.blockReadAccess ?? false,
+        retryAfterSeconds: this.retryAfterSeconds,
+        quota: this.quota,
+        rateLimit: this.rateLimit,
+      };
+    }
+  }
+}
+
+export function isOrrenLimitError(err: unknown): err is OrrenApiError & {
+  limitInfo: OrrenLimitEventInfo;
+} {
+  return err instanceof OrrenApiError && Boolean(err.limitInfo);
 }
 
 export class OrrenNativeClient {
@@ -414,13 +516,40 @@ export class OrrenNativeClient {
           mobileDeviceKeyId = attested.keyId;
         }
         const res = await this.opts.getClientToken({ mobileDeviceKeyId });
+        const tok = typeof res === "string" ? res : res.token;
+        let jwtExpMs: number | null = null;
+        const parts = tok.split(".");
+        if (parts.length === 3 && parts[1]) {
+          try {
+            const normalized = parts[1].replace(/-/g, "+").replace(/_/g, "/");
+            const padded = normalized.padEnd(Math.ceil(normalized.length / 4) * 4, "=");
+            const decoded =
+              typeof atob === "function"
+                ? atob(padded)
+                : typeof Buffer !== "undefined"
+                  ? Buffer.from(padded, "base64").toString("utf8")
+                  : null;
+            if (decoded) {
+              const parsed = JSON.parse(decoded) as { exp?: unknown };
+              if (typeof parsed.exp === "number" && Number.isFinite(parsed.exp)) {
+                jwtExpMs = parsed.exp * 1000;
+              }
+            }
+          } catch {
+            // Opaque token
+          }
+        }
         if (typeof res === "string") {
+          const fallback = Date.now() + 240_000;
           this.cachedToken = res;
-          this.cachedTokenExpiresAt = Date.now() + 240_000;
+          this.cachedTokenExpiresAt =
+            jwtExpMs !== null ? Math.min(jwtExpMs, fallback) : fallback;
           this.tokenRequiresPoP = Boolean(mobileDeviceKeyId);
         } else {
+          const fallback = res.expiresAt ?? Date.now() + 240_000;
           this.cachedToken = res.token;
-          this.cachedTokenExpiresAt = res.expiresAt ?? Date.now() + 240_000;
+          this.cachedTokenExpiresAt =
+            jwtExpMs !== null ? Math.min(jwtExpMs, fallback) : fallback;
           this.tokenRequiresPoP = Boolean(
             res.requirePoP ?? Boolean(mobileDeviceKeyId)
           );
@@ -528,12 +657,24 @@ export class OrrenNativeClient {
     }
 
     if (!res.ok) {
-      const errData = (await res.json().catch(() => ({}))) as {
-        error?: string;
-      };
-      throw new Error(errData.error || `Request failed (${res.status})`);
+      const errData = (await res.json().catch(() => ({}))) as Record<
+        string,
+        unknown
+      >;
+      throw new OrrenApiError(
+        (typeof errData.error === "string" && errData.error) ||
+          `Request failed (${res.status})`,
+        res.status,
+        errData,
+        res.headers.get("Retry-After")
+      );
     }
     return (await res.json()) as T;
+  }
+
+  public async getEndUserStatus(sessionId?: string): Promise<OrrenEndUserStatus> {
+    const suffix = sessionId ? `?sessionId=${encodeURIComponent(sessionId)}` : "";
+    return this.requestJson<OrrenEndUserStatus>("GET", `/embed/me/status${suffix}`);
   }
 
   /**
@@ -639,8 +780,17 @@ export class OrrenNativeClient {
       signal,
     });
     if (!res.ok) {
-      const errData = (await res.json().catch(() => ({}))) as { error?: string };
-      throw new Error(errData.error || `Stream failed (${res.status})`);
+      const errData = (await res.json().catch(() => ({}))) as Record<
+        string,
+        unknown
+      >;
+      throw new OrrenApiError(
+        (typeof errData.error === "string" && errData.error) ||
+          `Stream failed (${res.status})`,
+        res.status,
+        errData,
+        res.headers.get("Retry-After")
+      );
     }
     const reader = res.body?.getReader();
     if (!reader) return;
@@ -1044,5 +1194,63 @@ export class OrrenNativeClient {
       agents: OrrenPersistentAgentSummary[];
     }>("GET", "/persistent/agents");
     return res.agents ?? [];
+  }
+
+  // ---- Artifacts ----
+  public async listArtifactsWorkspace(): Promise<OrrenArtifactWorkspace> {
+    return this.requestJson<OrrenArtifactWorkspace>("GET", "/artifacts");
+  }
+
+  public async searchArtifacts(
+    query: string
+  ): Promise<{ results: OrrenArtifactSummary[] }> {
+    return this.requestJson<{ results: OrrenArtifactSummary[] }>(
+      "GET",
+      `/artifacts/search?q=${encodeURIComponent(query)}`
+    );
+  }
+
+  public async getArtifact(
+    artifactId: string
+  ): Promise<{ artifact: OrrenArtifactDetail }> {
+    return this.requestJson<{ artifact: OrrenArtifactDetail }>(
+      "GET",
+      `/artifacts/${encodeURIComponent(artifactId)}`
+    );
+  }
+
+  public async createArtifactPage(payload: {
+    title: string;
+    content?: string;
+    folderPath?: string;
+    tags?: string[];
+  }): Promise<{ artifact: OrrenArtifactDetail }> {
+    return this.requestJson<{ artifact: OrrenArtifactDetail }>(
+      "POST",
+      "/artifacts/pages",
+      payload
+    );
+  }
+
+  public async editArtifactPage(
+    artifactId: string,
+    payload: { baseRevision: number; content: string; title?: string }
+  ): Promise<{ ok?: boolean; conflict?: boolean; revision?: number; markdown?: string }> {
+    return this.requestJson(
+      "PATCH",
+      `/artifacts/${encodeURIComponent(artifactId)}`,
+      payload
+    );
+  }
+
+  public async createArtifactComment(
+    artifactId: string,
+    payload: { body: string; parentCommentId?: string }
+  ): Promise<{ comment: OrrenArtifactComment }> {
+    return this.requestJson(
+      "POST",
+      `/artifacts/${encodeURIComponent(artifactId)}/comments`,
+      payload
+    );
   }
 }

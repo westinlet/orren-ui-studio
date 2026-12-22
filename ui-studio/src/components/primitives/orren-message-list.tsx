@@ -192,6 +192,7 @@ function groupStepsIntoTurns(steps: OrrenStep[]): GroupedTimelineItem[] {
           result: step.toolResult,
           isError: step.isError ?? step.toolIsError,
           durationMs: step.durationMs,
+          createdAt: step.createdAt,
           done:
             step.approvalStatus === "pending" ||
             step.questionStatus === "pending"
@@ -565,6 +566,9 @@ export function OrrenMessageList({
             );
             const subagentDisplay = config.behavior.subagentDisplay ?? "hidden";
             const visibleToolsCount = item.tools.filter((t) => {
+              if (t.toolName === "update_plan") {
+                return false;
+              }
               if (t.toolName === "handoff_to_agent") {
                 return subagentDisplay === "detailed" && Boolean(t.isError);
               }

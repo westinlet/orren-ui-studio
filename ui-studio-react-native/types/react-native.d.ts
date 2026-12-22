@@ -221,6 +221,36 @@ declare module "react-native" {
     absoluteFillObject: ViewStyle;
   };
 
+  export const Easing: {
+    cubic: (t: number) => number;
+    out: (easing: (t: number) => number) => (t: number) => number;
+  };
+
+  export namespace Animated {
+    class Value {
+      constructor(value: number);
+      setValue(value: number): void;
+    }
+    interface CompositeAnimation {
+      start(callback?: (result: { finished: boolean }) => void): void;
+      stop(): void;
+    }
+    const View: React.ComponentType<{
+      style?: StyleProp<ViewStyle>;
+      children?: React.ReactNode;
+    }>;
+    function timing(
+      value: Value,
+      config: {
+        toValue: number;
+        duration?: number;
+        easing?: (t: number) => number;
+        useNativeDriver: boolean;
+      }
+    ): CompositeAnimation;
+    function parallel(animations: CompositeAnimation[]): CompositeAnimation;
+  }
+
   export function useColorScheme(): "light" | "dark" | null | undefined;
   export function useWindowDimensions(): {
     width: number;

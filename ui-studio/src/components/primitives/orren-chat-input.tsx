@@ -33,6 +33,8 @@ import {
 } from "../../types";
 import { cn } from "../../lib/utils";
 import { OrrenMessageQueue } from "./orren-message-queue";
+import { OrrenTaskPlanTray } from "./orren-task-plan-tray";
+import { OrrenLimitBanner } from "./orren-limit-banner";
 import {
   isImageAttachment,
   OrrenImageAttachmentThumb,
@@ -47,6 +49,8 @@ export interface OrrenChatInputProps {
   showAgentPicker?: boolean;
   /** Hide the floating message queue docked above the composer (useful when rendering <OrrenMessageQueue /> separately). */
   hideMessageQueue?: boolean;
+  /** Hide the docked collapsible task plan tray above the composer (useful when rendering <OrrenTaskPlanTray /> separately). */
+  hideTaskPlan?: boolean;
   /** Focus the composer textarea on mount and when switching sessions. */
   autoFocus?: boolean;
 }
@@ -104,11 +108,16 @@ export function OrrenChatInput({
   disabled = false,
   showAgentPicker,
   hideMessageQueue = false,
+  hideTaskPlan = false,
   autoFocus = false,
 }: OrrenChatInputProps) {
   const {
     config,
     readOnly,
+    endUserStatus,
+    limitError,
+    renderLimitState,
+    onLimitCtaClick,
     persistentMode,
     activeSession,
     archivingSessionId,
@@ -588,6 +597,42 @@ export function OrrenChatInput({
     !isEditingQueued &&
     willAppendToPausedQueue;
 
+  const activeLimitInfo = useMemo(() => {
+    if (limitError) return limitError;
+    if (endUserStatus && !endUserStatus.allowed && endUserStatus.code) {
+      return {
+        code: endUserStatus.code,
+        status: endUserStatus.status,
+        message: endUserStatus.message || "Usage limit reached.",
+        reason: endUserStatus.reason ?? null,
+        readOnly: endUserStatus.readOnly,
+        blockReadAccess: endUserStatus.blockReadAccess,
+        retryAfterSeconds: endUserStatus.rateLimit?.retryAfterSeconds ?? null,
+        quota: endUserStatus.quota,
+        rateLimit: endUserStatus.rateLimit ?? null,
+        endUserStatus,
+      };
+    }
+    return null;
+  }, [endUserStatus, limitError]);
+
+  if (activeLimitInfo) {
+    return (
+      <div className={cn("orren-composer-wrap", className)}>
+        {renderLimitState ? (
+          renderLimitState(activeLimitInfo)
+        ) : (
+          <OrrenLimitBanner
+            status={endUserStatus}
+            limitError={activeLimitInfo}
+            limitUi={config.limitUi}
+            onCtaClick={onLimitCtaClick}
+          />
+        )}
+      </div>
+    );
+  }
+
   return (
     <form
       onSubmit={(e) => void handleSubmit(e)}
@@ -649,6 +694,7 @@ export function OrrenChatInput({
         </div>
       )}
 
+      {!hideTaskPlan && <OrrenTaskPlanTray />}
       {!hideMessageQueue && <OrrenMessageQueue />}
 
       {isEditingQueued && editingQueuedMessage && (

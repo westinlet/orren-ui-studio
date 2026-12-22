@@ -11,15 +11,18 @@ import React, {
 } from "react";
 import {
   OrrenRestClient,
+  isOrrenLimitError,
   type CreateSessionOverrides,
   type OrrenClientTokenResult,
   type OrrenStreamEvent,
 } from "../client/orren-client";
+import { OrrenLimitBanner } from "../components/primitives/orren-limit-banner";
 import {
   DEFAULT_ORREN_EMBED_CONFIG,
   ORREN_SAMPLE_AGENTS,
   ORREN_SAMPLE_PERSISTENT_PAYLOAD,
   ORREN_SAMPLE_QUEUED_MESSAGES,
+  ORREN_SAMPLE_TASK_PLAN,
   ORREN_SAMPLE_SESSIONS,
   ORREN_SAMPLE_STEPS_BY_SESSION,
   resolveFloatingWidgetSize,
@@ -28,10 +31,12 @@ import {
   type OrrenCustomContext,
   type OrrenDefaultMidRunBehavior,
   type OrrenDisplayStreamTicket,
+  type OrrenEndUserStatus,
   type OrrenEmbedConfig,
   type OrrenFeedbackRating,
   type OrrenFeedbackRecord,
   type OrrenFeedbackScope,
+  type OrrenLimitEventInfo,
   type OrrenFeedbackSource,
   type OrrenLiveToolCall,
   type OrrenMemoryFileContent,
@@ -48,6 +53,7 @@ import {
   type OrrenSession,
   type OrrenSessionArchiveFilter,
   type OrrenStep,
+  type OrrenTaskPlan,
   type OrrenToolApprovalDecision,
   type OrrenToolApprovalPreference,
   type OrrenToolApprovalRecord,
@@ -107,6 +113,8 @@ export interface OrrenProviderProps {
     | Promise<Record<string, string> | null | undefined>;
   /** Initial sessionId to select automatically. */
   initialSessionId?: string;
+  /** Optional initial artifactId to open in the right-side co-authoring panel. */
+  initialArtifactId?: string | null;
   /** Optional host subscription to the active, unfiltered session list. */
   liveSessions?: OrrenSession[];
   /** Whether the host subscription has more active sessions available to load. */
@@ -151,6 +159,18 @@ export interface OrrenProviderProps {
   turnContext?: OrrenCustomContext | null;
   /** Optional custom formatter to override default human-readable tool call display labels. */
   formatToolCall?: OrrenToolCallFormatter;
+  /** Invoked whenever an end-user limit (quota, rate limit, disabled, or pool cap) is detected or returned by the API. */
+  onLimitReached?: (info: OrrenLimitEventInfo) => void;
+  /** Invoked specifically when the end user's quota/credits are exhausted. */
+  onQuotaExceeded?: (info: OrrenLimitEventInfo) => void;
+  /** Invoked specifically when the end user is rate-limited. */
+  onRateLimited?: (info: OrrenLimitEventInfo) => void;
+  /** Invoked specifically when the end user's account is disabled. */
+  onUserDisabled?: (info: OrrenLimitEventInfo) => void;
+  /** Invoked when the end user clicks the CTA button inside the default limit banner. */
+  onLimitCtaClick?: (info: OrrenLimitEventInfo) => void;
+  /** Optional custom renderer replacing the built-in limit/upgrade banner when blocked. */
+  renderLimitState?: (info: OrrenLimitEventInfo) => React.ReactNode;
 }
 
 export interface OrrenContextValue {
@@ -206,6 +226,7 @@ export interface OrrenContextValue {
   pendingAttachments: OrrenUploadedFile[];
   sessionFiles: OrrenUploadedFile[];
   uploadingFile: boolean;
+  taskPlan: OrrenTaskPlan | null;
   messageQueue: OrrenMessageQueueState;
   queueBusy: boolean;
   editingQueuedMessage: OrrenQueuedMessage | null;
@@ -378,6 +399,27 @@ export interface OrrenContextValue {
   agentNamesById: Record<string, string>;
   /** Optional custom formatter for tool call display labels. */
   formatToolCall?: OrrenToolCallFormatter;
+  /** Live OrrenRestClient instance (used by Artifacts panel/collection primitives). */
+  client: OrrenRestClient | null;
+  /** Active artifact currently open in the right-side co-authoring panel. */
+  activeArtifactId: string | null;
+  /** Counter incremented when chat SSE reports an agent artifact edit or comment reply. */
+  artifactRefreshSignal: number;
+  /** Explicit opens restore minimized panels without interrupting edits on background refresh. */
+  artifactOpenSignal?: number;
+  openArtifact: (artifactId: string) => void;
+  closeArtifact: () => void;
+  sendArtifactCommentsToAgent: (payload: {
+    artifact: import("../types").OrrenArtifactDetail;
+    comments: import("../types").OrrenArtifactComment[];
+    instruction?: string;
+  }) => Promise<void>;
+  /** Live proactive & reactive end-user quota, rate-limit, and disabled status. */
+  endUserStatus: OrrenEndUserStatus | null;
+  limitError: OrrenLimitEventInfo | null;
+  refreshEndUserStatus: () => Promise<OrrenEndUserStatus | null>;
+  renderLimitState?: (info: OrrenLimitEventInfo) => React.ReactNode;
+  onLimitCtaClick?: (info: OrrenLimitEventInfo) => void;
 }
 
 const OrrenContext = createContext<OrrenContextValue | null>(null);
@@ -435,6 +477,7 @@ export function mergeOrrenConfig(
       ...DEFAULT_ORREN_EMBED_CONFIG.identity,
       ...(partial.identity ?? {}),
     },
+    ...(partial.limitUi ? { limitUi: { ...partial.limitUi } } : {}),
   };
 }
 
@@ -460,6 +503,7 @@ export function OrrenProvider({
   tracestate,
   getTraceHeaders,
   initialSessionId,
+  initialArtifactId,
   liveSessions,
   liveSessionsHasMore = false,
   liveSessionsLoadingMore = false,
@@ -480,6 +524,12 @@ export function OrrenProvider({
   sessionContext,
   turnContext,
   formatToolCall,
+  onLimitReached,
+  onQuotaExceeded,
+  onRateLimited,
+  onUserDisabled,
+  onLimitCtaClick,
+  renderLimitState,
 }: OrrenProviderProps) {
   const config = useMemo(() => {
     const merged = mergeOrrenConfig(partialConfig);
@@ -547,6 +597,28 @@ export function OrrenProvider({
   const [selectedAgentId, setSelectedAgentId] = useState<string | null>(
     () => agentId || suppliedAgents?.[0]?._id || (mode === "preview" ? ORREN_SAMPLE_AGENTS[0]!._id : null)
   );
+  const [activeArtifactId, setActiveArtifactId] = useState<string | null>(
+    () => initialArtifactId ?? null
+  );
+  const [artifactOpenSignal, setArtifactOpenSignal] = useState(0);
+  const [artifactRefreshSignal, setArtifactRefreshSignal] = useState(0);
+  const activeArtifactIdRef = useRef<string | null>(activeArtifactId);
+  activeArtifactIdRef.current = activeArtifactId;
+
+  useEffect(() => {
+    if (initialArtifactId) {
+      setActiveArtifactId(initialArtifactId);
+    }
+  }, [initialArtifactId]);
+
+  const openArtifact = useCallback((artifactId: string) => {
+    setArtifactOpenSignal((n) => n + 1);
+    setActiveArtifactId(artifactId);
+  }, []);
+
+  const closeArtifact = useCallback(() => {
+    setActiveArtifactId(null);
+  }, []);
   const [switchingAgent, setSwitchingAgent] = useState(false);
   const persistentPayloadRef = useRef<OrrenPersistentListPayload | null>(
     livePersistentPayload ?? null
@@ -745,6 +817,64 @@ export function OrrenProvider({
   const [midRunDefaultOverride, setMidRunDefaultOverride] =
     useState<OrrenDefaultMidRunBehavior | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [endUserStatus, setEndUserStatus] = useState<OrrenEndUserStatus | null>(
+    null
+  );
+  const [limitError, setLimitError] = useState<OrrenLimitEventInfo | null>(null);
+
+  const onLimitReachedRef = useRef(onLimitReached);
+  onLimitReachedRef.current = onLimitReached;
+  const onQuotaExceededRef = useRef(onQuotaExceeded);
+  onQuotaExceededRef.current = onQuotaExceeded;
+  const onRateLimitedRef = useRef(onRateLimited);
+  onRateLimitedRef.current = onRateLimited;
+  const onUserDisabledRef = useRef(onUserDisabled);
+  onUserDisabledRef.current = onUserDisabled;
+
+  const emitLimitEvent = useCallback((info: OrrenLimitEventInfo) => {
+    setLimitError(info);
+    onLimitReachedRef.current?.(info);
+    if (info.code === "end_user_quota_exceeded") {
+      onQuotaExceededRef.current?.(info);
+    } else if (info.code === "end_user_rate_limited") {
+      onRateLimitedRef.current?.(info);
+    } else if (info.code === "end_user_disabled") {
+      onUserDisabledRef.current?.(info);
+    }
+  }, []);
+
+  const refreshEndUserStatus = useCallback(async (): Promise<OrrenEndUserStatus | null> => {
+    if (mode !== "live" || !clientRef.current) return null;
+    try {
+      const next = await clientRef.current.getEndUserStatus();
+      setEndUserStatus(next);
+      if (!next.allowed && next.code) {
+        emitLimitEvent({
+          code: next.code,
+          status: next.status,
+          message: next.message || "Usage limit reached.",
+          reason: next.reason ?? null,
+          readOnly: next.readOnly,
+          blockReadAccess: next.blockReadAccess,
+          retryAfterSeconds: next.rateLimit?.retryAfterSeconds ?? null,
+          quota: next.quota,
+          rateLimit: next.rateLimit ?? null,
+          endUserStatus: next,
+        });
+      } else {
+        setLimitError(null);
+      }
+      return next;
+    } catch {
+      return null;
+    }
+  }, [emitLimitEvent, mode]);
+
+  useEffect(() => {
+    if (mode !== "live") return;
+    if (!authToken && !getClientToken && !proxyUrl && !publicEmbedId) return;
+    void refreshEndUserStatus();
+  }, [authToken, getClientToken, mode, proxyUrl, publicEmbedId, refreshEndUserStatus]);
 
   const abortRef = useRef<AbortController | null>(null);
   // Invalidate outstanding reads when a different session takes ownership.
@@ -821,18 +951,21 @@ export function OrrenProvider({
     } else if (ev.type === "text_delta" && typeof ev.delta === "string") {
       setStreamingText((prev) => prev + ev.delta);
     } else if (ev.type === "tool_start") {
+      const now = Date.now();
       setLiveTools((prev) => [
         ...prev.filter((t) => t.toolCallId !== ev.toolCallId),
         {
-          toolCallId: ev.toolCallId || `tc_${Date.now()}`,
+          toolCallId: ev.toolCallId || `tc_${now}`,
           toolName: ev.toolName || "tool",
           args: ev.args || {},
           mcpServerId: ev.mcpServerId,
           mcpServerName: ev.mcpServerName,
+          startedAt: now,
           done: false,
         },
       ]);
     } else if (ev.type === "tool_end") {
+      const finishedAt = Date.now();
       setLiveTools((prev) =>
         prev.map((t) =>
           t.toolCallId === ev.toolCallId
@@ -840,7 +973,10 @@ export function OrrenProvider({
                 ...t,
                 result: ev.result,
                 isError: ev.isError,
-                durationMs: ev.durationMs,
+                durationMs:
+                  ev.durationMs ??
+                  (t.startedAt ? Math.max(0, finishedAt - t.startedAt) : t.durationMs),
+                finishedAt,
                 approvalId: ev.approvalId ?? t.approvalId,
                 approvalStatus: ev.approvalStatus ?? t.approvalStatus,
                 approvalScope: ev.approvalScope ?? t.approvalScope,
@@ -1090,6 +1226,20 @@ export function OrrenProvider({
           prev ? { ...prev, status: nextStatus } : prev
         );
       }
+    } else if (ev.type === "plan_update") {
+      const nextPlan = ev.taskPlan ?? null;
+      setActiveSessionDoc((prev) =>
+        prev ? { ...prev, taskPlan: nextPlan } : prev
+      );
+    } else if (ev.type === "artifact_event") {
+      setArtifactRefreshSignal((n) => n + 1);
+      if (
+        ev.artifactId &&
+        (ev.event === "created" || ev.event === "updated") &&
+        ev.artifactType === "page"
+      ) {
+        setActiveArtifactId((curr) => curr ?? ev.artifactId ?? null);
+      }
     } else if (ev.type === "queue_updated" && ev.queue) {
       const nextQueue = ev.queue;
       setMessageQueue(nextQueue);
@@ -1208,7 +1358,17 @@ export function OrrenProvider({
       if (mode === "preview") {
         setSteps(previewStepsMap[sessionId] ?? []);
         const found = previewAllSessions.find((s) => s._id === sessionId) ?? null;
-        setActiveSessionDoc(found);
+        setActiveSessionDoc(
+          found
+            ? {
+                ...found,
+                taskPlan:
+                  found._id === "sample_session_1"
+                    ? ORREN_SAMPLE_TASK_PLAN
+                    : null,
+              }
+            : null
+        );
         setMessageQueue(previewQueueMapRef.current[sessionId] ?? EMPTY_MESSAGE_QUEUE);
         if (found?.agentId) setSelectedAgentId(found.agentId);
         return;
@@ -1500,7 +1660,17 @@ export function OrrenProvider({
       const firstSession = config.layout.centeredStart && !persistentMode ? null : ORREN_SAMPLE_SESSIONS[0] ?? null;
       const firstId = firstSession?._id ?? null;
       setActiveSessionId(firstId);
-      setActiveSessionDoc(firstSession);
+      setActiveSessionDoc(
+        firstSession
+          ? {
+              ...firstSession,
+              taskPlan:
+                firstSession._id === "sample_session_1"
+                  ? ORREN_SAMPLE_TASK_PLAN
+                  : null,
+            }
+          : null
+      );
       setSteps(firstId ? ORREN_SAMPLE_STEPS_BY_SESSION[firstId] ?? [] : []);
       const initialPreviewQueue: OrrenMessageQueueState = {
         paused: false,
@@ -2791,7 +2961,12 @@ export function OrrenProvider({
         const turnCtxs = await resolveOutgoingContexts();
         await clientRef.current.sendMessageStream(
           sessionId,
-          { content, fileIds, ...turnCtxs },
+          {
+            content,
+            fileIds,
+            ...turnCtxs,
+            activeArtifactId: activeArtifactIdRef.current,
+          },
           handleStreamEvent,
           controller.signal
         );
@@ -2801,15 +2976,21 @@ export function OrrenProvider({
         pendingNextRunIdRef.current = null;
         await loadSessionSteps(sessionId, false);
         void refreshSessions();
+        void refreshEndUserStatus();
         if (handoffToQueuedRunId) {
           void attachToRunStream(sessionId, handoffToQueuedRunId);
           return;
         }
       } catch (err) {
         if (abortRef.current === controller && !controller.signal.aborted) {
-          setError(
-            err instanceof Error ? err.message : "Failed to send message."
-          );
+          if (isOrrenLimitError(err)) {
+            emitLimitEvent(err.limitInfo);
+            void refreshEndUserStatus();
+          } else {
+            setError(
+              err instanceof Error ? err.message : "Failed to send message."
+            );
+          }
         }
       } finally {
         if (!handoffToQueuedRunId && abortRef.current === controller) {
@@ -4619,6 +4800,7 @@ export function OrrenProvider({
       pendingAttachments,
       sessionFiles,
       uploadingFile,
+      taskPlan: activeSessionDoc?.taskPlan ?? null,
       messageQueue,
       queueBusy,
       editingQueuedMessage,
@@ -4703,6 +4885,39 @@ export function OrrenProvider({
       openImageGallery,
       closeImageGallery,
       setGalleryIndex,
+      client: clientRef.current,
+      activeArtifactId,
+      artifactRefreshSignal,
+      artifactOpenSignal,
+      openArtifact,
+      closeArtifact,
+      sendArtifactCommentsToAgent: async ({ artifact, comments, instruction }) => {
+        const lines: string[] = [
+          `Please address the following ${comments.length} review comment${comments.length === 1 ? "" : "s"} on the Page **${artifact.title}** (\`artifactId: ${artifact._id}\`, current revision \`v${artifact.revision}\`):`,
+          "",
+        ];
+        comments.forEach((c, idx) => {
+          const quotePart = c.anchor?.quotedText
+            ? ` (on passage: "${c.anchor.quotedText.slice(0, 200)}")`
+            : "";
+          lines.push(
+            `${idx + 1}. [commentId: ${c._id}]${quotePart} — ${c.authorName}: ${c.body}`
+          );
+        });
+        if (instruction) {
+          lines.push("", `Additional note: ${instruction}`);
+        }
+        lines.push(
+          "",
+          "Edit the Page with `artifact_edit_page` (using `baseRevision`), then reply to each comment with `artifact_reply_comment` (`markAddressed: true`) explaining what you changed."
+        );
+        await sendMessage(lines.join("\n"));
+      },
+      endUserStatus,
+      limitError,
+      refreshEndUserStatus,
+      renderLimitState,
+      onLimitCtaClick,
     }),
     [
       mode,
@@ -4756,6 +4971,7 @@ export function OrrenProvider({
       pendingAttachments,
       sessionFiles,
       uploadingFile,
+      activeSessionDoc,
       messageQueue,
       queueBusy,
       editingQueuedMessage,
@@ -4833,8 +5049,37 @@ export function OrrenProvider({
       setGalleryIndex,
       agentNamesById,
       formatToolCall,
+      activeArtifactId,
+      artifactRefreshSignal,
+      artifactOpenSignal,
+      openArtifact,
+      closeArtifact,
+      endUserStatus,
+      limitError,
+      refreshEndUserStatus,
+      renderLimitState,
+      onLimitCtaClick,
     ]
   );
+
+  const hardLockoutInfo: OrrenLimitEventInfo | null =
+    endUserStatus?.blockReadAccess && endUserStatus.code
+      ? {
+          code: endUserStatus.code,
+          status: endUserStatus.status,
+          message:
+            endUserStatus.message ||
+            "Your account is currently disabled.",
+          reason: endUserStatus.reason ?? null,
+          readOnly: false,
+          blockReadAccess: true,
+          quota: endUserStatus.quota,
+          rateLimit: endUserStatus.rateLimit ?? null,
+          endUserStatus,
+        }
+      : limitError?.blockReadAccess
+        ? limitError
+        : null;
 
   return (
     <OrrenContext.Provider value={value}>
@@ -4844,7 +5089,21 @@ export function OrrenProvider({
         style={cssVars}
       >
         <OrrenImageGalleryProvider value={gallery}>
-          {children}
+          {hardLockoutInfo ? (
+            renderLimitState ? (
+              renderLimitState(hardLockoutInfo)
+            ) : (
+              <OrrenLimitBanner
+                status={endUserStatus}
+                limitError={hardLockoutInfo}
+                limitUi={config.limitUi}
+                fullLockout={true}
+                onCtaClick={onLimitCtaClick}
+              />
+            )
+          ) : (
+            children
+          )}
           <OrrenImageGallery />
         </OrrenImageGalleryProvider>
       </div>

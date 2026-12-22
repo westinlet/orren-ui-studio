@@ -7,7 +7,8 @@ export type OrrenTemplateId =
   | "message-list"
   | "chat-input"
   | "persistent-workspace"
-  | "persistent-agent-list";
+  | "persistent-agent-list"
+  | "artifact-collection";
 
 export type OrrenAuthMode = "authenticated" | "public";
 export type OrrenMessageStyle = "bubble" | "flat";
@@ -212,11 +213,33 @@ export interface OrrenMessageQueueState {
   items: OrrenQueuedMessage[];
 }
 
+export type OrrenTaskPlanStepStatus =
+  | "pending"
+  | "in_progress"
+  | "completed"
+  | "skipped"
+  | "failed";
+
+export interface OrrenTaskPlanStep {
+  title: string;
+  status: OrrenTaskPlanStepStatus;
+  activeForm?: string;
+}
+
+export interface OrrenTaskPlan {
+  steps: OrrenTaskPlanStep[];
+  explanation?: string;
+  updatedAt: number;
+  runId?: string;
+}
+
 export type OrrenCustomContext = string | Record<string, unknown>;
 
 export interface OrrenBehaviorConfig {
   reasoningDisplay: OrrenReasoningDisplay;
   toolCallsDisplay: OrrenToolCallsDisplay;
+  /** Group consecutive per-turn tool calls behind a single collapsed activity tray (defaults to true). */
+  groupToolCalls?: boolean;
   /** Visibility of subagent routing & delegation activity (defaults to "hidden"). */
   subagentDisplay?: OrrenSubagentDisplay;
   streamingMode: OrrenStreamingMode;
@@ -248,6 +271,230 @@ export interface OrrenBehaviorConfig {
   allowMemoryManagement?: boolean;
   /** Allow client UIs (React/RN SDK props or origin-verified iFrame postMessage) to attach ephemeral `clientContext` on turns (defaults to true for authenticated embeds, false for public embeds). */
   allowClientContext?: boolean;
+  /** Show the docked collapsible live task checklist tray above the composer when the agent uses the Task Plan tool (defaults to true). */
+  showTaskPlan?: boolean;
+  /** Enable the Artifacts side panel, inline artifact cards, and Artifacts picker for authenticated users (defaults to true). */
+  allowArtifacts?: boolean;
+}
+
+export type OrrenArtifactType = "page" | "image";
+export type OrrenArtifactShareRole = "viewer" | "commenter" | "editor";
+export type OrrenArtifactOrgShareRole = "none" | OrrenArtifactShareRole;
+export type OrrenArtifactPublicAccess = "off" | "view" | "comment" | "edit";
+export type OrrenArtifactEffectiveRole = "none" | "viewer" | "commenter" | "editor" | "owner";
+export type OrrenArtifactCommentStatus = "open" | "addressed" | "resolved";
+export type OrrenArtifactPresenceMode = "viewing" | "editing" | "reviewing";
+
+export interface OrrenArtifactFolder {
+  _id: string;
+  parentFolderId: string | null;
+  name: string;
+  path: string;
+  deletedAt?: number | null;
+  createdAt?: number;
+  updatedAt?: number;
+}
+
+export interface OrrenArtifactCommentAnchor {
+  quotedText: string;
+  prefixContext?: string;
+  suffixContext?: string;
+  lineHint?: number;
+}
+
+export interface OrrenArtifactComment {
+  _id: string;
+  artifactId: string;
+  parentCommentId: string | null;
+  status: OrrenArtifactCommentStatus;
+  anchor: OrrenArtifactCommentAnchor | null;
+  revisionAtCreation: number | null;
+  body: string;
+  authorKind: "user" | "agent" | "guest";
+  authorId: string;
+  authorName: string;
+  resolvedBy: string | null;
+  resolvedByName: string | null;
+  resolvedAt: number | null;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface OrrenArtifactPresence {
+  actorKey: string;
+  actorKind: "user" | "agent" | "guest";
+  actorName: string;
+  mode: OrrenArtifactPresenceMode;
+  lastSeenAt: number;
+}
+
+export interface OrrenArtifactShare {
+  _id: string;
+  granteeUserId: string;
+  granteeEmail: string | null;
+  granteeName: string | null;
+  role: OrrenArtifactShareRole;
+  createdAt: number;
+}
+
+export interface OrrenArtifactVersion {
+  _id: string;
+  revision: number;
+  markdown: string;
+  byteSize: number;
+  lineCount: number;
+  authorKind: "user" | "agent" | "guest";
+  authorId: string;
+  authorName: string;
+  summary: string | null;
+  createdAt: number;
+}
+
+export interface OrrenArtifactSummary {
+  _id: string;
+  organizationId: string;
+  ownerUserId: string;
+  ownerUserKind: "internal_user" | "external_user";
+  ownerName: string | null;
+  ownerEmail: string | null;
+  folderId: string | null;
+  type: OrrenArtifactType;
+  title: string;
+  path: string;
+  tags: string[];
+  revision: number;
+  lineCount: number;
+  mimeType: string | null;
+  width: number | null;
+  height: number | null;
+  imagePrompt: string | null;
+  imageModel: string | null;
+  aspectRatio: string | null;
+  previewUrl: string | null;
+  byteSize: number;
+  totalVersionBytes: number;
+  orgShareRole: OrrenArtifactOrgShareRole;
+  publicAccess: OrrenArtifactPublicAccess;
+  publicShareToken: string | null;
+  createdByKind: "user" | "agent";
+  lastEditedByKind: "user" | "agent" | "guest" | null;
+  lastEditedByName: string | null;
+  sourceSessionId: string | null;
+  sourceAgentId: string | null;
+  sourceAgentName: string | null;
+  deletedAt: number | null;
+  createdAt: number;
+  updatedAt: number;
+  effectiveRole: OrrenArtifactEffectiveRole;
+  snippet?: string;
+}
+
+export interface OrrenArtifactDetail extends OrrenArtifactSummary {
+  markdown: string | null;
+  contentHash: string | null;
+  imageUrl: string | null;
+  comments: OrrenArtifactComment[];
+  presence: OrrenArtifactPresence[];
+  shares: OrrenArtifactShare[];
+}
+
+export interface OrrenArtifactWorkspace {
+  folders: OrrenArtifactFolder[];
+  trashedFolders: OrrenArtifactFolder[];
+  artifacts: OrrenArtifactSummary[];
+  sharedWithMe: OrrenArtifactSummary[];
+  trashedArtifacts: OrrenArtifactSummary[];
+  tags: Array<{ tag: string; count: number }>;
+  usage: {
+    usedBytes: number;
+    limitBytes: number;
+    activeCount: number;
+    maxCount: number;
+  };
+  orgSettings: {
+    allowPublicArtifactSharing: boolean;
+    maxArtifactBytesPerUser: number;
+  };
+}
+
+export interface OrrenArtifactConflictHunk {
+  baseStartLine: number;
+  baseEndLine: number;
+  baseText: string;
+  currentText: string;
+  incomingText: string;
+}
+
+export interface OrrenArtifactEditResult {
+  ok: boolean;
+  conflict: boolean;
+  code?: string;
+  error?: string;
+  merged?: boolean;
+  unchanged?: boolean;
+  revision?: number;
+  markdown?: string;
+  title?: string;
+  path?: string;
+  updatedAt?: number;
+  currentRevision?: number;
+  currentMarkdown?: string;
+  conflicts?: OrrenArtifactConflictHunk[];
+  conflictMarkedMarkdown?: string;
+}
+
+export interface OrrenArtifactCardPayload {
+  type: "orren_artifact";
+  event: "created" | "updated" | "comment_replied";
+  artifactId: string;
+  artifactType: OrrenArtifactType;
+  title: string;
+  path: string;
+  revision: number;
+  tags?: string[];
+  merged?: boolean;
+}
+
+export function parseArtifactToolResult(
+  raw: string | undefined,
+  toolName?: string
+): OrrenArtifactCardPayload | null {
+  if (!raw) return null;
+  if (
+    toolName &&
+    toolName !== "artifact_create_page" &&
+    toolName !== "artifact_edit_page" &&
+    toolName !== "artifact_save_image"
+  ) {
+    return null;
+  }
+  try {
+    const parsed = JSON.parse(raw) as Partial<OrrenArtifactCardPayload>;
+    if (
+      parsed &&
+      parsed.type === "orren_artifact" &&
+      typeof parsed.artifactId === "string" &&
+      typeof parsed.title === "string"
+    ) {
+      return {
+        type: "orren_artifact",
+        event:
+          parsed.event === "updated" || parsed.event === "comment_replied"
+            ? parsed.event
+            : "created",
+        artifactId: parsed.artifactId,
+        artifactType: parsed.artifactType === "image" ? "image" : "page",
+        title: parsed.title,
+        path: typeof parsed.path === "string" ? parsed.path : `/${parsed.title}`,
+        revision: typeof parsed.revision === "number" ? parsed.revision : 1,
+        tags: Array.isArray(parsed.tags) ? parsed.tags : undefined,
+        merged: Boolean(parsed.merged),
+      };
+    }
+    return null;
+  } catch {
+    return null;
+  }
 }
 
 export type OrrenMemoryScope = "user" | "agent";
@@ -335,11 +582,90 @@ export interface OrrenIdentityConfig {
   launcherLabel?: string;
 }
 
+export type OrrenLimitErrorCode =
+  | "end_user_disabled"
+  | "end_user_quota_exceeded"
+  | "end_user_spend_limit_exceeded"
+  | "session_cost_limit_exceeded"
+  | "end_user_rate_limited"
+  | "user_group_limit_exceeded"
+  | "external_usage_limit_exceeded"
+  | "usage_limit_exceeded"
+  | "billing_required";
+
+export interface OrrenLimitUiConfig {
+  quotaExceededTitle?: string;
+  quotaExceededMessage?: string;
+  quotaExceededCtaLabel?: string;
+  quotaExceededCtaUrl?: string;
+  disabledTitle?: string;
+  disabledMessage?: string;
+  disabledCtaLabel?: string;
+  disabledCtaUrl?: string;
+  rateLimitedMessage?: string;
+  showRemainingBalance?: boolean;
+}
+
+export interface OrrenEndUserStatus {
+  userId: string;
+  userGroup: string;
+  isAnonymous: boolean;
+  status:
+    | "active"
+    | "disabled"
+    | "quota_exceeded"
+    | "spend_limit_exceeded"
+    | "session_cost_limit_exceeded"
+    | "rate_limited"
+    | "group_limit_exceeded"
+    | "global_limit_exceeded";
+  allowed: boolean;
+  readOnly: boolean;
+  blockReadAccess: boolean;
+  code: OrrenLimitErrorCode | null;
+  reason?: string | null;
+  message?: string | null;
+  quota: {
+    enforced: boolean;
+    period?: "daily" | "weekly" | "monthly";
+    cycleMode?: "utc_calendar" | "custom";
+    percentUsed: number;
+    resetsAt?: number | null;
+    warningThresholdReached: boolean;
+    hasCredits: boolean;
+    allowanceRemainingUsd?: number;
+    allowanceLimitUsd?: number;
+    creditsRemainingUsd?: number;
+    totalRemainingUsd?: number;
+  };
+  rateLimit?: {
+    window: "minute" | "hour" | "day" | "concurrency" | "ip_minute" | "ip_day";
+    limit: number;
+    remaining: number;
+    retryAfterSeconds: number;
+    resetsAt: number;
+  } | null;
+}
+
+export interface OrrenLimitEventInfo {
+  code: OrrenLimitErrorCode;
+  status: OrrenEndUserStatus["status"];
+  message: string;
+  reason?: string | null;
+  readOnly: boolean;
+  blockReadAccess: boolean;
+  retryAfterSeconds?: number | null;
+  quota?: OrrenEndUserStatus["quota"] | null;
+  rateLimit?: OrrenEndUserStatus["rateLimit"] | null;
+  endUserStatus?: OrrenEndUserStatus | null;
+}
+
 export interface OrrenEmbedConfig {
   theme: OrrenThemeConfig;
   layout: OrrenLayoutConfig;
   behavior: OrrenBehaviorConfig;
   identity: OrrenIdentityConfig;
+  limitUi?: OrrenLimitUiConfig;
 }
 
 export interface OrrenParticipantOverride {
@@ -511,6 +837,7 @@ export const DEFAULT_ORREN_EMBED_CONFIG: OrrenEmbedConfig = {
   behavior: {
     reasoningDisplay: "summary",
     toolCallsDisplay: "summary",
+    groupToolCalls: true,
     subagentDisplay: "hidden",
     streamingMode: "stream",
     tokenUsageDisplay: "breakdown",
@@ -529,6 +856,8 @@ export const DEFAULT_ORREN_EMBED_CONFIG: OrrenEmbedConfig = {
     allowMessageCopy: true,
     allowMemoryManagement: true,
     allowClientContext: true,
+    showTaskPlan: true,
+    allowArtifacts: true,
   },
   identity: {
     agentName: "Orren Assistant",
@@ -962,6 +1291,7 @@ export interface OrrenSession {
   sessionContextFormat?: "json" | "text" | null;
   sessionContextBytes?: number;
   sessionContextUpdatedAt?: number | null;
+  taskPlan?: OrrenTaskPlan | null;
   resolvedCliBundles?: Array<{
     cliBundleId: string;
     cliBundleVersionId: string;
@@ -997,6 +1327,8 @@ export interface OrrenLiveToolCall {
   result?: string;
   isError?: boolean;
   durationMs?: number;
+  startedAt?: number;
+  finishedAt?: number;
   done: boolean;
   approvalId?: string;
   approvalStatus?: OrrenToolApprovalStatus;
@@ -1438,6 +1770,32 @@ export const ORREN_SAMPLE_QUEUED_MESSAGES: OrrenQueuedMessage[] = [
     updatedAt: sampleBaseTime + 9000,
   },
 ];
+
+export const ORREN_SAMPLE_TASK_PLAN: OrrenTaskPlan = {
+  steps: [
+    {
+      title: "Query Q4 revenue metrics",
+      activeForm: "Querying Q4 revenue metrics",
+      status: "completed",
+    },
+    {
+      title: "Compare regional ARR growth",
+      activeForm: "Comparing regional ARR growth",
+      status: "in_progress",
+    },
+    {
+      title: "Flag Q1 renewal risks",
+      activeForm: "Flagging Q1 renewal risks",
+      status: "pending",
+    },
+    {
+      title: "Summarize board takeaways",
+      activeForm: "Summarizing board takeaways",
+      status: "pending",
+    },
+  ],
+  updatedAt: sampleBaseTime + 7500,
+};
 
 export type OrrenSandboxStatus =
   | "none"

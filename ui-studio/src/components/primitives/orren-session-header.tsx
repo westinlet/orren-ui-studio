@@ -5,12 +5,17 @@ import {
   Archive,
   ArchiveRestore,
   EllipsisVertical,
+  FileText,
+  FolderOpen,
+  Image as ImageIcon,
   Loader2,
   Menu,
   Paperclip,
   Plus,
   Sparkles,
+  Users,
 } from "lucide-react";
+import type { OrrenArtifactSummary } from "../../types";
 import { useOrren } from "../../context/orren-provider";
 import { cn } from "../../lib/utils";
 import { OrrenTokenBadge } from "./orren-token-badge";
@@ -123,9 +128,32 @@ export function OrrenSessionHeader({
     createNewSession,
     archiveSession,
     unarchiveSession,
+    isAnonymousUser,
+    client,
+    activeArtifactId,
+    openArtifact,
+    closeArtifact,
   } = useOrren();
 
   const [filesOpen, setFilesOpen] = useState(false);
+  const [artifactsOpen, setArtifactsOpen] = useState(false);
+  const [artifactsList, setArtifactsList] = useState<OrrenArtifactSummary[]>([]);
+  const [sharedList, setSharedList] = useState<OrrenArtifactSummary[]>([]);
+  const [loadingArtifacts, setLoadingArtifacts] = useState(false);
+
+  const loadArtifactsPicker = async () => {
+    if (!client) return;
+    setLoadingArtifacts(true);
+    try {
+      const ws = await client.listArtifactsWorkspace();
+      setArtifactsList(ws.artifacts.slice(0, 20));
+      setSharedList(ws.sharedWithMe.slice(0, 20));
+    } catch {
+      // ignore
+    } finally {
+      setLoadingArtifacts(false);
+    }
+  };
 
   if (!ignoreLayoutHide && !config.layout.showHeader) return null;
 
@@ -186,6 +214,136 @@ export function OrrenSessionHeader({
       <OrrenSessionFeedbackPopover />
 
       <OrrenMemoryButton showLabel={compact} />
+
+      {config.behavior.allowArtifacts !== false &&
+        !isAnonymousUser &&
+        client && (
+          <div className="orren-files-anchor">
+            <button
+              type="button"
+              className={cn(
+                "orren-subtle-btn",
+                (artifactsOpen || activeArtifactId) && "is-active"
+              )}
+              onClick={() => {
+                const next = !artifactsOpen;
+                setArtifactsOpen(next);
+                if (next) void loadArtifactsPicker();
+              }}
+              aria-expanded={artifactsOpen}
+              title="Open Artifacts side panel"
+            >
+              <FolderOpen size={13} />
+              <span>Artifacts</span>
+            </button>
+            {artifactsOpen && (
+              <div className="orren-files-popover orren-artifacts-picker">
+                <div className="orren-artifacts-picker-head">
+                  <strong>Artifacts</strong>
+                  <div className="orren-artifacts-picker-actions">
+                    <button
+                      type="button"
+                      className="orren-subtle-btn"
+                      onClick={async () => {
+                        const created = await client.createArtifactPage({
+                          title: "Untitled Page",
+                          content: "# Untitled Page\n\n",
+                        });
+                        setArtifactsOpen(false);
+                        openArtifact(created.artifact._id);
+                      }}
+                    >
+                      <Plus size={12} /> New Page
+                    </button>
+                    {activeArtifactId && (
+                      <button
+                        type="button"
+                        className="orren-subtle-btn"
+                        onClick={() => {
+                          closeArtifact();
+                          setArtifactsOpen(false);
+                        }}
+                      >
+                        Close panel
+                      </button>
+                    )}
+                  </div>
+                </div>
+                {loadingArtifacts ? (
+                  <div className="orren-artifact-empty">
+                    <Loader2 size={14} className="orren-spin" /> Loading…
+                  </div>
+                ) : (
+                  <div className="orren-artifacts-picker-body">
+                    {artifactsList.length === 0 && sharedList.length === 0 ? (
+                      <div className="orren-artifact-empty">
+                        No artifacts yet.
+                      </div>
+                    ) : (
+                      <>
+                        {artifactsList.map((a) => (
+                          <button
+                            key={a._id}
+                            type="button"
+                            className={cn(
+                              "orren-artifacts-picker-row",
+                              activeArtifactId === a._id && "is-active"
+                            )}
+                            onClick={() => {
+                              openArtifact(a._id);
+                              setArtifactsOpen(false);
+                            }}
+                          >
+                            {a.type === "image" ? (
+                              <ImageIcon size={13} />
+                            ) : (
+                              <FileText size={13} />
+                            )}
+                            <span className="orren-truncate">{a.title}</span>
+                            <span className="orren-artifact-rev-badge">
+                              v{a.revision}
+                            </span>
+                          </button>
+                        ))}
+                        {sharedList.length > 0 && (
+                          <>
+                            <div className="orren-artifacts-picker-divider">
+                              <Users size={11} /> Shared with me
+                            </div>
+                            {sharedList.map((a) => (
+                              <button
+                                key={a._id}
+                                type="button"
+                                className={cn(
+                                  "orren-artifacts-picker-row",
+                                  activeArtifactId === a._id && "is-active"
+                                )}
+                                onClick={() => {
+                                  openArtifact(a._id);
+                                  setArtifactsOpen(false);
+                                }}
+                              >
+                                {a.type === "image" ? (
+                                  <ImageIcon size={13} />
+                                ) : (
+                                  <FileText size={13} />
+                                )}
+                                <span className="orren-truncate">{a.title}</span>
+                                <span className="orren-share-role-pill">
+                                  {a.effectiveRole}
+                                </span>
+                              </button>
+                            ))}
+                          </>
+                        )}
+                      </>
+                    )}
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+        )}
 
       <OrrenToolPermissionsPopover showLabel={compact} />
 

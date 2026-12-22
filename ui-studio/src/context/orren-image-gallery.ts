@@ -48,33 +48,73 @@ export function useOrrenImageGallery(
     }
   }, []);
 
+  useEffect(() => {
+    setFilePreviewErrors({});
+  }, [sessionId, loadFile]);
+
   const requestFilePreviewUrl = useCallback(
-    async (fileId: string): Promise<string | null> => {
+    async (
+      fileId: string,
+      options?: { force?: boolean }
+    ): Promise<string | null> => {
       if (!fileId) return null;
       const cached = filePreviewUrlsRef.current[fileId];
-      if (cached) return cached;
+      if (cached && !options?.force) return cached;
       if (!loadFile) return null;
       const cacheKey = `${sessionId}:${fileId}`;
       const existingPromise = filePreviewInflightRef.current.get(cacheKey);
       if (existingPromise) return existingPromise;
 
+      if (options?.force) {
+        setFilePreviewErrors((prev) => {
+          if (!prev[fileId]) return prev;
+          const next = { ...prev };
+          delete next[fileId];
+          return next;
+        });
+      }
+
       const promise = (async () => {
+        const retryDelaysMs = [350, 1000];
+        let lastErr: unknown = null;
         try {
-          const blob = await loadFile(fileId);
-          // A transcript may have closed or switched sessions while fetching.
-          if (!blob || !mounted.current) return null;
-          const objectUrl = URL.createObjectURL(blob);
-          filePreviewUrlsRef.current[fileId] = objectUrl;
-          setFilePreviewUrls((prev) => ({ ...prev, [fileId]: objectUrl }));
-          setFilePreviewErrors((prev) => {
-            if (!prev[fileId]) return prev;
-            const next = { ...prev };
-            delete next[fileId];
-            return next;
-          });
-          return objectUrl;
-        } catch {
-          setFilePreviewErrors((prev) => ({ ...prev, [fileId]: true }));
+          for (let attempt = 0; attempt <= retryDelaysMs.length; attempt++) {
+            try {
+              const blob = await loadFile(fileId);
+              // A transcript may have closed or switched sessions while fetching.
+              if (!blob || !mounted.current) return null;
+              const prevUrl = filePreviewUrlsRef.current[fileId];
+              if (prevUrl && prevUrl.startsWith("blob:")) {
+                try {
+                  URL.revokeObjectURL(prevUrl);
+                } catch {
+                  // ignore
+                }
+              }
+              const objectUrl = URL.createObjectURL(blob);
+              filePreviewUrlsRef.current[fileId] = objectUrl;
+              setFilePreviewUrls((prev) => ({ ...prev, [fileId]: objectUrl }));
+              setFilePreviewErrors((prev) => {
+                if (!prev[fileId]) return prev;
+                const next = { ...prev };
+                delete next[fileId];
+                return next;
+              });
+              return objectUrl;
+            } catch (err) {
+              lastErr = err;
+              if (!mounted.current) return null;
+              if (attempt < retryDelaysMs.length) {
+                await new Promise((resolve) =>
+                  setTimeout(resolve, retryDelaysMs[attempt])
+                );
+                if (!mounted.current) return null;
+              }
+            }
+          }
+          if (lastErr && mounted.current) {
+            setFilePreviewErrors((prev) => ({ ...prev, [fileId]: true }));
+          }
           return null;
         } finally {
           filePreviewInflightRef.current.delete(cacheKey);

@@ -161,6 +161,7 @@ export const DEFAULT_ORREN_CONFIG: OrrenEmbedConfig = {
   behavior: {
     reasoningDisplay: "summary",
     toolCallsDisplay: "summary",
+    groupToolCalls: true,
     subagentDisplay: "badge",
     streamingMode: "stream",
     tokenUsageDisplay: "hidden",
@@ -178,6 +179,7 @@ export const DEFAULT_ORREN_CONFIG: OrrenEmbedConfig = {
     allowMessageFeedback: true,
     allowSessionFeedback: false,
     allowMessageCopy: true,
+    showTaskPlan: true,
   },
   identity: {
     agentName: "Assistant",

@@ -17,6 +17,8 @@ import {
   type OrrenPickedFile,
 } from "../../types";
 import { OrrenMessageQueue } from "./orren-message-queue";
+import { OrrenTaskPlanTray } from "./orren-task-plan-tray";
+import { OrrenLimitBanner } from "./orren-limit-banner";
 
 export interface OrrenChatInputProps {
   style?: StyleProp<ViewStyle>;
@@ -28,6 +30,10 @@ export function OrrenChatInput({ style }: OrrenChatInputProps) {
     theme,
     adapters,
     readOnly,
+    endUserStatus,
+    limitError,
+    renderLimitState,
+    onLimitCtaClick,
     activeSession,
     unarchiveSession,
     agents,
@@ -110,6 +116,37 @@ export function OrrenChatInput({ style }: OrrenChatInputProps) {
 
   if (readOnly) return null;
 
+  const activeLimitInfo =
+    limitError ??
+    (endUserStatus && !endUserStatus.allowed && endUserStatus.code
+      ? {
+          code: endUserStatus.code,
+          status: endUserStatus.status,
+          message: endUserStatus.message || "Usage limit reached.",
+          reason: endUserStatus.reason ?? null,
+          readOnly: endUserStatus.readOnly,
+          blockReadAccess: endUserStatus.blockReadAccess,
+          retryAfterSeconds: endUserStatus.rateLimit?.retryAfterSeconds ?? null,
+          quota: endUserStatus.quota,
+          rateLimit: endUserStatus.rateLimit ?? null,
+          endUserStatus,
+        }
+      : null);
+
+  if (activeLimitInfo) {
+    return renderLimitState ? (
+      <>{renderLimitState(activeLimitInfo)}</>
+    ) : (
+      <OrrenLimitBanner
+        status={endUserStatus}
+        limitError={activeLimitInfo}
+        limitUi={config.limitUi}
+        onCtaClick={onLimitCtaClick}
+        style={style}
+      />
+    );
+  }
+
   if (isArchived && activeSession) {
     return (
       <View
@@ -166,6 +203,7 @@ export function OrrenChatInput({ style }: OrrenChatInputProps) {
 
   return (
     <View style={[{ backgroundColor: theme.colors.background }, style]}>
+      <OrrenTaskPlanTray />
       <OrrenMessageQueue />
 
       {editingQueuedItem && (

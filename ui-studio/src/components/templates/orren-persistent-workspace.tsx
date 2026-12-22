@@ -9,6 +9,7 @@ import { OrrenComputerViewer } from "../primitives/orren-computer-viewer";
 import { OrrenMessageList } from "../primitives/orren-message-list";
 import { OrrenPersistentAgentList } from "../primitives/orren-persistent-agent-list";
 import { OrrenPersistentHeader } from "../primitives/orren-persistent-header";
+import { OrrenArtifactLayout } from "./orren-artifact-layout";
 
 export interface OrrenPersistentWorkspaceProps {
   className?: string;
@@ -130,7 +131,7 @@ export function OrrenPersistentWorkspace({
 
       <div className="orren-workspace-main">
         {activeThread ? (
-          <div className="orren-chat-panel">
+          <OrrenArtifactLayout composer={<OrrenChatInput />}>
             {!hideHeader && (
               <OrrenPersistentHeader
                 onToggleSidebar={
@@ -149,8 +150,7 @@ export function OrrenPersistentWorkspace({
               </div>
             )}
             <OrrenMessageList />
-            <OrrenChatInput />
-          </div>
+          </OrrenArtifactLayout>
         ) : (
           <div className="orren-persistent-empty-main">
             <Sparkles size={24} />

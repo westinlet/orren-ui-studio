@@ -13,11 +13,15 @@ export {
   formatToolCallDisplay,
   humanizeMcpToolName,
   extractDomainFromUrl,
+  formatToolWorkDuration,
+  computeToolGroupDurationMs,
+  formatToolGroupSummary,
   type OrrenToolCallDisplayStatus,
   type OrrenToolCallIconKind,
   type OrrenToolCallFormatContext,
   type OrrenFormattedToolCall,
   type OrrenToolCallFormatter,
+  type OrrenToolTimingLike,
 } from "./lib/format-tool-call";
 
 // Attestation & Proof-of-Possession bridge
@@ -29,7 +33,9 @@ export {
 
 // REST + progressive SSE client
 export {
+  OrrenApiError,
   OrrenNativeClient,
+  isOrrenLimitError,
   type OrrenClientTokenResult,
   type OrrenNativeClientOptions,
   type OrrenStreamEvent,
@@ -59,6 +65,10 @@ export {
 } from "./components/primitives/orren-image-gallery";
 export { OrrenMarkdown } from "./components/primitives/orren-markdown";
 export {
+  OrrenLimitBanner,
+  type OrrenLimitBannerProps,
+} from "./components/primitives/orren-limit-banner";
+export {
   OrrenMcpConnectCard,
   type OrrenMcpConnectCardProps,
 } from "./components/primitives/orren-mcp-connect-card";
@@ -71,6 +81,15 @@ export {
   type OrrenMessageListProps,
 } from "./components/primitives/orren-message-list";
 export { OrrenMessageQueue } from "./components/primitives/orren-message-queue";
+export { OrrenTaskPlanTray } from "./components/primitives/orren-task-plan-tray";
+export {
+  OrrenArtifactCard,
+  OrrenArtifactViewer,
+  OrrenArtifactCollection,
+  type OrrenArtifactCardProps,
+  type OrrenArtifactViewerProps,
+  type OrrenArtifactCollectionProps,
+} from "./components/primitives/orren-artifacts";
 export {
   OrrenPersistentAgentList,
   OrrenPersistentHeader,
@@ -102,6 +121,10 @@ export {
   OrrenToolCallCard,
   type OrrenToolCallCardProps,
 } from "./components/primitives/orren-tool-call-card";
+export {
+  OrrenToolCallGroup,
+  type OrrenToolCallGroupProps,
+} from "./components/primitives/orren-tool-call-group";
 export {
   OrrenUserQuestionCard,
   type OrrenUserQuestionCardProps,

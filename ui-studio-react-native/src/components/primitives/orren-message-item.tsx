@@ -9,6 +9,7 @@ import { OrrenMcpConnectCard } from "./orren-mcp-connect-card";
 import { OrrenReasoningBlock } from "./orren-reasoning-block";
 import { OrrenTokenBadge } from "./orren-token-badge";
 import { OrrenToolCallCard } from "./orren-tool-call-card";
+import { OrrenToolCallGroup } from "./orren-tool-call-group";
 
 export interface OrrenMessageItemProps {
   step: OrrenStep;
@@ -192,17 +193,38 @@ export function OrrenMessageItem({
           <OrrenReasoningBlock reasoning={step.reasoning} />
         )}
 
-        {!isUser && step.toolCalls && step.toolCalls.length > 0 && (
-          <View style={{ gap: 6 }}>
-            {step.toolCalls.map((tc) =>
-              renderToolCall ? (
-                <React.Fragment key={tc.id}>{renderToolCall(tc)}</React.Fragment>
-              ) : (
-                <OrrenToolCallCard key={tc.id} toolCall={tc} />
-              )
-            )}
-          </View>
-        )}
+        {!isUser &&
+          step.toolCalls &&
+          (() => {
+            const visibleToolCalls = step.toolCalls.filter(
+              (tc) => tc.name !== "update_plan"
+            );
+            if (visibleToolCalls.length === 0) return null;
+            return (
+              <View style={{ gap: 6 }}>
+                {config.behavior.groupToolCalls !== false ? (
+                  <OrrenToolCallGroup
+                    toolCalls={visibleToolCalls}
+                    isActive={Boolean(
+                      step.isStreaming &&
+                        !(step.content && step.content.trim().length > 0)
+                    )}
+                    renderToolCall={renderToolCall}
+                  />
+                ) : (
+                  visibleToolCalls.map((tc) =>
+                    renderToolCall ? (
+                      <React.Fragment key={tc.id}>
+                        {renderToolCall(tc)}
+                      </React.Fragment>
+                    ) : (
+                      <OrrenToolCallCard key={tc.id} toolCall={tc} />
+                    )
+                  )
+                )}
+              </View>
+            );
+          })()}
 
         {mcpCards.map((payload) => (
           <OrrenMcpConnectCard key={payload.mcpServerId} payload={payload} />

@@ -9,10 +9,13 @@ import React, {
 } from "react";
 import { Linking, useColorScheme } from "react-native";
 import {
+  OrrenApiError,
   OrrenNativeClient,
+  isOrrenLimitError,
   type OrrenNativeClientOptions,
   type OrrenStreamEvent,
 } from "../client/orren-native-client";
+import { OrrenLimitBanner } from "../components/primitives/orren-limit-banner";
 import {
   mergeOrrenConfig,
   resolveNativeTheme,
@@ -24,7 +27,9 @@ import type {
   OrrenCustomContext,
   OrrenDeepPartialConfig,
   OrrenEmbedConfig,
+  OrrenEndUserStatus,
   OrrenFeedbackRating,
+  OrrenLimitEventInfo,
   OrrenFileAttachment,
   OrrenMessageQueueState,
   OrrenNativeAdapters,
@@ -35,6 +40,7 @@ import type {
   OrrenSession,
   OrrenSessionArchiveFilter,
   OrrenStep,
+  OrrenTaskPlan,
   OrrenToolApprovalDecision,
   OrrenToolApprovalRecord,
   OrrenToolApprovalScope,
@@ -85,6 +91,7 @@ export interface OrrenContextValue {
   sendMessage: (content: string, files?: OrrenPickedFile[]) => Promise<void>;
   steerRun: (content: string) => Promise<void>;
   cancelRun: () => Promise<void>;
+  taskPlan: OrrenTaskPlan | null;
   queue: OrrenMessageQueueState;
   editingQueuedItem: OrrenQueuedMessage | null;
   setEditingQueuedItem: (item: OrrenQueuedMessage | null) => void;
@@ -126,6 +133,11 @@ export interface OrrenContextValue {
   agentNamesById: Record<string, string>;
   formatToolCall?: OrrenToolCallFormatter;
   simulateStream: () => void;
+  endUserStatus: OrrenEndUserStatus | null;
+  limitError: OrrenLimitEventInfo | null;
+  refreshEndUserStatus: () => Promise<OrrenEndUserStatus | null>;
+  renderLimitState?: (info: OrrenLimitEventInfo) => React.ReactNode;
+  onLimitCtaClick?: (info: OrrenLimitEventInfo) => void;
 }
 
 const OrrenContext = createContext<OrrenContextValue | null>(null);
@@ -153,6 +165,7 @@ interface RawGatewayStep {
   toolCalls?: OrrenStep["toolCalls"];
   isError?: boolean;
   toolIsError?: boolean;
+  durationMs?: number;
   attachments?: OrrenFileAttachment[];
   usage?: OrrenStep["usage"];
   inputTokens?: number;
@@ -256,6 +269,8 @@ function normalizeGatewaySteps(rawSteps: unknown[]): OrrenStep[] {
           args: parsedArgs,
           result: raw.toolResult,
           isError: isErr,
+          durationMs: raw.durationMs,
+          createdAt: raw.createdAt,
           status: (isErr ? "error" : "done") as "error" | "done",
         };
         currentAssistant.toolCalls = [...(currentAssistant.toolCalls ?? []), tc];
@@ -343,6 +358,12 @@ export interface OrrenProviderProps extends OrrenNativeClientOptions {
     | Promise<OrrenCustomContext | null | undefined>;
   /** Optional custom formatter to override default human-readable tool call display labels. */
   formatToolCall?: OrrenToolCallFormatter;
+  onLimitReached?: (info: OrrenLimitEventInfo) => void;
+  onQuotaExceeded?: (info: OrrenLimitEventInfo) => void;
+  onRateLimited?: (info: OrrenLimitEventInfo) => void;
+  onUserDisabled?: (info: OrrenLimitEventInfo) => void;
+  onLimitCtaClick?: (info: OrrenLimitEventInfo) => void;
+  renderLimitState?: (info: OrrenLimitEventInfo) => React.ReactNode;
   children: React.ReactNode;
 }
 
@@ -359,6 +380,12 @@ export function OrrenProvider({
   clientContext,
   getTurnContext,
   formatToolCall,
+  onLimitReached,
+  onQuotaExceeded,
+  onRateLimited,
+  onUserDisabled,
+  onLimitCtaClick,
+  renderLimitState,
   children,
   ...clientOpts
 }: OrrenProviderProps) {
@@ -447,17 +474,73 @@ export function OrrenProvider({
   const [persistentAgents, setPersistentAgents] = useState<
     OrrenPersistentAgentSummary[]
   >([]);
+  const [endUserStatus, setEndUserStatus] = useState<OrrenEndUserStatus | null>(
+    null
+  );
+  const [limitError, setLimitError] = useState<OrrenLimitEventInfo | null>(null);
 
   const streamAbortRef = useRef<AbortController | null>(null);
 
+  const emitLimitEvent = useCallback(
+    (info: OrrenLimitEventInfo) => {
+      setLimitError(info);
+      onLimitReached?.(info);
+      if (info.code === "end_user_quota_exceeded") {
+        onQuotaExceeded?.(info);
+      } else if (info.code === "end_user_rate_limited") {
+        onRateLimited?.(info);
+      } else if (info.code === "end_user_disabled") {
+        onUserDisabled?.(info);
+      }
+    },
+    [onLimitReached, onQuotaExceeded, onRateLimited, onUserDisabled]
+  );
+
+  const refreshEndUserStatus = useCallback(async () => {
+    if (designPreview) return null;
+    try {
+      const next = await client.getEndUserStatus();
+      setEndUserStatus(next);
+      if (!next.allowed && next.code) {
+        emitLimitEvent({
+          code: next.code,
+          status: next.status,
+          message: next.message || "Usage limit reached.",
+          reason: next.reason ?? null,
+          readOnly: next.readOnly,
+          blockReadAccess: next.blockReadAccess,
+          retryAfterSeconds: next.rateLimit?.retryAfterSeconds ?? null,
+          quota: next.quota,
+          rateLimit: next.rateLimit ?? null,
+          endUserStatus: next,
+        });
+      } else {
+        setLimitError(null);
+      }
+      return next;
+    } catch {
+      return null;
+    }
+  }, [client, designPreview, emitLimitEvent]);
+
+  useEffect(() => {
+    if (designPreview) return;
+    void refreshEndUserStatus();
+  }, [designPreview, refreshEndUserStatus]);
+
   const reportError = useCallback(
     (err: unknown) => {
+      if (isOrrenLimitError(err)) {
+        emitLimitEvent(err.limitInfo);
+        void refreshEndUserStatus();
+        return;
+      }
       const normalized =
         err instanceof Error ? err : new Error(String(err || "Unknown error"));
       setError(normalized.message);
       onError?.(normalized);
     },
-    [onError]
+    [emitLimitEvent, onError, refreshEndUserStatus]
   );
 
   // Sync remote config from UI Studio when embedId / mobileEmbedId is set
@@ -649,7 +732,8 @@ export function OrrenProvider({
           );
         }
       } else if (evt.type === "tool_call_start" || evt.type === "tool_start") {
-        const id = evt.toolCallId || `tc_${Date.now()}`;
+        const now = Date.now();
+        const id = evt.toolCallId || `tc_${now}`;
         bufferedRef.toolCalls = [
           ...bufferedRef.toolCalls.filter((t) => t.id !== id),
           {
@@ -657,6 +741,7 @@ export function OrrenProvider({
             name: evt.toolName || "tool",
             mcpServerName: evt.mcpServerName,
             args: evt.args,
+            startedAt: now,
             status: "running",
           },
         ];
@@ -675,6 +760,7 @@ export function OrrenProvider({
         evt.type === "tool_result"
       ) {
         const id = evt.toolCallId || "";
+        const finishedAt = Date.now();
         bufferedRef.toolCalls = bufferedRef.toolCalls.map((t) =>
           t.id === id
             ? {
@@ -682,6 +768,11 @@ export function OrrenProvider({
                 mcpServerName: evt.mcpServerName ?? t.mcpServerName,
                 result: evt.result,
                 isError: evt.isError,
+                finishedAt,
+                durationMs:
+                  t.startedAt !== undefined
+                    ? Math.max(0, finishedAt - t.startedAt)
+                    : t.durationMs,
                 status: evt.isError ? "error" : "done",
               }
             : t
@@ -724,6 +815,16 @@ export function OrrenProvider({
         setSessions((prev) =>
           prev.map((s) => (s._id === sid ? { ...s, title: evt.title } : s))
         );
+      } else if (evt.type === "plan_update") {
+        const nextPlan = evt.taskPlan ?? null;
+        const sid = evt.sessionId || activeSessionId;
+        if (sid) {
+          setSessions((prev) =>
+            prev.map((s) =>
+              s._id === sid ? { ...s, taskPlan: nextPlan } : s
+            )
+          );
+        }
       } else if (evt.type === "queue_updated" && evt.queue) {
         setQueue(evt.queue);
       } else if (evt.type === "usage" && evt.usage) {
@@ -1293,6 +1394,7 @@ export function OrrenProvider({
       sendMessage,
       steerRun,
       cancelRun,
+      taskPlan: activeSession?.taskPlan ?? null,
       queue,
       editingQueuedItem,
       setEditingQueuedItem,
@@ -1323,6 +1425,11 @@ export function OrrenProvider({
       agentNamesById,
       formatToolCall,
       simulateStream,
+      endUserStatus,
+      limitError,
+      refreshEndUserStatus,
+      renderLimitState,
+      onLimitCtaClick,
     }),
     [
       activeSession,
@@ -1379,10 +1486,49 @@ export function OrrenProvider({
       toggleQueuePaused,
       unarchiveSession,
       userIdentity,
+      endUserStatus,
+      limitError,
+      refreshEndUserStatus,
+      renderLimitState,
+      onLimitCtaClick,
     ]
   );
 
+  const hardLockoutInfo: OrrenLimitEventInfo | null =
+    endUserStatus?.blockReadAccess && endUserStatus.code
+      ? {
+          code: endUserStatus.code,
+          status: endUserStatus.status,
+          message:
+            endUserStatus.message || "Your account is currently disabled.",
+          reason: endUserStatus.reason ?? null,
+          readOnly: false,
+          blockReadAccess: true,
+          quota: endUserStatus.quota,
+          rateLimit: endUserStatus.rateLimit ?? null,
+          endUserStatus,
+        }
+      : limitError?.blockReadAccess
+        ? limitError
+        : null;
+
   return (
-    <OrrenContext.Provider value={value}>{children}</OrrenContext.Provider>
+    <OrrenContext.Provider value={value}>
+      {hardLockoutInfo ? (
+        renderLimitState ? (
+          renderLimitState(hardLockoutInfo)
+        ) : (
+          <OrrenLimitBanner
+            status={endUserStatus}
+            limitError={hardLockoutInfo}
+            limitUi={config.limitUi}
+            fullLockout={true}
+            onCtaClick={onLimitCtaClick}
+          />
+        )
+      ) : (
+        children
+      )}
+    </OrrenContext.Provider>
   );
 }

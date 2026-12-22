@@ -1,7 +1,23 @@
 import type {
   OrrenAgentInfo,
+  OrrenArtifactComment,
+  OrrenArtifactCommentAnchor,
+  OrrenArtifactCommentStatus,
+  OrrenArtifactDetail,
+  OrrenArtifactEditResult,
+  OrrenArtifactOrgShareRole,
+  OrrenArtifactPresenceMode,
+  OrrenArtifactPublicAccess,
+  OrrenArtifactShareRole,
+  OrrenArtifactSummary,
+  OrrenArtifactType,
+  OrrenArtifactVersion,
+  OrrenArtifactWorkspace,
   OrrenCustomContext,
   OrrenDisplayStreamTicket,
+  OrrenEndUserStatus,
+  OrrenLimitErrorCode,
+  OrrenLimitEventInfo,
   OrrenMemoryOverview,
   OrrenMemoryFileList,
   OrrenMemoryFileContent,
@@ -16,6 +32,7 @@ import type {
   OrrenQueuePauseReason,
   OrrenSession,
   OrrenStep,
+  OrrenTaskPlan,
   OrrenToolApprovalDecision,
   OrrenToolApprovalPreference,
   OrrenToolApprovalRecord,
@@ -92,6 +109,13 @@ export interface OrrenStreamEvent {
   };
   tokensBefore?: number;
   tokensAfter?: number;
+  artifactId?: string;
+  artifactType?: OrrenArtifactType;
+  event?: string;
+  path?: string;
+  revision?: number;
+  merged?: boolean;
+  commentId?: string;
   reason?: string;
   status?: string;
   approval?: OrrenToolApprovalRecord;
@@ -107,6 +131,7 @@ export interface OrrenStreamEvent {
   questionStatus?: OrrenUserQuestionStatus;
   feedback?: OrrenFeedbackRecord;
   feedbackId?: string;
+  taskPlan?: OrrenTaskPlan | null;
   queue?: OrrenMessageQueueState;
   itemId?: string;
   mcpServerId?: string;
@@ -210,10 +235,127 @@ async function consumeSseResponse(
   }
 }
 
+function decodeJwtExpiryMs(token: string): number | null {
+  const parts = token.split(".");
+  if (parts.length !== 3 || !parts[1]) return null;
+  try {
+    const normalized = parts[1].replace(/-/g, "+").replace(/_/g, "/");
+    const padded = normalized.padEnd(Math.ceil(normalized.length / 4) * 4, "=");
+    const jsonStr =
+      typeof atob === "function"
+        ? atob(padded)
+        : typeof Buffer !== "undefined"
+          ? Buffer.from(padded, "base64").toString("utf8")
+          : null;
+    if (!jsonStr) return null;
+    const payload = JSON.parse(jsonStr) as { exp?: unknown };
+    if (typeof payload.exp === "number" && Number.isFinite(payload.exp)) {
+      return payload.exp * 1000;
+    }
+  } catch {
+    // Opaque or malformed token — fall back to default TTL
+  }
+  return null;
+}
+
+const ORREN_LIMIT_ERROR_CODES = new Set<string>([
+  "end_user_disabled",
+  "end_user_quota_exceeded",
+  "end_user_spend_limit_exceeded",
+  "session_cost_limit_exceeded",
+  "end_user_rate_limited",
+  "user_group_limit_exceeded",
+  "external_usage_limit_exceeded",
+  "usage_limit_exceeded",
+  "billing_required",
+]);
+
+export class OrrenApiError extends Error {
+  readonly status: number;
+  readonly code?: string;
+  readonly reason?: string | null;
+  readonly retryAfterSeconds?: number | null;
+  readonly readOnly?: boolean;
+  readonly blockReadAccess?: boolean;
+  readonly quota?: OrrenEndUserStatus["quota"] | null;
+  readonly rateLimit?: OrrenEndUserStatus["rateLimit"] | null;
+  readonly limitInfo?: OrrenLimitEventInfo;
+
+  constructor(
+    message: string,
+    status: number,
+    payload?: Record<string, unknown>,
+    retryAfterHeader?: string | null
+  ) {
+    super(message);
+    this.name = "OrrenApiError";
+    this.status = status;
+    const code = typeof payload?.code === "string" ? payload.code : undefined;
+    this.code = code;
+    this.reason = typeof payload?.reason === "string" ? payload.reason : null;
+    const headerRetry = retryAfterHeader ? Number(retryAfterHeader) : NaN;
+    const bodyRetry =
+      typeof payload?.retryAfterSeconds === "number"
+        ? payload.retryAfterSeconds
+        : NaN;
+    this.retryAfterSeconds = Number.isFinite(bodyRetry)
+      ? bodyRetry
+      : Number.isFinite(headerRetry)
+        ? headerRetry
+        : null;
+    this.readOnly =
+      typeof payload?.readOnly === "boolean" ? payload.readOnly : undefined;
+    this.blockReadAccess =
+      typeof payload?.blockReadAccess === "boolean"
+        ? payload.blockReadAccess
+        : undefined;
+    this.quota =
+      (payload?.quota as OrrenEndUserStatus["quota"] | null | undefined) ?? null;
+    this.rateLimit =
+      (payload?.rateLimit as OrrenEndUserStatus["rateLimit"] | null | undefined) ??
+      null;
+
+    if (code && ORREN_LIMIT_ERROR_CODES.has(code)) {
+      const limitStatus: OrrenEndUserStatus["status"] =
+        code === "end_user_disabled"
+          ? "disabled"
+          : code === "end_user_quota_exceeded"
+            ? "quota_exceeded"
+            : code === "end_user_spend_limit_exceeded"
+              ? "spend_limit_exceeded"
+              : code === "session_cost_limit_exceeded"
+                ? "session_cost_limit_exceeded"
+                : code === "end_user_rate_limited"
+                  ? "rate_limited"
+                  : code === "user_group_limit_exceeded"
+                    ? "group_limit_exceeded"
+                    : "global_limit_exceeded";
+      this.limitInfo = {
+        code: code as OrrenLimitErrorCode,
+        status: limitStatus,
+        message,
+        reason: this.reason,
+        readOnly: this.readOnly ?? true,
+        blockReadAccess: this.blockReadAccess ?? false,
+        retryAfterSeconds: this.retryAfterSeconds,
+        quota: this.quota,
+        rateLimit: this.rateLimit,
+      };
+    }
+  }
+}
+
+export function isOrrenLimitError(err: unknown): err is OrrenApiError & {
+  limitInfo: OrrenLimitEventInfo;
+} {
+  return err instanceof OrrenApiError && Boolean(err.limitInfo);
+}
+
 export class OrrenRestClient {
   private opts: OrrenRestClientOptions;
   private cachedToken: string | null = null;
   private cachedTokenExpiresAt = 0;
+  private inflightTokenPromise: Promise<string | null> | null = null;
 
   constructor(opts: OrrenRestClientOptions) {
     this.opts = opts;
@@ -229,6 +371,7 @@ export class OrrenRestClient {
     if (authChanged) {
       this.cachedToken = null;
       this.cachedTokenExpiresAt = 0;
+      this.inflightTokenPromise = null;
     }
   }
 
@@ -256,47 +399,69 @@ export class OrrenRestClient {
       return this.cachedToken;
     }
 
-    if (this.opts.getClientToken) {
-      const res = await this.opts.getClientToken();
-      const tok = typeof res === "string" ? res.trim() : res.token?.trim();
-      if (!tok) return null;
-      this.cachedToken = tok;
-      this.cachedTokenExpiresAt =
-        typeof res === "string"
-          ? now + 4 * 60 * 1000
-          : res.expiresAt ?? now + 10 * 60 * 1000;
-      return tok;
+    if (this.inflightTokenPromise) {
+      return this.inflightTokenPromise;
     }
 
-    if (this.opts.publicEmbedId) {
-      const gw = (this.opts.gatewayUrl || "https://gateway.orren.so").replace(
-        /\/+$/,
-        ""
-      );
-      const visitorId = getOrCreateVisitorId(this.opts.publicEmbedId);
-      const response = await fetch(
-        `${gw}/v1/embed/public/${encodeURIComponent(this.opts.publicEmbedId)}/token`,
-        {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ visitorId }),
-        }
-      );
-      const data = await response.json().catch(() => ({}));
-      if (!response.ok || !data.token) {
-        throw new Error(
-          data.error || `Failed to obtain public widget token (${response.status}).`
-        );
+    const work = (async (): Promise<string | null> => {
+      const fetchNow = Date.now();
+      if (this.opts.getClientToken) {
+        const res = await this.opts.getClientToken();
+        const tok = typeof res === "string" ? res.trim() : res.token?.trim();
+        if (!tok) return null;
+        const jwtExpMs = decodeJwtExpiryMs(tok);
+        const fallbackExpMs =
+          typeof res === "string"
+            ? fetchNow + 4 * 60 * 1000
+            : res.expiresAt ?? fetchNow + 10 * 60 * 1000;
+        this.cachedToken = tok;
+        this.cachedTokenExpiresAt =
+          jwtExpMs !== null ? Math.min(jwtExpMs, fallbackExpMs) : fallbackExpMs;
+        return tok;
       }
-      this.cachedToken = data.token;
-      this.cachedTokenExpiresAt =
-        typeof data.expiresAt === "number"
-          ? data.expiresAt
-          : now + 12 * 60 * 1000;
-      return data.token;
-    }
 
-    return null;
+      if (this.opts.publicEmbedId) {
+        const gw = (this.opts.gatewayUrl || "https://gateway.orren.so").replace(
+          /\/+$/,
+          ""
+        );
+        const visitorId = getOrCreateVisitorId(this.opts.publicEmbedId);
+        const response = await fetch(
+          `${gw}/v1/embed/public/${encodeURIComponent(this.opts.publicEmbedId)}/token`,
+          {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ visitorId }),
+          }
+        );
+        const data = await response.json().catch(() => ({}));
+        if (!response.ok || !data.token) {
+          throw new Error(
+            data.error || `Failed to obtain public widget token (${response.status}).`
+          );
+        }
+        const jwtExpMs = decodeJwtExpiryMs(data.token);
+        const fallbackExpMs =
+          typeof data.expiresAt === "number"
+            ? data.expiresAt
+            : fetchNow + 12 * 60 * 1000;
+        this.cachedToken = data.token;
+        this.cachedTokenExpiresAt =
+          jwtExpMs !== null ? Math.min(jwtExpMs, fallbackExpMs) : fallbackExpMs;
+        return data.token;
+      }
+
+      return null;
+    })();
+
+    this.inflightTokenPromise = work;
+    try {
+      return await work;
+    } finally {
+      if (this.inflightTokenPromise === work) {
+        this.inflightTokenPromise = null;
+      }
+    }
   }
 
   private async buildHeaders(
@@ -366,12 +531,31 @@ export class OrrenRestClient {
 
     const data = await res.json().catch(() => ({}));
     if (!res.ok) {
-      throw new Error(
-        (data as { error?: string }).error ||
-          `Request failed (${res.status} ${res.statusText})`
+      const payload =
+        data && typeof data === "object"
+          ? (data as Record<string, unknown>)
+          : undefined;
+      const errMsg =
+        (payload && typeof payload.error === "string" && payload.error) ||
+        `Request failed (${res.status} ${res.statusText})`;
+      throw new OrrenApiError(
+        errMsg,
+        res.status,
+        payload,
+        res.headers.get("Retry-After")
       );
     }
     return data as T;
+  }
+
+  async getEndUserStatus(sessionId?: string): Promise<OrrenEndUserStatus> {
+    const qs = new URLSearchParams();
+    if (this.opts.userId) qs.set("userId", this.opts.userId);
+    if (sessionId) qs.set("sessionId", sessionId);
+    const suffix = qs.toString() ? `?${qs.toString()}` : "";
+    return this.requestJson<OrrenEndUserStatus>(`/embed/me/status${suffix}`, {
+      method: "GET",
+    });
   }
 
   async listAgents(): Promise<{ agents: OrrenAgentInfo[] }> {
@@ -597,11 +781,20 @@ export class OrrenRestClient {
     onEvent: (event: OrrenStreamEvent) => void,
     signal?: AbortSignal
   ): Promise<void> {
-    const headers = await this.buildHeaders({ Accept: "text/event-stream" });
-    const res = await fetch(
-      `${this.getBaseUrl()}/sessions/${encodeURIComponent(sessionId)}/runs/${encodeURIComponent(runId)}/events`,
-      { method: "GET", headers, signal }
-    );
+    const doFetch = async (forceRefresh: boolean) => {
+      const headers = await this.buildHeaders(
+        { Accept: "text/event-stream" },
+        forceRefresh
+      );
+      return fetch(
+        `${this.getBaseUrl()}/sessions/${encodeURIComponent(sessionId)}/runs/${encodeURIComponent(runId)}/events`,
+        { method: "GET", headers, signal }
+      );
+    };
+    let res = await doFetch(false);
+    if (res.status === 401 && !this.opts.proxyUrl) {
+      res = await doFetch(true);
+    }
     if (!res.ok) return;
     await consumeSseResponse(res, onEvent);
   }
@@ -633,6 +826,7 @@ export class OrrenRestClient {
       sessionContext?: OrrenCustomContext | null;
       turnContext?: OrrenCustomContext | null;
       clientContext?: OrrenCustomContext | null;
+      activeArtifactId?: string | null;
     },
     onEvent: (event: OrrenStreamEvent) => void,
     signal?: AbortSignal
@@ -669,6 +863,9 @@ export class OrrenRestClient {
             payload.clientContext !== null
               ? { clientContext: payload.clientContext }
               : {}),
+            ...(payload.activeArtifactId
+              ? { activeArtifactId: payload.activeArtifactId }
+              : {}),
             stream: true,
           }),
           signal,
@@ -683,9 +880,16 @@ export class OrrenRestClient {
 
     if (!res.ok) {
       const errData = await res.json().catch(() => ({}));
-      throw new Error(
-        (errData as { error?: string }).error ||
-          `Failed to send message (${res.status})`
+      const payload =
+        errData && typeof errData === "object"
+          ? (errData as Record<string, unknown>)
+          : undefined;
+      throw new OrrenApiError(
+        (payload && typeof payload.error === "string" && payload.error) ||
+          `Failed to send message (${res.status})`,
+        res.status,
+        payload,
+        res.headers.get("Retry-After")
       );
     }
 
@@ -982,11 +1186,17 @@ export class OrrenRestClient {
   }
 
   async downloadFileBlob(sessionId: string, fileId: string): Promise<Blob> {
-    const headers = await this.buildHeaders();
-    const res = await fetch(
-      `${this.getBaseUrl()}/sessions/${encodeURIComponent(sessionId)}/files/${encodeURIComponent(fileId)}/download`,
-      { method: "GET", headers }
-    );
+    const doFetch = async (forceRefresh: boolean) => {
+      const headers = await this.buildHeaders(undefined, forceRefresh);
+      return fetch(
+        `${this.getBaseUrl()}/sessions/${encodeURIComponent(sessionId)}/files/${encodeURIComponent(fileId)}/download`,
+        { method: "GET", headers }
+      );
+    };
+    let res = await doFetch(false);
+    if (res.status === 401 && !this.opts.proxyUrl) {
+      res = await doFetch(true);
+    }
     if (!res.ok) {
       throw new Error(`Failed to download file (${res.status}).`);
     }
@@ -1479,5 +1689,452 @@ export class OrrenRestClient {
     return this.requestJson(`/memory/files?${params.toString()}`, {
       method: "DELETE",
     });
+  }
+
+  // ============================================================================
+  // ARTIFACTS API (/v1/artifacts/*)
+  // ============================================================================
+
+  private artifactUserQuery(extra?: Record<string, string | undefined>): string {
+    const params = new URLSearchParams();
+    if (this.opts.userId) params.set("userId", this.opts.userId);
+    if (extra) {
+      for (const [k, v] of Object.entries(extra)) {
+        if (v !== undefined && v !== "") params.set(k, v);
+      }
+    }
+    const str = params.toString();
+    return str ? `?${str}` : "";
+  }
+
+  async listArtifactsWorkspace(filters?: {
+    type?: OrrenArtifactType;
+    tag?: string;
+    folderId?: string;
+  }): Promise<OrrenArtifactWorkspace> {
+    return this.requestJson<OrrenArtifactWorkspace>(
+      `/artifacts${this.artifactUserQuery({
+        type: filters?.type,
+        tag: filters?.tag,
+        folderId: filters?.folderId,
+      })}`,
+      { method: "GET" }
+    );
+  }
+
+  async searchArtifacts(params: {
+    query: string;
+    type?: OrrenArtifactType;
+    tag?: string;
+    includeShared?: boolean;
+    limit?: number;
+  }): Promise<{ results: OrrenArtifactSummary[] }> {
+    return this.requestJson<{ results: OrrenArtifactSummary[] }>(
+      `/artifacts/search${this.artifactUserQuery({
+        q: params.query,
+        type: params.type,
+        tag: params.tag,
+        includeShared:
+          params.includeShared === false ? "false" : undefined,
+        limit: params.limit ? String(params.limit) : undefined,
+      })}`,
+      { method: "GET" }
+    );
+  }
+
+  async getArtifact(artifactId: string): Promise<{ artifact: OrrenArtifactDetail }> {
+    return this.requestJson<{ artifact: OrrenArtifactDetail }>(
+      `/artifacts/${encodeURIComponent(artifactId)}${this.artifactUserQuery()}`,
+      { method: "GET" }
+    );
+  }
+
+  async createArtifactPage(payload: {
+    title: string;
+    content?: string;
+    folderId?: string;
+    folderPath?: string;
+    tags?: string[];
+  }): Promise<{ artifact: OrrenArtifactDetail }> {
+    return this.requestJson<{ artifact: OrrenArtifactDetail }>(
+      `/artifacts/pages${this.artifactUserQuery()}`,
+      {
+        method: "POST",
+        body: JSON.stringify({
+          ...payload,
+          ...(this.opts.userId ? { userId: this.opts.userId } : {}),
+        }),
+      }
+    );
+  }
+
+  async editArtifactPage(
+    artifactId: string,
+    payload: {
+      baseRevision: number;
+      content?: string;
+      edits?: Array<{ oldText: string; newText: string; replaceAll?: boolean }>;
+      title?: string;
+      summary?: string;
+      forceOverwrite?: boolean;
+    }
+  ): Promise<OrrenArtifactEditResult> {
+    const headers = await this.buildHeaders({ "Content-Type": "application/json" });
+    const res = await fetch(
+      `${this.getBaseUrl()}/artifacts/${encodeURIComponent(artifactId)}${this.artifactUserQuery()}`,
+      {
+        method: "PATCH",
+        headers,
+        body: JSON.stringify({
+          ...payload,
+          ...(this.opts.userId ? { userId: this.opts.userId } : {}),
+        }),
+      }
+    );
+    const data = (await res.json().catch(() => ({}))) as OrrenArtifactEditResult;
+    if (res.status === 409) {
+      return { ...data, ok: false, conflict: true };
+    }
+    if (!res.ok) {
+      throw new Error(data.error || `Failed to save page (HTTP ${res.status}).`);
+    }
+    return data;
+  }
+
+  async updateArtifactMeta(
+    artifactId: string,
+    payload: {
+      title?: string;
+      folderId?: string | null;
+      folderPath?: string;
+      setTags?: string[];
+      addTags?: string[];
+      removeTags?: string[];
+    }
+  ): Promise<{ artifact: OrrenArtifactSummary }> {
+    return this.requestJson<{ artifact: OrrenArtifactSummary }>(
+      `/artifacts/${encodeURIComponent(artifactId)}/meta${this.artifactUserQuery()}`,
+      {
+        method: "PATCH",
+        body: JSON.stringify({
+          ...payload,
+          ...(this.opts.userId ? { userId: this.opts.userId } : {}),
+        }),
+      }
+    );
+  }
+
+  async trashArtifact(artifactId: string, permanent = false): Promise<void> {
+    await this.requestJson(
+      `/artifacts/${encodeURIComponent(artifactId)}${this.artifactUserQuery({
+        permanent: permanent ? "true" : undefined,
+      })}`,
+      { method: "DELETE" }
+    );
+  }
+
+  async restoreArtifact(artifactId: string): Promise<void> {
+    await this.requestJson(
+      `/artifacts/${encodeURIComponent(artifactId)}/restore${this.artifactUserQuery()}`,
+      {
+        method: "POST",
+        body: JSON.stringify(
+          this.opts.userId ? { userId: this.opts.userId } : {}
+        ),
+      }
+    );
+  }
+
+  async emptyArtifactTrash(): Promise<{
+    purgedArtifacts: number;
+    purgedFolders: number;
+    freedBytes: number;
+  }> {
+    return this.requestJson(`/artifacts/trash/empty${this.artifactUserQuery()}`, {
+      method: "POST",
+      body: JSON.stringify(
+        this.opts.userId ? { userId: this.opts.userId } : {}
+      ),
+    });
+  }
+
+  async createArtifactFolder(payload: {
+    name?: string;
+    parentFolderId?: string;
+    path?: string;
+  }): Promise<{ folderId?: string; folderPath: string }> {
+    return this.requestJson(`/artifacts/folders${this.artifactUserQuery()}`, {
+      method: "POST",
+      body: JSON.stringify({
+        ...payload,
+        ...(this.opts.userId ? { userId: this.opts.userId } : {}),
+      }),
+    });
+  }
+
+  async renameOrMoveArtifactFolder(
+    folderId: string,
+    payload: {
+      name?: string;
+      parentFolderId?: string | null;
+      targetFolderPath?: string;
+    }
+  ): Promise<{ folderId: string; name: string; path: string }> {
+    return this.requestJson(
+      `/artifacts/folders/${encodeURIComponent(folderId)}${this.artifactUserQuery()}`,
+      {
+        method: "PATCH",
+        body: JSON.stringify({
+          ...payload,
+          ...(this.opts.userId ? { userId: this.opts.userId } : {}),
+        }),
+      }
+    );
+  }
+
+  async trashArtifactFolder(folderId: string): Promise<void> {
+    await this.requestJson(
+      `/artifacts/folders/${encodeURIComponent(folderId)}${this.artifactUserQuery()}`,
+      { method: "DELETE" }
+    );
+  }
+
+  async restoreArtifactFolder(folderId: string): Promise<void> {
+    await this.requestJson(
+      `/artifacts/folders/${encodeURIComponent(folderId)}/restore${this.artifactUserQuery()}`,
+      {
+        method: "POST",
+        body: JSON.stringify(
+          this.opts.userId ? { userId: this.opts.userId } : {}
+        ),
+      }
+    );
+  }
+
+  async listArtifactVersions(
+    artifactId: string
+  ): Promise<{ versions: OrrenArtifactVersion[] }> {
+    return this.requestJson<{ versions: OrrenArtifactVersion[] }>(
+      `/artifacts/${encodeURIComponent(artifactId)}/versions${this.artifactUserQuery()}`,
+      { method: "GET" }
+    );
+  }
+
+  async restoreArtifactVersion(
+    artifactId: string,
+    revision: number
+  ): Promise<OrrenArtifactEditResult> {
+    return this.requestJson<OrrenArtifactEditResult>(
+      `/artifacts/${encodeURIComponent(artifactId)}/versions/${revision}/restore${this.artifactUserQuery()}`,
+      {
+        method: "POST",
+        body: JSON.stringify(
+          this.opts.userId ? { userId: this.opts.userId } : {}
+        ),
+      }
+    );
+  }
+
+  async saveSessionImageAsArtifact(payload: {
+    sessionFileId: string;
+    sessionId?: string;
+    title?: string;
+    folderPath?: string;
+    tags?: string[];
+  }): Promise<{ artifact: OrrenArtifactDetail }> {
+    return this.requestJson<{ artifact: OrrenArtifactDetail }>(
+      `/artifacts/images${this.artifactUserQuery()}`,
+      {
+        method: "POST",
+        body: JSON.stringify({
+          ...payload,
+          ...(this.opts.userId ? { userId: this.opts.userId } : {}),
+        }),
+      }
+    );
+  }
+
+  async createArtifactComment(
+    artifactId: string,
+    payload: {
+      body: string;
+      parentCommentId?: string;
+      anchor?: OrrenArtifactCommentAnchor;
+    }
+  ): Promise<{ comment: OrrenArtifactComment }> {
+    return this.requestJson<{ comment: OrrenArtifactComment }>(
+      `/artifacts/${encodeURIComponent(artifactId)}/comments${this.artifactUserQuery()}`,
+      {
+        method: "POST",
+        body: JSON.stringify({
+          ...payload,
+          ...(this.opts.userId ? { userId: this.opts.userId } : {}),
+        }),
+      }
+    );
+  }
+
+  async updateArtifactCommentStatus(
+    artifactId: string,
+    commentId: string,
+    status: OrrenArtifactCommentStatus
+  ): Promise<{ ok: boolean; status: OrrenArtifactCommentStatus }> {
+    return this.requestJson(
+      `/artifacts/${encodeURIComponent(artifactId)}/comments/${encodeURIComponent(commentId)}${this.artifactUserQuery()}`,
+      {
+        method: "PATCH",
+        body: JSON.stringify({
+          status,
+          ...(this.opts.userId ? { userId: this.opts.userId } : {}),
+        }),
+      }
+    );
+  }
+
+  async acceptAllAddressedArtifactComments(
+    artifactId: string
+  ): Promise<{ resolvedCount: number }> {
+    return this.requestJson(
+      `/artifacts/${encodeURIComponent(artifactId)}/comments/accept-all${this.artifactUserQuery()}`,
+      {
+        method: "POST",
+        body: JSON.stringify(
+          this.opts.userId ? { userId: this.opts.userId } : {}
+        ),
+      }
+    );
+  }
+
+  async upsertArtifactShare(
+    artifactId: string,
+    payload: { granteeUserId?: string; granteeEmail?: string; role: OrrenArtifactShareRole }
+  ): Promise<{ shareId: string; granteeUserId: string; role: OrrenArtifactShareRole }> {
+    return this.requestJson(
+      `/artifacts/${encodeURIComponent(artifactId)}/shares${this.artifactUserQuery()}`,
+      {
+        method: "POST",
+        body: JSON.stringify({
+          ...payload,
+          ...(this.opts.userId ? { userId: this.opts.userId } : {}),
+        }),
+      }
+    );
+  }
+
+  async removeArtifactShare(artifactId: string, granteeUserId: string): Promise<void> {
+    await this.requestJson(
+      `/artifacts/${encodeURIComponent(artifactId)}/shares/${encodeURIComponent(granteeUserId)}${this.artifactUserQuery()}`,
+      { method: "DELETE" }
+    );
+  }
+
+  async setArtifactOrgShareRole(
+    artifactId: string,
+    orgShareRole: OrrenArtifactOrgShareRole
+  ): Promise<{ ok: boolean; orgShareRole: OrrenArtifactOrgShareRole }> {
+    return this.requestJson(
+      `/artifacts/${encodeURIComponent(artifactId)}/org-share${this.artifactUserQuery()}`,
+      {
+        method: "PATCH",
+        body: JSON.stringify({
+          orgShareRole,
+          ...(this.opts.userId ? { userId: this.opts.userId } : {}),
+        }),
+      }
+    );
+  }
+
+  async setArtifactPublicLink(
+    artifactId: string,
+    payload: { publicAccess: OrrenArtifactPublicAccess; rotateToken?: boolean }
+  ): Promise<{ publicAccess: OrrenArtifactPublicAccess; publicShareToken: string | null }> {
+    return this.requestJson(
+      `/artifacts/${encodeURIComponent(artifactId)}/public-link${this.artifactUserQuery()}`,
+      {
+        method: "PATCH",
+        body: JSON.stringify({
+          ...payload,
+          ...(this.opts.userId ? { userId: this.opts.userId } : {}),
+        }),
+      }
+    );
+  }
+
+  async heartbeatArtifactPresence(
+    artifactId: string,
+    mode: OrrenArtifactPresenceMode
+  ): Promise<void> {
+    await this.requestJson(
+      `/artifacts/${encodeURIComponent(artifactId)}/presence${this.artifactUserQuery()}`,
+      {
+        method: "POST",
+        body: JSON.stringify({
+          mode,
+          ...(this.opts.userId ? { userId: this.opts.userId } : {}),
+        }),
+      }
+    ).catch(() => {});
+  }
+
+  async downloadArtifactImageBlob(
+    artifactId: string,
+    preview = false
+  ): Promise<Blob> {
+    const headers = await this.buildHeaders();
+    const res = await fetch(
+      `${this.getBaseUrl()}/artifacts/${encodeURIComponent(artifactId)}/image${this.artifactUserQuery({
+        preview: preview ? "1" : undefined,
+      })}`,
+      { method: "GET", headers }
+    );
+    if (!res.ok) {
+      throw new Error(`Failed to fetch artifact image (HTTP ${res.status}).`);
+    }
+    return res.blob();
+  }
+
+  /**
+   * Subscribe to live Server-Sent Events for an Artifact (`artifact_updated`,
+   * `comment_updated`, `presence_updated`, `share_updated`).
+   */
+  async subscribeArtifactStream(
+    artifactId: string,
+    onEvent: (event: Record<string, unknown>) => void,
+    signal?: AbortSignal
+  ): Promise<void> {
+    const headers = await this.buildHeaders({ Accept: "text/event-stream" });
+    const res = await fetch(
+      `${this.getBaseUrl()}/artifacts/${encodeURIComponent(artifactId)}/stream${this.artifactUserQuery()}`,
+      { method: "GET", headers, signal }
+    );
+    if (!res.ok || !res.body) return;
+    const reader = res.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = "";
+    try {
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+        let sepIdx: number;
+        while ((sepIdx = buffer.indexOf("\n\n")) !== -1) {
+          const chunk = buffer.slice(0, sepIdx);
+          buffer = buffer.slice(sepIdx + 2);
+          for (const line of chunk.split("\n")) {
+            if (line.startsWith("data:")) {
+              const raw = line.slice(5).trim();
+              if (!raw) continue;
+              try {
+                onEvent(JSON.parse(raw) as Record<string, unknown>);
+              } catch {
+                // ignore malformed SSE chunk
+              }
+            }
+          }
+        }
+      }
+    } finally {
+      reader.releaseLock();
+    }
   }
 }

@@ -2,10 +2,10 @@
 
 import React, { useEffect, useRef } from "react";
 import { useOrren } from "../../context/orren-provider";
-import { cn } from "../../lib/utils";
 import { OrrenSessionHeader } from "../primitives/orren-session-header";
 import { OrrenMessageList } from "../primitives/orren-message-list";
 import { OrrenChatInput } from "../primitives/orren-chat-input";
+import { OrrenArtifactLayout } from "./orren-artifact-layout";
 import type { OrrenToolCallDescriptor } from "../primitives/orren-message-item";
 
 export interface OrrenChatPanelProps {
@@ -70,7 +70,25 @@ export function OrrenChatPanel({
   ]);
 
   return (
-    <div className={cn("orren-chat-panel", className)}>
+    <OrrenArtifactLayout
+      className={className}
+      composer={<OrrenChatInput showAgentPicker={showAgentPicker} autoFocus={autoFocus} />}
+      footer={
+        config.layout.showPoweredBy && (
+          <div className="orren-powered-by">
+            <span>Powered by</span>
+            <a
+              href="https://orren.so"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="orren-powered-by-link"
+            >
+              Orren
+            </a>
+          </div>
+        )
+      }
+    >
       <OrrenSessionHeader
         onToggleSidebar={onToggleSidebar}
         badgesSlot={headerBadgesSlot}
@@ -83,20 +101,6 @@ export function OrrenChatPanel({
         renderToolCall={renderToolCall}
         emptyState={emptyState}
       />
-      <OrrenChatInput showAgentPicker={showAgentPicker} autoFocus={autoFocus} />
-      {config.layout.showPoweredBy && (
-        <div className="orren-powered-by">
-          <span>Powered by</span>
-          <a
-            href="https://orren.so"
-            target="_blank"
-            rel="noopener noreferrer"
-            className="orren-powered-by-link"
-          >
-            Orren
-          </a>
-        </div>
-      )}
-    </div>
+    </OrrenArtifactLayout>
   );
 }

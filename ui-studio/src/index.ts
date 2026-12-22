@@ -14,16 +14,22 @@ export {
   formatToolCallDisplay,
   humanizeMcpToolName,
   extractDomainFromUrl,
+  formatToolWorkDuration,
+  computeToolGroupDurationMs,
+  formatToolGroupSummary,
   type OrrenToolCallDisplayStatus,
   type OrrenToolCallIconKind,
   type OrrenToolCallFormatContext,
   type OrrenFormattedToolCall,
   type OrrenToolCallFormatter,
+  type OrrenToolTimingLike,
 } from "./lib/format-tool-call";
 
 // REST / SSE Client
 export {
+  OrrenApiError,
   OrrenRestClient,
+  isOrrenLimitError,
   type CreateSessionOverrides,
   type OrrenClientTokenResult,
   type OrrenRestClientOptions,
@@ -62,6 +68,10 @@ export {
   type OrrenToolCallCardProps,
 } from "./components/primitives/orren-tool-call-card";
 export {
+  OrrenToolCallGroup,
+  type OrrenToolCallGroupProps,
+} from "./components/primitives/orren-tool-call-group";
+export {
   OrrenToolApprovalCard,
   type OrrenToolApprovalCardProps,
 } from "./components/primitives/orren-tool-approval-card";
@@ -76,6 +86,7 @@ export {
 export {
   OrrenGeneratedImageCard,
   parseGeneratedImagesToolResult,
+  type OrrenGeneratedImageCall,
   type OrrenGeneratedImageCardProps,
   type OrrenGeneratedImagesPayload,
   type OrrenGeneratedImageItem,
@@ -98,6 +109,10 @@ export {
   type OrrenMemoryButtonProps,
   type OrrenMemoryDrawerProps,
 } from "./components/primitives/orren-memory-drawer";
+export {
+  OrrenLimitBanner,
+  type OrrenLimitBannerProps,
+} from "./components/primitives/orren-limit-banner";
 export {
   OrrenMcpConnectCard,
   type OrrenMcpConnectCardProps,
@@ -140,6 +155,30 @@ export {
   OrrenMessageQueue,
   type OrrenMessageQueueProps,
 } from "./components/primitives/orren-message-queue";
+export {
+  OrrenTaskPlanTray,
+  type OrrenTaskPlanTrayProps,
+} from "./components/primitives/orren-task-plan-tray";
+export {
+  OrrenArtifactCard,
+  type OrrenArtifactCardProps,
+} from "./components/primitives/orren-artifact-card";
+export {
+  OrrenDocumentEditor,
+  type OrrenDocumentEditorProps,
+} from "./components/primitives/orren-document-editor";
+export {
+  OrrenArtifactPanel,
+  type OrrenArtifactPanelProps,
+} from "./components/primitives/orren-artifact-panel";
+export {
+  OrrenArtifactCollection,
+  type OrrenArtifactCollectionProps,
+} from "./components/primitives/orren-artifact-collection";
+export {
+  artifactMarkdownToHtml,
+  artifactHtmlToMarkdown,
+} from "./lib/artifact-markdown";
 export {
   OrrenChatInput,
   type OrrenChatInputProps,

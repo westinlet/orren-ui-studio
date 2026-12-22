@@ -1,0 +1,360 @@
+import React, { useCallback, useEffect, useState } from "react";
+import {
+  ActivityIndicator,
+  Image,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  TextInput,
+  View,
+} from "react-native";
+import type { OrrenNativeClient } from "../../client/orren-native-client";
+import type {
+  OrrenArtifactCardPayload,
+  OrrenArtifactDetail,
+  OrrenArtifactWorkspace,
+} from "../../types";
+import { OrrenMarkdown } from "./orren-markdown";
+
+export interface OrrenArtifactCardProps {
+  artifact: OrrenArtifactCardPayload;
+  onPress?: (artifactId: string) => void;
+}
+
+export function OrrenArtifactCard({ artifact, onPress }: OrrenArtifactCardProps) {
+  return (
+    <Pressable
+      onPress={() => onPress?.(artifact.artifactId)}
+      style={styles.card}
+    >
+      <Text style={styles.cardBadge}>
+        {artifact.artifactType === "image" ? "IMAGE" : "PAGE"} · v{artifact.revision}
+      </Text>
+      <Text style={styles.cardTitle} numberOfLines={1}>
+        {artifact.title}
+      </Text>
+      <Text style={styles.cardPath} numberOfLines={1}>
+        {artifact.path}
+      </Text>
+    </Pressable>
+  );
+}
+
+export interface OrrenArtifactViewerProps {
+  artifactId: string;
+  client: OrrenNativeClient;
+  onClose?: () => void;
+}
+
+export function OrrenArtifactViewer({
+  artifactId,
+  client,
+  onClose,
+}: OrrenArtifactViewerProps) {
+  const [artifact, setArtifact] = useState<OrrenArtifactDetail | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [editing, setEditing] = useState(false);
+  const [draft, setDraft] = useState("");
+  const [saving, setSaving] = useState(false);
+  const [commentText, setCommentText] = useState("");
+
+  const load = useCallback(async () => {
+    setLoading(true);
+    try {
+      const res = await client.getArtifact(artifactId);
+      setArtifact(res.artifact);
+      setDraft(res.artifact.markdown ?? "");
+    } finally {
+      setLoading(false);
+    }
+  }, [artifactId, client]);
+
+  useEffect(() => {
+    void load();
+  }, [load]);
+
+  const canEdit =
+    artifact?.effectiveRole === "owner" || artifact?.effectiveRole === "editor";
+
+  const handleSave = async () => {
+    if (!artifact || !canEdit) return;
+    setSaving(true);
+    try {
+      await client.editArtifactPage(artifact._id, {
+        baseRevision: artifact.revision,
+        content: draft,
+      });
+      setEditing(false);
+      await load();
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleComment = async () => {
+    if (!artifact || !commentText.trim()) return;
+    await client.createArtifactComment(artifact._id, {
+      body: commentText.trim(),
+    });
+    setCommentText("");
+    await load();
+  };
+
+  if (loading && !artifact) {
+    return (
+      <View style={styles.center}>
+        <ActivityIndicator />
+      </View>
+    );
+  }
+  if (!artifact) {
+    return (
+      <View style={styles.center}>
+        <Text style={styles.muted}>Artifact not found.</Text>
+      </View>
+    );
+  }
+
+  return (
+    <View style={styles.viewer}>
+      <View style={styles.header}>
+        <View style={{ flex: 1 }}>
+          <Text style={styles.headerTitle} numberOfLines={1}>
+            {artifact.title}
+          </Text>
+          <Text style={styles.muted}>
+            {artifact.path} · v{artifact.revision}
+          </Text>
+        </View>
+        {artifact.type === "page" && canEdit && (
+          <Pressable
+            onPress={() => (editing ? void handleSave() : setEditing(true))}
+            style={styles.btn}
+          >
+            <Text style={styles.btnText}>
+              {saving ? "Saving…" : editing ? "Save" : "Edit"}
+            </Text>
+          </Pressable>
+        )}
+        {onClose && (
+          <Pressable onPress={onClose} style={styles.btn}>
+            <Text style={styles.btnText}>Close</Text>
+          </Pressable>
+        )}
+      </View>
+
+      <ScrollView style={styles.scroll} contentContainerStyle={styles.scrollInner}>
+        {artifact.type === "image" && artifact.imageUrl ? (
+          <Image
+            source={{ uri: artifact.imageUrl }}
+            style={styles.image}
+            resizeMode="contain"
+          />
+        ) : editing ? (
+          <TextInput
+            value={draft}
+            onChangeText={setDraft}
+            multiline
+            style={styles.textarea}
+          />
+        ) : (
+          <OrrenMarkdown content={artifact.markdown ?? ""} />
+        )}
+
+        <View style={styles.commentsSection}>
+          <Text style={styles.sectionTitle}>
+            Comments ({artifact.comments.filter((c) => !c.parentCommentId).length})
+          </Text>
+          {artifact.comments
+            .filter((c) => !c.parentCommentId)
+            .map((c) => (
+              <View key={c._id} style={styles.commentBox}>
+                <Text style={styles.commentAuthor}>
+                  {c.authorName} · {c.status}
+                </Text>
+                {c.anchor?.quotedText ? (
+                  <Text style={styles.quote}>“{c.anchor.quotedText}”</Text>
+                ) : null}
+                <Text style={styles.commentBody}>{c.body}</Text>
+              </View>
+            ))}
+          <View style={styles.commentRow}>
+            <TextInput
+              value={commentText}
+              onChangeText={setCommentText}
+              placeholder="Add review comment…"
+              style={styles.input}
+            />
+            <Pressable onPress={() => void handleComment()} style={styles.btn}>
+              <Text style={styles.btnText}>Send</Text>
+            </Pressable>
+          </View>
+        </View>
+      </ScrollView>
+    </View>
+  );
+}
+
+export interface OrrenArtifactCollectionProps {
+  client: OrrenNativeClient;
+}
+
+export function OrrenArtifactCollection({ client }: OrrenArtifactCollectionProps) {
+  const [workspace, setWorkspace] = useState<OrrenArtifactWorkspace | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [tab, setTab] = useState<"mine" | "shared">("mine");
+
+  const load = useCallback(async () => {
+    setLoading(true);
+    try {
+      const ws = await client.listArtifactsWorkspace();
+      setWorkspace(ws);
+    } finally {
+      setLoading(false);
+    }
+  }, [client]);
+
+  useEffect(() => {
+    void load();
+  }, [load]);
+
+  if (selectedId) {
+    return (
+      <OrrenArtifactViewer
+        artifactId={selectedId}
+        client={client}
+        onClose={() => {
+          setSelectedId(null);
+          void load();
+        }}
+      />
+    );
+  }
+
+  if (loading && !workspace) {
+    return (
+      <View style={styles.center}>
+        <ActivityIndicator />
+      </View>
+    );
+  }
+
+  const list =
+    tab === "shared"
+      ? (workspace?.sharedWithMe ?? [])
+      : (workspace?.artifacts ?? []);
+
+  return (
+    <View style={styles.viewer}>
+      <View style={styles.header}>
+        <Pressable
+          onPress={() => setTab("mine")}
+          style={[styles.btn, tab === "mine" && styles.btnActive]}
+        >
+          <Text style={styles.btnText}>
+            My Artifacts ({workspace?.artifacts.length ?? 0})
+          </Text>
+        </Pressable>
+        <Pressable
+          onPress={() => setTab("shared")}
+          style={[styles.btn, tab === "shared" && styles.btnActive]}
+        >
+          <Text style={styles.btnText}>
+            Shared ({workspace?.sharedWithMe.length ?? 0})
+          </Text>
+        </Pressable>
+      </View>
+
+      <ScrollView style={styles.scroll} contentContainerStyle={styles.scrollInner}>
+        {list.length === 0 ? (
+          <Text style={styles.muted}>No artifacts found.</Text>
+        ) : (
+          list.map((item) => (
+            <Pressable
+              key={item._id}
+              onPress={() => setSelectedId(item._id)}
+              style={styles.card}
+            >
+              <Text style={styles.cardBadge}>
+                {item.type.toUpperCase()} · v{item.revision}
+              </Text>
+              <Text style={styles.cardTitle}>{item.title}</Text>
+              <Text style={styles.cardPath}>{item.path}</Text>
+            </Pressable>
+          ))
+        )}
+      </ScrollView>
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  center: { flex: 1, alignItems: "center", justifyContent: "center", padding: 20 },
+  viewer: { flex: 1 },
+  header: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+    padding: 12,
+    borderBottomWidth: 1,
+    borderBottomColor: "#e5e7eb",
+  },
+  headerTitle: { fontSize: 16, fontWeight: "600" },
+  scroll: { flex: 1 },
+  scrollInner: { padding: 12, gap: 10 },
+  card: {
+    padding: 12,
+    borderRadius: 10,
+    borderWidth: 1,
+    borderColor: "#e5e7eb",
+    marginVertical: 4,
+    gap: 3,
+  },
+  cardBadge: { fontSize: 10, fontWeight: "700", opacity: 0.65 },
+  cardTitle: { fontSize: 14, fontWeight: "600" },
+  cardPath: { fontSize: 12, opacity: 0.65 },
+  btn: {
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: 8,
+    borderWidth: 1,
+    borderColor: "#d1d5db",
+  },
+  btnActive: { borderColor: "#2563eb" },
+  btnText: { fontSize: 12, fontWeight: "600" },
+  muted: { fontSize: 12, opacity: 0.65 },
+  image: { width: "100%", height: 280, borderRadius: 10 },
+  textarea: {
+    minHeight: 220,
+    borderWidth: 1,
+    borderColor: "#d1d5db",
+    borderRadius: 8,
+    padding: 10,
+    fontSize: 13,
+    textAlignVertical: "top",
+  },
+  commentsSection: { marginTop: 16, gap: 8 },
+  sectionTitle: { fontSize: 13, fontWeight: "700" },
+  commentBox: {
+    padding: 8,
+    borderRadius: 8,
+    borderWidth: 1,
+    borderColor: "#e5e7eb",
+    gap: 3,
+  },
+  commentAuthor: { fontSize: 11, fontWeight: "600", opacity: 0.75 },
+  quote: { fontSize: 11, fontStyle: "italic", opacity: 0.7 },
+  commentBody: { fontSize: 13 },
+  commentRow: { flexDirection: "row", gap: 6, alignItems: "center" },
+  input: {
+    flex: 1,
+    borderWidth: 1,
+    borderColor: "#d1d5db",
+    borderRadius: 8,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    fontSize: 13,
+  },
+});

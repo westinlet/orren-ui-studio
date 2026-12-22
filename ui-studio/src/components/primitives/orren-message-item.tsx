@@ -3,6 +3,7 @@
 import React, { useState } from "react";
 import { ChevronDown, ChevronRight, Sparkles, Waypoints } from "lucide-react";
 import {
+  parseArtifactToolResult,
   parseFeedbackRequestToolResult,
   parseFeedbackSubmittedToolResult,
   parseMcpConnectToolResult,
@@ -21,6 +22,7 @@ import { useOptionalOrren } from "../../context/orren-provider";
 import { MessageCopy, OrrenMarkdown } from "./orren-markdown";
 import { OrrenReasoningBlock } from "./orren-reasoning-block";
 import { OrrenToolCallCard } from "./orren-tool-call-card";
+import { OrrenToolCallGroup } from "./orren-tool-call-group";
 import { OrrenTokenBadge } from "./orren-token-badge";
 import { OrrenMcpConnectCard } from "./orren-mcp-connect-card";
 import { OrrenToolApprovalCard } from "./orren-tool-approval-card";
@@ -30,6 +32,7 @@ import {
   OrrenGeneratedImageCard,
   parseGeneratedImagesToolResult,
 } from "./orren-generated-image-card";
+import { OrrenArtifactCard } from "./orren-artifact-card";
 import { OrrenMessageFeedbackBar } from "./orren-message-feedback-bar";
 import { OrrenMessageAttachments } from "./orren-image-gallery";
 
@@ -59,6 +62,9 @@ export interface OrrenToolCallDescriptor {
   result?: string;
   isError?: boolean;
   durationMs?: number;
+  createdAt?: number;
+  startedAt?: number;
+  finishedAt?: number;
   done?: boolean;
   approvalId?: string;
   approvalStatus?: OrrenToolApprovalStatus;
@@ -344,6 +350,9 @@ export function OrrenMessageItem({
       args: t.args,
       result: t.result,
       isError: t.isError,
+      durationMs: t.durationMs,
+      startedAt: t.startedAt,
+      finishedAt: t.finishedAt,
       done: t.done,
       approvalId: t.approvalId,
       approvalStatus: t.approvalStatus,
@@ -368,178 +377,47 @@ export function OrrenMessageItem({
     })),
   ];
 
+  const orrenCtx = useOptionalOrren();
   const subagentDisplay = behavior.subagentDisplay ?? "hidden";
+  const shouldGroupTools = behavior.groupToolCalls !== false;
+  const hasOutputText = Boolean(content && content.trim().length > 0);
 
   // MCP OAuth Connect cards AND human-prompted Tool Approval cards MUST remain visible even when regular tool call logs are hidden
-  const visibleToolNodes = !isUser
-    ? allTools
-        .map((tool) => {
-          // Subagent routing & delegation tool rendering respects `behavior.subagentDisplay`
-          if (tool.toolName === "handoff_to_agent") {
-            if (subagentDisplay !== "detailed") return null;
-            if (tool.isError) {
-              return (
-                <OrrenToolCallCard
-                  key={tool.toolCallId}
-                  toolName={tool.toolName}
-                  mcpServerName={tool.mcpServerName}
-                  args={tool.args}
-                  result={tool.result}
-                  isError={true}
-                  done={tool.done ?? true}
-                  display="detailed"
-                />
-              );
-            }
-            return null;
-          }
-          if (tool.toolName === "call_subagent") {
-            if (subagentDisplay === "hidden") return null;
-            if (subagentDisplay === "badge") {
-              const label = tool.delegatedAgentName || tool.subagentAlias || "Subagent";
-              return (
-                <div
-                  key={tool.toolCallId}
-                  style={{
-                    display: "inline-flex",
-                    alignItems: "center",
-                    gap: "5px",
-                    fontSize: "11px",
-                    opacity: 0.78,
-                    padding: "2px 8px",
-                    borderRadius: "999px",
-                    border: "1px solid var(--orren-border, rgba(128,128,128,0.25))",
-                  }}
-                >
-                  <Waypoints size={11} />
-                  <span>Consulted {label}</span>
-                </div>
-              );
-            }
-            return (
-              <OrrenSubagentTraceCard key={tool.toolCallId} tool={tool} />
-            );
-          }
-          if (tool.approvalId) {
-            if (renderToolApprovalCard) {
-              const customApproval = renderToolApprovalCard(tool);
-              if (customApproval !== undefined && customApproval !== null) {
-                return (
-                  <React.Fragment key={tool.toolCallId}>
-                    {customApproval}
-                  </React.Fragment>
-                );
-              }
-            }
-            return (
-              <OrrenToolApprovalCard
-                key={tool.toolCallId}
-                approvalId={tool.approvalId}
-                toolCallId={tool.toolCallId}
-                toolName={tool.toolName}
-                serverName={tool.mcpServerName}
-                args={tool.args}
-                result={tool.result}
-                isError={tool.isError}
-                done={tool.done ?? tool.result !== undefined}
-                status={tool.approvalStatus ?? "pending"}
-                scope={tool.approvalScope}
-                reason={tool.approvalReason}
-                resolution={tool.approvalResolution}
-              />
-            );
-          }
-          // First-class Ask User Question cards ALWAYS render (ignoring toolCallsDisplay: "hidden")
-          if (tool.toolName === "ask_user") {
-            if (renderUserQuestionCard) {
-              const customQ = renderUserQuestionCard(tool);
-              if (customQ !== undefined && customQ !== null) {
-                return (
-                  <React.Fragment key={tool.toolCallId}>{customQ}</React.Fragment>
-                );
-              }
-            }
-            return (
-              <OrrenUserQuestionCard
-                key={tool.toolCallId}
-                questionId={tool.questionId}
-                toolCallId={tool.toolCallId}
-                args={tool.args}
-                result={tool.result}
-                status={tool.questionStatus}
-              />
-            );
-          }
-          // First-class Feedback cards ALWAYS render for request_feedback & submit_feedback
-          const isFeedbackTool =
-            tool.toolName === "request_feedback" ||
-            tool.toolName === "submit_feedback" ||
-            Boolean(parseFeedbackRequestToolResult(tool.result)) ||
-            Boolean(parseFeedbackSubmittedToolResult(tool.result));
-          if (isFeedbackTool) {
-            if (renderFeedbackCard) {
-              const customFb = renderFeedbackCard(tool);
-              if (customFb !== undefined && customFb !== null) {
-                return (
-                  <React.Fragment key={tool.toolCallId}>{customFb}</React.Fragment>
-                );
-              }
-            }
-            return (
-              <OrrenFeedbackCard
-                key={tool.toolCallId}
-                toolCallId={tool.toolCallId}
-                toolName={tool.toolName}
-                questionId={tool.questionId}
-                questionStatus={tool.questionStatus}
-                args={tool.args}
-                result={tool.result}
-              />
-            );
-          }
-          // First-class Generated Image cards ALWAYS render (ignoring toolCallsDisplay: "hidden")
-          const isGeneratedImageTool =
-            tool.toolName === "generate_image" ||
-            Boolean(parseGeneratedImagesToolResult(tool.result));
-          if (isGeneratedImageTool) {
-            if (renderGeneratedImages) {
-              const customImg = renderGeneratedImages(tool);
-              if (customImg !== undefined && customImg !== null) {
-                return (
-                  <React.Fragment key={tool.toolCallId}>{customImg}</React.Fragment>
-                );
-              }
-            }
-            return (
-              <OrrenGeneratedImageCard
-                key={tool.toolCallId}
-                toolCallId={tool.toolCallId}
-                args={tool.args}
-                result={tool.result}
-                isError={tool.isError}
-                done={tool.done ?? tool.result !== undefined}
-              />
-            );
-          }
+  const visibleToolNodes = (() => {
+    if (isUser || allTools.length === 0) return [];
+
+    const nodes: React.ReactNode[] = [];
+    let regularBatch: OrrenToolCallDescriptor[] = [];
+
+    const flushRegularBatch = (isTrailingBatch: boolean) => {
+      if (regularBatch.length === 0) return;
+      const batch = regularBatch;
+      regularBatch = [];
+      if (behavior.toolCallsDisplay === "hidden") return;
+
+      if (shouldGroupTools) {
+        const groupIsActive = isTrailingBatch && isStreaming && !hasOutputText;
+        nodes.push(
+          <OrrenToolCallGroup
+            key={`group:${batch[0]!.toolCallId}`}
+            tools={batch}
+            display={behavior.toolCallsDisplay}
+            isActive={groupIsActive}
+            renderToolCall={renderToolCall}
+          />
+        );
+      } else {
+        for (const tool of batch) {
           if (renderToolCall && behavior.toolCallsDisplay === "detailed") {
             const custom = renderToolCall(tool);
             if (custom !== undefined && custom !== null) {
-              return (
+              nodes.push(
                 <React.Fragment key={tool.toolCallId}>{custom}</React.Fragment>
               );
+              continue;
             }
           }
-          const mcpPayload = parseMcpConnectToolResult(tool.result, tool.toolName);
-          if (mcpPayload) {
-            return (
-              <OrrenMcpConnectCard
-                key={tool.toolCallId}
-                payload={mcpPayload}
-              />
-            );
-          }
-          if (behavior.toolCallsDisplay === "hidden") return null;
-          return (
+          nodes.push(
             <OrrenToolCallCard
               key={tool.toolCallId}
               toolName={tool.toolName}
@@ -552,9 +430,264 @@ export function OrrenMessageItem({
               display={behavior.toolCallsDisplay}
             />
           );
-        })
-        .filter(Boolean)
-    : [];
+        }
+      }
+    };
+
+    const isGenImageDescriptor = (t: OrrenToolCallDescriptor) =>
+      t.toolName === "generate_image" ||
+      Boolean(parseGeneratedImagesToolResult(t.result));
+    const turnGeneratedImageCalls = !renderGeneratedImages
+      ? allTools.filter(isGenImageDescriptor).map((t) => ({
+          toolCallId: t.toolCallId,
+          args: t.args,
+          result: t.result,
+          isError: t.isError,
+          done: t.done ?? t.result !== undefined,
+          startedAt: t.startedAt ?? t.createdAt,
+        }))
+      : [];
+    let renderedTurnGeneratedImages = false;
+
+    for (const tool of allTools) {
+      // Live task plan updates are rendered in the docked OrrenTaskPlanTray above the composer
+      if (tool.toolName === "update_plan") {
+        continue;
+      }
+
+      // Subagent routing & delegation tool rendering respects `behavior.subagentDisplay`
+      if (tool.toolName === "handoff_to_agent") {
+        if (subagentDisplay === "detailed" && tool.isError) {
+          flushRegularBatch(false);
+          nodes.push(
+            <OrrenToolCallCard
+              key={tool.toolCallId}
+              toolName={tool.toolName}
+              mcpServerName={tool.mcpServerName}
+              args={tool.args}
+              result={tool.result}
+              isError={true}
+              done={tool.done ?? true}
+              display="detailed"
+            />
+          );
+        }
+        continue;
+      }
+      if (tool.toolName === "call_subagent") {
+        if (subagentDisplay === "hidden") continue;
+        flushRegularBatch(false);
+        if (subagentDisplay === "badge") {
+          const label =
+            tool.delegatedAgentName || tool.subagentAlias || "Subagent";
+          nodes.push(
+            <div
+              key={tool.toolCallId}
+              style={{
+                display: "inline-flex",
+                alignItems: "center",
+                gap: "5px",
+                fontSize: "11px",
+                opacity: 0.78,
+                padding: "2px 8px",
+                borderRadius: "999px",
+                border: "1px solid var(--orren-border, rgba(128,128,128,0.25))",
+              }}
+            >
+              <Waypoints size={11} />
+              <span>Consulted {label}</span>
+            </div>
+          );
+        } else {
+          nodes.push(<OrrenSubagentTraceCard key={tool.toolCallId} tool={tool} />);
+        }
+        continue;
+      }
+      if (tool.approvalId) {
+        flushRegularBatch(false);
+        if (renderToolApprovalCard) {
+          const customApproval = renderToolApprovalCard(tool);
+          if (customApproval !== undefined && customApproval !== null) {
+            nodes.push(
+              <React.Fragment key={tool.toolCallId}>
+                {customApproval}
+              </React.Fragment>
+            );
+            continue;
+          }
+        }
+        nodes.push(
+          <OrrenToolApprovalCard
+            key={tool.toolCallId}
+            approvalId={tool.approvalId}
+            toolCallId={tool.toolCallId}
+            toolName={tool.toolName}
+            serverName={tool.mcpServerName}
+            args={tool.args}
+            result={tool.result}
+            isError={tool.isError}
+            done={tool.done ?? tool.result !== undefined}
+            status={tool.approvalStatus ?? "pending"}
+            scope={tool.approvalScope}
+            reason={tool.approvalReason}
+            resolution={tool.approvalResolution}
+          />
+        );
+        continue;
+      }
+      // First-class Ask User Question cards ALWAYS render (ignoring toolCallsDisplay: "hidden")
+      if (tool.toolName === "ask_user") {
+        flushRegularBatch(false);
+        if (renderUserQuestionCard) {
+          const customQ = renderUserQuestionCard(tool);
+          if (customQ !== undefined && customQ !== null) {
+            nodes.push(
+              <React.Fragment key={tool.toolCallId}>{customQ}</React.Fragment>
+            );
+            continue;
+          }
+        }
+        nodes.push(
+          <OrrenUserQuestionCard
+            key={tool.toolCallId}
+            questionId={tool.questionId}
+            toolCallId={tool.toolCallId}
+            args={tool.args}
+            result={tool.result}
+            status={tool.questionStatus}
+          />
+        );
+        continue;
+      }
+      // First-class Feedback cards ALWAYS render for request_feedback & submit_feedback
+      const isFeedbackTool =
+        tool.toolName === "request_feedback" ||
+        tool.toolName === "submit_feedback" ||
+        Boolean(parseFeedbackRequestToolResult(tool.result)) ||
+        Boolean(parseFeedbackSubmittedToolResult(tool.result));
+      if (isFeedbackTool) {
+        flushRegularBatch(false);
+        if (renderFeedbackCard) {
+          const customFb = renderFeedbackCard(tool);
+          if (customFb !== undefined && customFb !== null) {
+            nodes.push(
+              <React.Fragment key={tool.toolCallId}>{customFb}</React.Fragment>
+            );
+            continue;
+          }
+        }
+        nodes.push(
+          <OrrenFeedbackCard
+            key={tool.toolCallId}
+            toolCallId={tool.toolCallId}
+            toolName={tool.toolName}
+            questionId={tool.questionId}
+            questionStatus={tool.questionStatus}
+            args={tool.args}
+            result={tool.result}
+          />
+        );
+        continue;
+      }
+      // First-class Generated Image cards ALWAYS render (ignoring toolCallsDisplay: "hidden")
+      const isGeneratedImageTool = isGenImageDescriptor(tool);
+      if (isGeneratedImageTool) {
+        flushRegularBatch(false);
+        if (renderGeneratedImages) {
+          const customImg = renderGeneratedImages(tool);
+          if (customImg !== undefined && customImg !== null) {
+            nodes.push(
+              <React.Fragment key={tool.toolCallId}>{customImg}</React.Fragment>
+            );
+            continue;
+          }
+        }
+        if (!renderedTurnGeneratedImages) {
+          renderedTurnGeneratedImages = true;
+          nodes.push(
+            <OrrenGeneratedImageCard
+              key={`turn-generated-images-${turnGeneratedImageCalls[0]?.toolCallId ?? tool.toolCallId}`}
+              calls={
+                turnGeneratedImageCalls.length > 0
+                  ? turnGeneratedImageCalls
+                  : [
+                      {
+                        toolCallId: tool.toolCallId,
+                        args: tool.args,
+                        result: tool.result,
+                        isError: tool.isError,
+                        done: tool.done ?? tool.result !== undefined,
+                        startedAt: tool.startedAt ?? tool.createdAt,
+                      },
+                    ]
+              }
+            />
+          );
+        }
+        continue;
+      }
+      const mcpPayload = parseMcpConnectToolResult(tool.result, tool.toolName);
+      if (mcpPayload) {
+        flushRegularBatch(false);
+        nodes.push(
+          <OrrenMcpConnectCard key={tool.toolCallId} payload={mcpPayload} />
+        );
+        continue;
+      }
+      const isArtifactCardTool =
+        tool.toolName === "artifact_create_page" ||
+        tool.toolName === "artifact_edit_page" ||
+        tool.toolName === "artifact_save_image";
+      if (isArtifactCardTool && !tool.isError) {
+        const parsedArtifact = parseArtifactToolResult(
+          tool.result,
+          tool.toolName
+        );
+        const rawArgsObj = (() => {
+          if (!tool.args) return {} as Record<string, unknown>;
+          if (typeof tool.args === "object") {
+            return tool.args as Record<string, unknown>;
+          }
+          try {
+            return JSON.parse(tool.args) as Record<string, unknown>;
+          } catch {
+            return {} as Record<string, unknown>;
+          }
+        })();
+        const pendingTitle =
+          typeof rawArgsObj.title === "string"
+            ? rawArgsObj.title
+            : tool.toolName === "artifact_save_image"
+              ? "Saving image…"
+              : "Updating page…";
+        flushRegularBatch(false);
+        nodes.push(
+          <OrrenArtifactCard
+            key={tool.toolCallId}
+            artifact={parsedArtifact}
+            title={pendingTitle}
+            artifactType={
+              tool.toolName === "artifact_save_image" ? "image" : "page"
+            }
+            status={tool.done || tool.result !== undefined ? "complete" : "running"}
+            isActive={
+              Boolean(
+                parsedArtifact?.artifactId &&
+                  orrenCtx?.activeArtifactId === parsedArtifact.artifactId
+              )
+            }
+            onOpen={(id) => orrenCtx?.openArtifact(id)}
+          />
+        );
+        continue;
+      }
+      if (behavior.toolCallsDisplay === "hidden") continue;
+      regularBatch.push(tool);
+    }
+
+    flushRegularBatch(true);
+    return nodes;
+  })();
 
   return (
     <div

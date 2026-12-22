@@ -46,7 +46,7 @@
   ],
   "scripts": {
     "clean": "node -e \"require('fs').rmSync('dist', { recursive: true, force: true })\"",
-    "build": "pnpm run clean && esbuild src/index.ts --bundle --format=esm --target=es2020 --jsx=automatic --banner:js='\"use client\";' --external:react --external:react-dom --external:react/jsx-runtime --external:lucide-react --external:clsx --external:tailwind-merge --outfile=dist/index.mjs && esbuild src/index.ts --bundle --format=cjs --target=es2020 --jsx=automatic --banner:js='\"use client\";' --external:react --external:react-dom --external:react/jsx-runtime --external:lucide-react --external:clsx --external:tailwind-merge --outfile=dist/index.cjs && cp src/styles.css dist/styles.css && tsc -p tsconfig.json --emitDeclarationOnly && node -e \"require('fs').writeFileSync('dist/index.d.mts', 'export * from \\\"./index.js\\\";\\n')\"",
+    "build": "pnpm run clean && esbuild src/index.ts --bundle --format=esm --target=es2020 --jsx=automatic --banner:js='\"use client\";' --external:react --external:react-dom --external:react/jsx-runtime --external:lucide-react --external:clsx --external:tailwind-merge --external:@tiptap/* --external:marked --external:turndown --external:diff --outfile=dist/index.mjs && esbuild src/index.ts --bundle --format=cjs --target=es2020 --jsx=automatic --banner:js='\"use client\";' --external:react --external:react-dom --external:react/jsx-runtime --external:lucide-react --external:clsx --external:tailwind-merge --external:@tiptap/* --external:marked --external:turndown --external:diff --outfile=dist/index.cjs && cp src/styles.css dist/styles.css && tsc -p tsconfig.json --emitDeclarationOnly && node -e \"require('fs').writeFileSync('dist/index.d.mts', 'export * from \\\"./index.js\\\";\\n')\"",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "prepublishOnly": "pnpm run typecheck && pnpm run build"
   },
@@ -55,9 +55,24 @@
     "react-dom": "^18.0.0 || ^19.0.0"
   },
   "dependencies": {
+    "@tiptap/extension-image": "^3.35.2",
+    "@tiptap/extension-link": "^3.35.2",
+    "@tiptap/extension-placeholder": "^3.35.2",
+    "@tiptap/extension-table": "^3.35.2",
+    "@tiptap/extension-table-cell": "^3.35.2",
+    "@tiptap/extension-table-header": "^3.35.2",
+    "@tiptap/extension-table-row": "^3.35.2",
+    "@tiptap/extension-task-item": "^3.35.2",
+    "@tiptap/extension-task-list": "^3.35.2",
+    "@tiptap/pm": "^3.35.2",
+    "@tiptap/react": "^3.35.2",
+    "@tiptap/starter-kit": "^3.35.2",
     "clsx": "^2.1.1",
+    "diff": "^9.0.0",
     "lucide-react": "^1.87.0",
-    "tailwind-merge": "^3.4.0"
+    "marked": "^18.4.1",
+    "tailwind-merge": "^3.4.0",
+    "turndown": "^7.2.5"
   },
   "homepage": "https://github.com/westinlet/orren-ui-studio/tree/main/ui-studio",
   "repository": {

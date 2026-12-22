@@ -78,6 +78,39 @@ test("formatToolCallDisplay handles first-class built-in tools with tense switch
   });
   assert.equal(readRes.label, "Reading file: components/header.tsx");
   assert.equal(readRes.icon, "file");
+
+  const planRunning = formatToolCallDisplay({
+    toolName: "update_plan",
+    args: {
+      steps: [
+        { title: "Inspect", status: "completed" },
+        { title: "Build", status: "in_progress" },
+        { title: "Verify", status: "pending" },
+      ],
+    },
+    status: "running",
+  });
+  assert.equal(planRunning.label, "Updating task plan: 1/3 completed");
+  assert.equal(planRunning.icon, "file-edit");
+
+  const planComplete = formatToolCallDisplay({
+    toolName: "update_plan",
+    args: {
+      steps: [
+        { title: "Inspect", status: "completed" },
+        { title: "Skip old", status: "skipped" },
+      ],
+    },
+    status: "complete",
+  });
+  assert.equal(planComplete.label, "Updated task plan: 2/2 completed");
+
+  const planCleared = formatToolCallDisplay({
+    toolName: "update_plan",
+    args: { steps: [] },
+    status: "complete",
+  });
+  assert.equal(planCleared.label, "Updated task plan: cleared");
 });
 
 test("formatToolCallDisplay handles Orren Platform MCP tools and entity name resolution", async () => {
@@ -239,4 +272,63 @@ test("formatToolCallDisplay formats external MCP tools in Title Case with server
     })
   );
   assert.equal(overridden.label, "Syncing catalog");
+});
+
+test("tool call group duration & summary helpers format live and settled states accurately", async () => {
+  const {
+    OrrenToolCallGroup,
+    formatToolWorkDuration,
+    computeToolGroupDurationMs,
+    formatToolGroupSummary,
+  } = await import(pathToFileURL(webDistEsm).href);
+
+  assert.equal(typeof OrrenToolCallGroup, "function");
+
+  assert.equal(formatToolWorkDuration(0), "");
+  assert.equal(formatToolWorkDuration(420), "<1s");
+  assert.equal(formatToolWorkDuration(18_400), "18s");
+  assert.equal(formatToolWorkDuration(60_000), "1m");
+  assert.equal(formatToolWorkDuration(84_000), "1m 24s");
+  assert.equal(formatToolWorkDuration(3_900_000), "1h 5m");
+
+  // Wall-clock span across persisted steps (including inter-tool thinking time)
+  const persistedSpan = computeToolGroupDurationMs([
+    { createdAt: 10_000, durationMs: 2_000, done: true }, // started ~8000
+    { createdAt: 26_000, durationMs: 1_500, done: true }, // finished 26000
+  ]);
+  assert.equal(persistedSpan, 18_000);
+
+  // Live running elapsed timer from earliest startedAt to nowMs
+  const liveElapsed = computeToolGroupDurationMs(
+    [
+      { startedAt: 1_000, finishedAt: 4_000, durationMs: 3_000, done: true },
+      { startedAt: 5_000, done: false },
+    ],
+    13_000
+  );
+  assert.equal(liveElapsed, 12_000);
+
+  // Synthetic / preview fallback to sum of durationMs when createdAt is absent
+  const syntheticSpan = computeToolGroupDurationMs([
+    { durationMs: 1_200, done: true },
+    { durationMs: 2_800, done: true },
+  ]);
+  assert.equal(syntheticSpan, 4_000);
+
+  assert.equal(
+    formatToolGroupSummary({ count: 12, durationMs: 18_000 }),
+    "Worked for 18s (12 tools)"
+  );
+  assert.equal(
+    formatToolGroupSummary({ count: 1, durationMs: 650 }),
+    "Worked for <1s (1 tool)"
+  );
+  assert.equal(
+    formatToolGroupSummary({ count: 5, durationMs: 84_000, errorCount: 1 }),
+    "Worked for 1m 24s (5 tools · 1 failed)"
+  );
+  assert.equal(
+    formatToolGroupSummary({ count: 3, durationMs: 0, errorCount: 0 }),
+    "Used 3 tools"
+  );
 });

@@ -3,17 +3,22 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertTriangle,
+  BookmarkPlus,
   Download,
+  FolderOpen,
   Image as ImageIcon,
   Maximize2,
   Sparkles,
 } from "lucide-react";
 import { useGalleryContext } from "../../context/orren-image-gallery";
+import { useOptionalOrren } from "../../context/orren-provider";
 import type { OrrenGalleryImage } from "./orren-image-gallery";
 import { cn } from "../../lib/utils";
 
 export interface OrrenGeneratedImageItem {
   fileId: string;
+  /** Optional persisted Image Artifact ID (auto-set when Artifacts MCP is enabled). */
+  artifactId?: string;
   virtualPath: string;
   filename: string;
   mimeType: string;
@@ -98,26 +103,6 @@ function parsePendingArgs(args?: string | Record<string, unknown>): {
   }
 }
 
-function aspectRatioToCss(aspectRatio?: string): string {
-  switch (aspectRatio) {
-    case "16:9":
-      return "16 / 9";
-    case "9:16":
-      return "9 / 16";
-    case "4:3":
-      return "4 / 3";
-    case "3:4":
-      return "3 / 4";
-    case "3:2":
-      return "3 / 2";
-    case "2:3":
-      return "2 / 3";
-    case "1:1":
-    default:
-      return "1 / 1";
-  }
-}
-
 function fillRoundedCell(
   ctx: CanvasRenderingContext2D,
   x: number,
@@ -140,6 +125,14 @@ function cellHash(x: number, y: number, seed: number): number {
   return n - Math.floor(n);
 }
 
+function formatElapsedSeconds(elapsedMs: number): string {
+  const totalSec = Math.max(0, Math.floor(elapsedMs / 1000));
+  if (totalSec < 60) return `${totalSec}s`;
+  const mins = Math.floor(totalSec / 60);
+  const secs = totalSec % 60;
+  return `${mins}m ${String(secs).padStart(2, "0")}s`;
+}
+
 /**
  * Procedural Latent Diffusion Field:
  * Renders layered theme-tinted aurora clouds beneath a live coalescing
@@ -149,10 +142,12 @@ function cellHash(x: number, y: number, seed: number): number {
 function LatentDiffusionField({
   seed = 0,
   label,
+  timerLabel,
   compact = false,
 }: {
   seed?: number;
   label?: string;
+  timerLabel?: string;
   compact?: boolean;
 }) {
   const containerRef = useRef<HTMLDivElement>(null);
@@ -355,14 +350,22 @@ function LatentDiffusionField({
       </div>
 
       {/* Layer 5: Minimal floating status pill */}
-      {label && (
+      {(label || timerLabel) && (
         <div className="orren-diffusion-pill">
           <Sparkles
-            size={12}
+            size={11}
             className="orren-diffusion-sparkle"
             aria-hidden="true"
           />
-          <span>{label}</span>
+          {label && <span>{label}</span>}
+          {label && timerLabel && (
+            <span className="orren-diffusion-sep" aria-hidden="true">
+              ·
+            </span>
+          )}
+          {timerLabel && (
+            <span className="orren-diffusion-timer">{timerLabel}</span>
+          )}
         </div>
       )}
     </div>
@@ -372,15 +375,11 @@ function LatentDiffusionField({
 function GeneratedImageTile({
   image,
   prompt,
-  single,
-  aspectRatio,
   seed,
   onOpen,
 }: {
   image: OrrenGeneratedImageItem;
   prompt: string;
-  single: boolean;
-  aspectRatio?: string;
   seed: number;
   onOpen: () => void;
 }) {
@@ -433,6 +432,41 @@ function GeneratedImageTile({
     return () => observer.disconnect();
   }, [image.fileId, resolvedUrl, hasError, requestFilePreviewUrl]);
 
+  const orrenCtx = useOptionalOrren();
+  const [savedArtifactId, setSavedArtifactId] = useState<string | null>(
+    image.artifactId ?? null
+  );
+  const [savingToArtifacts, setSavingToArtifacts] = useState(false);
+  const effectiveArtifactId = savedArtifactId ?? image.artifactId ?? null;
+  const canUseArtifacts =
+    Boolean(orrenCtx?.client) &&
+    !orrenCtx?.isAnonymousUser &&
+    orrenCtx?.config.behavior.allowArtifacts !== false;
+
+  const handleSaveOrOpenArtifact = async (e: React.MouseEvent) => {
+    e.stopPropagation();
+    if (!orrenCtx) return;
+    if (effectiveArtifactId) {
+      orrenCtx.openArtifact(effectiveArtifactId);
+      return;
+    }
+    if (!orrenCtx.client || savingToArtifacts) return;
+    setSavingToArtifacts(true);
+    try {
+      const res = await orrenCtx.client.saveSessionImageAsArtifact({
+        sessionFileId: image.fileId,
+        sessionId: orrenCtx.activeSessionId ?? undefined,
+        title: prompt ? prompt.slice(0, 72) : image.filename,
+      });
+      setSavedArtifactId(res.artifact._id);
+      orrenCtx.openArtifact(res.artifact._id);
+    } catch {
+      // ignore
+    } finally {
+      setSavingToArtifacts(false);
+    }
+  };
+
   const handleDownload = (e: React.MouseEvent) => {
     e.stopPropagation();
     if (!resolvedUrl) return;
@@ -444,25 +478,24 @@ function GeneratedImageTile({
     document.body.removeChild(a);
   };
 
-  const ratioStyle =
-    image.width && image.height
-      ? `${image.width} / ${image.height}`
-      : aspectRatioToCss(aspectRatio);
-
   return (
-    <div
-      className={cn(
-        "orren-gen-image-tile",
-        single && "orren-gen-image-tile-single"
-      )}
-      style={{ aspectRatio: ratioStyle }}
-    >
+    <div className="orren-gen-image-tile">
       <button
         ref={tileRef}
         type="button"
         className="orren-gen-image-btn"
-        onClick={onOpen}
-        aria-label={`Inspect generated image: ${image.filename}`}
+        onClick={() => {
+          if (hasError) {
+            void requestFilePreviewUrl(image.fileId, { force: true });
+            return;
+          }
+          onOpen();
+        }}
+        aria-label={
+          hasError
+            ? `Retry loading generated image: ${image.filename}`
+            : `Inspect generated image: ${image.filename}`
+        }
       >
         {!hasError && underlayMounted && (
           <div
@@ -472,7 +505,7 @@ function GeneratedImageTile({
             )}
             aria-hidden="true"
           >
-            <LatentDiffusionField seed={seed} compact={!single} />
+            <LatentDiffusionField seed={seed} compact />
           </div>
         )}
         {resolvedUrl ? (
@@ -489,32 +522,72 @@ function GeneratedImageTile({
             )}
             loading="lazy"
             onLoad={() => setImgLoaded(true)}
+            onError={() => {
+              setImgLoaded(false);
+              setUnderlayMounted(false);
+            }}
           />
         ) : hasError ? (
           <div className="orren-gen-image-fallback">
-            <ImageIcon size={20} />
+            <ImageIcon size={18} />
             <span>{image.filename}</span>
           </div>
         ) : null}
         {resolvedUrl && imgLoaded && (
           <span className="orren-gen-image-hover-badge" aria-hidden="true">
-            <Maximize2 size={13} />
+            <Maximize2 size={12} />
           </span>
         )}
       </button>
       {resolvedUrl && imgLoaded && (
-        <button
-          type="button"
-          className="orren-gen-image-dl-btn"
-          onClick={handleDownload}
-          aria-label={`Download ${image.filename}`}
-          title="Download"
-        >
-          <Download size={13} />
-        </button>
+        <>
+          {canUseArtifacts && (
+            <button
+              type="button"
+              className="orren-gen-image-dl-btn"
+              style={{ right: 34 }}
+              onClick={(e) => void handleSaveOrOpenArtifact(e)}
+              disabled={savingToArtifacts}
+              aria-label={
+                effectiveArtifactId
+                  ? "Open in Artifacts"
+                  : "Save to Artifacts"
+              }
+              title={
+                effectiveArtifactId
+                  ? "Open in Artifacts"
+                  : "Save to Artifacts"
+              }
+            >
+              {effectiveArtifactId ? (
+                <FolderOpen size={12} />
+              ) : (
+                <BookmarkPlus size={12} />
+              )}
+            </button>
+          )}
+          <button
+            type="button"
+            className="orren-gen-image-dl-btn"
+            onClick={handleDownload}
+            aria-label={`Download ${image.filename}`}
+            title="Download"
+          >
+            <Download size={12} />
+          </button>
+        </>
       )}
     </div>
   );
+}
+
+export interface OrrenGeneratedImageCall {
+  toolCallId?: string;
+  args?: string | Record<string, unknown>;
+  result?: string;
+  isError?: boolean;
+  done?: boolean;
+  startedAt?: number;
 }
 
 export interface OrrenGeneratedImageCardProps {
@@ -523,79 +596,118 @@ export interface OrrenGeneratedImageCardProps {
   result?: string;
   isError?: boolean;
   done?: boolean;
+  startedAt?: number;
+  /** Optional grouped generate_image calls for a single agent turn rendered in one unified grid. */
+  calls?: OrrenGeneratedImageCall[];
   className?: string;
 }
 
 export function OrrenGeneratedImageCard({
+  toolCallId,
   args,
   result,
   isError = false,
   done = true,
+  startedAt,
+  calls,
   className,
 }: OrrenGeneratedImageCardProps) {
   const { openImageGallery } = useGalleryContext();
-  const payload = useMemo(
-    () => parseGeneratedImagesToolResult(result),
-    [result]
-  );
-  const pending = useMemo(() => parsePendingArgs(args), [args]);
+  const fallbackStartMapRef = useRef<Map<string, number>>(new Map());
+
+  const aggregated = useMemo(() => {
+    const effectiveCalls: OrrenGeneratedImageCall[] =
+      calls && calls.length > 0
+        ? calls
+        : [{ toolCallId, args, result, isError, done, startedAt }];
+
+    const completed: Array<{
+      key: string;
+      image: OrrenGeneratedImageItem;
+      prompt: string;
+    }> = [];
+    const pending: Array<{ key: string; callKey: string; label: string; startedAt?: number }> = [];
+    const errors: string[] = [];
+    const modelNames: string[] = [];
+    const seenModelNames = new Set<string>();
+    const seenFileIds = new Set<string>();
+
+    for (let callIdx = 0; callIdx < effectiveCalls.length; callIdx++) {
+      const call = effectiveCalls[callIdx];
+      const payload = parseGeneratedImagesToolResult(call.result);
+      const callDone = call.done ?? call.result !== undefined;
+
+      if (payload && !call.isError) {
+        if (payload.modelName && !seenModelNames.has(payload.modelName)) {
+          seenModelNames.add(payload.modelName);
+          modelNames.push(payload.modelName);
+        }
+        for (const img of payload.images) {
+          if (seenFileIds.has(img.fileId)) continue;
+          seenFileIds.add(img.fileId);
+          completed.push({
+            key: img.fileId,
+            image: img,
+            prompt: payload.prompt,
+          });
+        }
+      } else if (!callDone && !payload) {
+        const pendingArgs = parsePendingArgs(call.args);
+        const callKey = call.toolCallId ?? `call-${callIdx}`;
+        for (let i = 0; i < pendingArgs.count; i++) {
+          pending.push({
+            key: `${callKey}-pending-${i}`,
+            callKey,
+            label:
+              pendingArgs.count > 1
+                ? `${i + 1}/${pendingArgs.count}`
+                : "Generating",
+            startedAt: call.startedAt,
+          });
+        }
+      } else {
+        const errText =
+          (call.result && call.result.trim()) ||
+          "Image generation did not produce an image.";
+        errors.push(errText);
+      }
+    }
+
+    return { completed, pending, errors, modelNames };
+  }, [calls, toolCallId, args, result, isError, done, startedAt]);
+
+  const isGenerating = aggregated.pending.length > 0;
+  const [nowMs, setNowMs] = useState<number>(() => Date.now());
+
+  useEffect(() => {
+    if (!isGenerating) return;
+    const now = Date.now();
+    for (const item of aggregated.pending) {
+      if (!item.startedAt && !fallbackStartMapRef.current.has(item.callKey)) {
+        fallbackStartMapRef.current.set(item.callKey, now);
+      }
+    }
+    setNowMs(now);
+    const id = window.setInterval(() => setNowMs(Date.now()), 1000);
+    return () => window.clearInterval(id);
+  }, [isGenerating, aggregated.pending]);
 
   const galleryImages: OrrenGalleryImage[] = useMemo(
     () =>
-      (payload?.images ?? []).map((img) => ({
-        fileId: img.fileId,
-        filename: img.filename,
-        mimeType: img.mimeType || "image/png",
-        sizeBytes: img.sizeBytes,
-        previewUrl: img.previewUrl,
+      aggregated.completed.map(({ image }) => ({
+        fileId: image.fileId,
+        filename: image.filename,
+        mimeType: image.mimeType || "image/png",
+        sizeBytes: image.sizeBytes,
+        previewUrl: image.previewUrl,
       })),
-    [payload]
+    [aggregated.completed]
   );
 
-  // Actively generating state
-  if (!done && !payload) {
-    const count = pending.count;
-    return (
-      <div
-        data-slot="generated-images"
-        data-status="generating"
-        className={cn("orren-gen-image-card", className)}
-      >
-        <div
-          className={cn(
-            "orren-gen-image-grid",
-            count === 1 && "orren-gen-image-grid-single"
-          )}
-        >
-          {Array.from({ length: count }).map((_, idx) => (
-            <div
-              key={idx}
-              className={cn(
-                "orren-gen-image-skeleton",
-                count === 1 && "orren-gen-image-tile-single"
-              )}
-              style={{ aspectRatio: aspectRatioToCss(pending.aspectRatio) }}
-              role="status"
-              aria-live="polite"
-            >
-              <LatentDiffusionField
-                seed={idx}
-                compact={count > 1}
-                label={
-                  count > 1 ? `Generating ${idx + 1} of ${count}` : "Generating image"
-                }
-              />
-            </div>
-          ))}
-        </div>
-      </div>
-    );
-  }
+  const hasTiles =
+    aggregated.completed.length > 0 || aggregated.pending.length > 0;
 
-  // Error state
-  if (isError || !payload) {
-    const errText =
-      (result && result.trim()) || "Image generation did not produce an image.";
+  if (!hasTiles && aggregated.errors.length > 0) {
     return (
       <div
         data-slot="generated-images"
@@ -604,40 +716,73 @@ export function OrrenGeneratedImageCard({
         role="status"
       >
         <AlertTriangle size={14} />
-        <span>{errText}</span>
+        <span>{aggregated.errors[0]}</span>
       </div>
     );
   }
 
-  const single = payload.images.length === 1;
+  const status =
+    aggregated.pending.length > 0
+      ? "generating"
+      : aggregated.completed.length > 0
+        ? "complete"
+        : "error";
+
   return (
     <div
       data-slot="generated-images"
-      data-status="complete"
+      data-status={status}
+      data-completed-count={aggregated.completed.length}
+      data-pending-count={aggregated.pending.length}
       className={cn("orren-gen-image-card", className)}
     >
-      <div
-        className={cn(
-          "orren-gen-image-grid",
-          single && "orren-gen-image-grid-single"
-        )}
-      >
-        {payload.images.map((img, idx) => (
+      <div className="orren-gen-image-grid">
+        {aggregated.completed.map(({ key, image, prompt }, idx) => (
           <GeneratedImageTile
-            key={img.fileId}
-            image={img}
-            prompt={payload.prompt}
-            single={single}
-            aspectRatio={payload.aspectRatio}
+            key={key}
+            image={image}
+            prompt={prompt}
             seed={idx}
             onOpen={() => openImageGallery(galleryImages, idx)}
           />
         ))}
+        {aggregated.pending.map((item, idx) => {
+          const started =
+            item.startedAt ??
+            fallbackStartMapRef.current.get(item.callKey) ??
+            nowMs;
+          const timerLabel = formatElapsedSeconds(nowMs - started);
+          return (
+            <div
+              key={item.key}
+              className="orren-gen-image-skeleton"
+              role="status"
+              aria-live="polite"
+            >
+              <LatentDiffusionField
+                seed={aggregated.completed.length + idx}
+                compact
+                label={item.label}
+                timerLabel={timerLabel}
+              />
+            </div>
+          );
+        })}
       </div>
-      {payload.modelName && (
+      {aggregated.errors.map((errText, idx) => (
+        <div
+          key={`err-${idx}`}
+          className="orren-gen-image-error"
+          role="status"
+        >
+          <AlertTriangle size={14} />
+          <span>{errText}</span>
+        </div>
+      ))}
+      {aggregated.modelNames.length > 0 && (
         <div className="orren-gen-image-meta">
           <Sparkles size={11} aria-hidden="true" />
-          <span>{payload.modelName}</span>
+          <span>{aggregated.modelNames.join(" · ")}</span>
         </div>
       )}
     </div>

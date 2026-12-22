@@ -2636,6 +2636,121 @@ function formatBuiltinTool(
         icon: "message",
         kind: "builtin",
       };
+    case "update_plan": {
+      const stepsArr = Array.isArray(args?.steps) ? args.steps : [];
+      const total = stepsArr.length;
+      const done = stepsArr.filter((s) => {
+        if (!s || typeof s !== "object") return false;
+        const st = (s as Record<string, unknown>).status;
+        return st === "completed" || st === "skipped";
+      }).length;
+      const detail =
+        total === 0 ? "cleared" : `${done}/${total} completed`;
+      return {
+        present: "Updating task plan",
+        past: "Updated task plan",
+        detail,
+        icon: "file-edit",
+        kind: "builtin",
+      };
+    }
+    case "artifact_list":
+      return {
+        present: "Browsing artifacts",
+        past: "Browsed artifacts",
+        detail: typeof args?.folderPath === "string" ? args.folderPath : undefined,
+        icon: "file",
+        kind: "builtin",
+      };
+    case "artifact_search":
+      return {
+        present: "Searching artifacts",
+        past: "Searched artifacts",
+        detail: typeof args?.query === "string" ? args.query : undefined,
+        icon: "search",
+        kind: "builtin",
+      };
+    case "artifact_read":
+      return {
+        present: "Reading artifact",
+        past: "Read artifact",
+        icon: "file",
+        kind: "builtin",
+      };
+    case "artifact_create_page":
+      return {
+        present: "Creating page",
+        past: "Created page",
+        detail: typeof args?.title === "string" ? args.title : undefined,
+        icon: "file-edit",
+        kind: "builtin",
+      };
+    case "artifact_edit_page":
+      return {
+        present: "Editing page",
+        past: "Edited page",
+        detail: typeof args?.title === "string" ? args.title : undefined,
+        icon: "file-edit",
+        kind: "builtin",
+      };
+    case "artifact_mkdir":
+      return {
+        present: "Creating folder",
+        past: "Created folder",
+        detail: typeof args?.path === "string" ? args.path : undefined,
+        icon: "file-edit",
+        kind: "builtin",
+      };
+    case "artifact_move":
+      return {
+        present: "Moving artifact",
+        past: "Moved artifact",
+        detail:
+          typeof args?.newName === "string"
+            ? args.newName
+            : typeof args?.targetFolderPath === "string"
+              ? args.targetFolderPath
+              : undefined,
+        icon: "file-edit",
+        kind: "builtin",
+      };
+    case "artifact_tag":
+      return {
+        present: "Tagging artifact",
+        past: "Tagged artifact",
+        icon: "file-edit",
+        kind: "builtin",
+      };
+    case "artifact_trash":
+      return {
+        present: args?.restore ? "Restoring artifact" : "Trashing artifact",
+        past: args?.restore ? "Restored artifact" : "Trashed artifact",
+        icon: "file-edit",
+        kind: "builtin",
+      };
+    case "artifact_list_comments":
+      return {
+        present: "Reading review comments",
+        past: "Read review comments",
+        icon: "message",
+        kind: "builtin",
+      };
+    case "artifact_reply_comment":
+    case "artifact_address_comment":
+      return {
+        present: "Replying to review comment",
+        past: "Replied to review comment",
+        icon: "message",
+        kind: "builtin",
+      };
+    case "artifact_save_image":
+      return {
+        present: "Saving image artifact",
+        past: "Saved image artifact",
+        detail: typeof args?.title === "string" ? args.title : undefined,
+        icon: "image",
+        kind: "builtin",
+      };
     case "request_feedback":
       return {
         present: "Requesting feedback",
@@ -2757,4 +2872,112 @@ export function formatToolCallDisplay(
     }
   }
   return defaultFormatted;
+}
+
+export interface OrrenToolTimingLike {
+  durationMs?: number;
+  createdAt?: number;
+  startedAt?: number;
+  finishedAt?: number;
+  done?: boolean;
+}
+
+/**
+ * Formats an elapsed tool work duration in ms into a compact human string
+ * (e.g. "<1s", "14s", "1m 24s", "2m", "1h 5m"). Returns "" when <= 0.
+ */
+export function formatToolWorkDuration(durationMs: number): string {
+  if (!Number.isFinite(durationMs) || durationMs <= 0) return "";
+  if (durationMs < 1000) return "<1s";
+  const totalSeconds = Math.round(durationMs / 1000);
+  if (totalSeconds < 60) return `${totalSeconds}s`;
+  const mins = Math.floor(totalSeconds / 60);
+  const secs = totalSeconds % 60;
+  if (mins < 60) {
+    return secs > 0 ? `${mins}m ${secs}s` : `${mins}m`;
+  }
+  const hrs = Math.floor(mins / 60);
+  const remMins = mins % 60;
+  return remMins > 0 ? `${hrs}h ${remMins}m` : `${hrs}h`;
+}
+
+/**
+ * Computes total work duration (ms) for a contiguous group of tool calls.
+ * Uses wall-clock span across the group when available, falling back to the sum
+ * of individual `durationMs` entries for synthetic/legacy steps.
+ */
+export function computeToolGroupDurationMs(
+  tools: readonly OrrenToolTimingLike[],
+  nowMs?: number
+): number {
+  if (tools.length === 0) return 0;
+
+  let minStart = Infinity;
+  let maxEnd = -Infinity;
+  let sumDuration = 0;
+
+  for (const t of tools) {
+    const dur =
+      typeof t.durationMs === "number" && Number.isFinite(t.durationMs) && t.durationMs > 0
+        ? t.durationMs
+        : 0;
+    sumDuration += dur;
+
+    const start =
+      typeof t.startedAt === "number" && Number.isFinite(t.startedAt)
+        ? t.startedAt
+        : typeof t.createdAt === "number" && Number.isFinite(t.createdAt)
+          ? dur > 0
+            ? t.createdAt - dur
+            : t.createdAt
+          : undefined;
+
+    const end =
+      typeof t.finishedAt === "number" && Number.isFinite(t.finishedAt)
+        ? t.finishedAt
+        : typeof t.startedAt === "number" && Number.isFinite(t.startedAt) && dur > 0
+          ? t.startedAt + dur
+          : typeof t.createdAt === "number" && Number.isFinite(t.createdAt)
+            ? t.createdAt
+            : undefined;
+
+    if (start !== undefined && start < minStart) minStart = start;
+    if (end !== undefined && end > maxEnd) maxEnd = end;
+  }
+
+  const hasRunning = tools.some((t) => t.done === false);
+  if (hasRunning && typeof nowMs === "number" && Number.isFinite(nowMs)) {
+    if (Number.isFinite(minStart)) {
+      return Math.max(0, nowMs - minStart);
+    }
+    return sumDuration;
+  }
+
+  const wallSpan =
+    Number.isFinite(minStart) && Number.isFinite(maxEnd) && maxEnd > minStart
+      ? maxEnd - minStart
+      : 0;
+
+  if (wallSpan > 0) return wallSpan;
+  return sumDuration;
+}
+
+/**
+ * Formats the settled summary label for a collapsed tool call group, e.g.
+ * "Worked for 18s (12 tools)" or "Worked for 1m 4s (5 tools · 1 failed)".
+ */
+export function formatToolGroupSummary(params: {
+  count: number;
+  durationMs: number;
+  errorCount?: number;
+}): string {
+  const count = Math.max(0, Math.floor(params.count));
+  const errorCount = Math.max(0, Math.floor(params.errorCount ?? 0));
+  const toolUnit = count === 1 ? "tool" : "tools";
+  const countPart =
+    errorCount > 0
+      ? `${count} ${toolUnit} · ${errorCount} failed`
+      : `${count} ${toolUnit}`;
+  const dur = formatToolWorkDuration(params.durationMs);
+  return dur ? `Worked for ${dur} (${countPart})` : `Used ${countPart}`;
 }
