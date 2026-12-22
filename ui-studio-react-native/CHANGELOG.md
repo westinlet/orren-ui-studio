@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.1
+
+- Enable automated npm Trusted Publishing (OIDC) with provenance attestations on git tag releases.
+
 ## 0.1.0
 
 Initial public release of `@westinlet/orren-ui-studio-react-native`:

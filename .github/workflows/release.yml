@@ -29,7 +29,6 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-          registry-url: https://registry.npmjs.org
           cache: pnpm
 
       - name: Ensure npm >= 11.5.1 for OIDC Trusted Publishing
@@ -60,16 +59,8 @@ jobs:
       - name: Verify package exports (publint & attw)
         run: pnpm run check:exports
 
-      - name: Publish packages to npm
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+      - name: Publish packages to npm (OIDC Trusted Publishing)
         run: |
-          # Support both NPM_TOKEN (initial setup) and tokenless OIDC Trusted Publishing
-          if [ -z "${NODE_AUTH_TOKEN:-}" ]; then
-            unset NODE_AUTH_TOKEN
-            npm config delete //registry.npmjs.org/:_authToken || true
-          fi
-
           PUBLISH_FLAGS="--access public --provenance"
           if [ "${{ inputs.dry_run }}" = "true" ]; then
             PUBLISH_FLAGS="$PUBLISH_FLAGS --dry-run"

@@ -1,6 +1,6 @@
 {
   "name": "@westinlet/orren-ui-studio-react-native",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "type": "commonjs",
   "description": "Native iOS & Android React Native UI components, progressive SSE client, and hardware App Attest / Play Integrity Proof-of-Possession SDK for Orren AI agents.",
   "license": "MIT",

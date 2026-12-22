@@ -1,6 +1,6 @@
 {
   "name": "@westinlet/orren-ui-studio",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "type": "commonjs",
   "description": "Composable shadcn-inspired React UI components and REST/SSE client for embedding Orren AI agents into any web application.",
   "license": "MIT",
