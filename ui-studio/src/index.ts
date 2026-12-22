@@ -78,6 +78,12 @@ export {
   type OrrenToolPermissionsPopoverProps,
 } from "./components/primitives/orren-tool-permissions-popover";
 export {
+  OrrenMemoryButton,
+  OrrenMemoryDrawer,
+  type OrrenMemoryButtonProps,
+  type OrrenMemoryDrawerProps,
+} from "./components/primitives/orren-memory-drawer";
+export {
   OrrenMcpConnectCard,
   type OrrenMcpConnectCardProps,
 } from "./components/primitives/orren-mcp-connect-card";

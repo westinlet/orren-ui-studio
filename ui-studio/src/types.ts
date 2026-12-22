@@ -239,6 +239,59 @@ export interface OrrenBehaviorConfig {
   allowSessionFeedback?: boolean;
   /** Show copy-to-clipboard buttons on user and assistant messages (defaults to true). */
   allowMessageCopy?: boolean;
+  /** Show a Memory button and drawer so end users can view, edit, and delete stored User & Agent memory (defaults to true). */
+  allowMemoryManagement?: boolean;
+}
+
+export type OrrenMemoryScope = "user" | "agent";
+
+export interface OrrenMemoryBucketSummary {
+  usedBytes: number;
+  limitBytes: number;
+  fileCount: number;
+  maxFiles: number;
+  updatedAt: number | null;
+}
+
+export interface OrrenAgentMemoryBucketSummary extends OrrenMemoryBucketSummary {
+  agentId: string;
+  agentName: string;
+  agentImageUrl?: string;
+}
+
+export interface OrrenMemoryOverview {
+  userMemory: OrrenMemoryBucketSummary;
+  agentMemories: OrrenAgentMemoryBucketSummary[];
+}
+
+export interface OrrenMemoryFileItem {
+  path: string;
+  byteSize: number;
+  lineCount: number;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface OrrenMemoryFileList {
+  scope: OrrenMemoryScope;
+  agentId: string | null;
+  usedBytes: number;
+  limitBytes: number;
+  fileCount: number;
+  maxFiles: number;
+  maxFileBytes: number;
+  files: OrrenMemoryFileItem[];
+}
+
+export interface OrrenMemoryFileContent {
+  scope: OrrenMemoryScope;
+  agentId: string | null;
+  path: string;
+  content: string;
+  byteSize: number;
+  lineCount: number;
+  createdAt: number;
+  updatedAt: number;
 }
 
 export function resolveOrrenMidRunConfig(
@@ -467,6 +520,7 @@ export const DEFAULT_ORREN_EMBED_CONFIG: OrrenEmbedConfig = {
     allowMessageFeedback: false,
     allowSessionFeedback: false,
     allowMessageCopy: true,
+    allowMemoryManagement: true,
   },
   identity: {
     agentName: "Orren Assistant",

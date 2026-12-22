@@ -141,6 +141,7 @@ export interface OrrenBehaviorConfig {
   agentSelectionMode?: OrrenAgentSelectionMode;
   allowMessageFeedback?: boolean;
   allowSessionFeedback?: boolean;
+  allowMemoryManagement?: boolean;
   allowMessageCopy?: boolean;
 }
 

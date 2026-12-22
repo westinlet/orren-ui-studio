@@ -17,6 +17,7 @@ import { OrrenTokenBadge } from "./orren-token-badge";
 import { OrrenSessionFiles } from "./orren-session-files";
 import { OrrenToolPermissionsPopover } from "./orren-tool-permissions-popover";
 import { OrrenSessionFeedbackPopover } from "./orren-session-feedback-popover";
+import { OrrenMemoryButton } from "./orren-memory-drawer";
 
 export interface OrrenSessionHeaderProps {
   className?: string;
@@ -183,6 +184,8 @@ export function OrrenSessionHeader({
         )}
 
       <OrrenSessionFeedbackPopover />
+
+      <OrrenMemoryButton showLabel={compact} />
 
       <OrrenToolPermissionsPopover showLabel={compact} />
 

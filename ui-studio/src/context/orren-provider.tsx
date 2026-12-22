@@ -33,6 +33,10 @@ import {
   type OrrenFeedbackScope,
   type OrrenFeedbackSource,
   type OrrenLiveToolCall,
+  type OrrenMemoryFileContent,
+  type OrrenMemoryFileList,
+  type OrrenMemoryOverview,
+  type OrrenMemoryScope,
   type OrrenMessageQueueState,
   type OrrenParticipantOverride,
   type OrrenPersistentAgentThread,
@@ -269,6 +273,37 @@ export interface OrrenContextValue {
   deleteFeedback: (feedbackId: string) => Promise<void>;
   refreshToolApprovalPreferences: () => Promise<void>;
   revokeToolApprovalPreference: (preferenceId: string) => Promise<void>;
+  getMemoryOverview: () => Promise<OrrenMemoryOverview>;
+  listMemoryFiles: (
+    scope: OrrenMemoryScope,
+    agentId?: string
+  ) => Promise<OrrenMemoryFileList>;
+  readMemoryFile: (
+    scope: OrrenMemoryScope,
+    path: string,
+    agentId?: string
+  ) => Promise<{ file: OrrenMemoryFileContent }>;
+  writeMemoryFile: (payload: {
+    scope: OrrenMemoryScope;
+    agentId?: string;
+    path: string;
+    content: string;
+  }) => Promise<{
+    scope: OrrenMemoryScope;
+    agentId: string | null;
+    path: string;
+    byteSize: number;
+    lineCount: number;
+    usedBytes: number;
+    limitBytes: number;
+    fileCount: number;
+    maxFiles: number;
+    updatedAt: number;
+  }>;
+  deleteMemoryFile: (
+    scope: OrrenMemoryScope,
+    options: { path?: string; agentId?: string; clearAll?: boolean }
+  ) => Promise<{ deleted?: boolean; deletedCount?: number; freedBytes: number }>;
   simulateStream: () => void;
   /** Persistent 1:1 agent sessions & shared per-user E2B computer API */
   persistentMode: boolean;
@@ -4175,6 +4210,202 @@ export function OrrenProvider({
     persistentMode,
   ]);
 
+  const previewMemoryRef = useRef<{
+    user: Map<string, string>;
+    agent: Map<string, string>;
+  }>({
+    user: new Map([
+      [
+        "MEMORY.md",
+        "# User Preferences\n\n- Prefers concise bullet points with concrete examples.\n- Timezone: America/Los_Angeles.\n",
+      ],
+    ]),
+    agent: new Map([
+      [
+        "MEMORY.md",
+        "# Agent Notes\n\n- Working on Q4 onboarding redesign.\n",
+      ],
+    ]),
+  });
+
+  const getMemoryOverview = useCallback(async (): Promise<OrrenMemoryOverview> => {
+    if (mode === "preview") {
+      const userFiles = Array.from(previewMemoryRef.current.user.entries());
+      const agentFiles = Array.from(previewMemoryRef.current.agent.entries());
+      const now = Date.now();
+      return {
+        userMemory: {
+          usedBytes: userFiles.reduce((s, [, c]) => s + c.length, 0),
+          limitBytes: 512 * 1024,
+          fileCount: userFiles.length,
+          maxFiles: 50,
+          updatedAt: userFiles.length > 0 ? now : null,
+        },
+        agentMemories: [
+          {
+            agentId: effectiveSelectedAgentId || "preview-agent",
+            agentName: resolvedAgent.name,
+            usedBytes: agentFiles.reduce((s, [, c]) => s + c.length, 0),
+            limitBytes: 256 * 1024,
+            fileCount: agentFiles.length,
+            maxFiles: 50,
+            updatedAt: agentFiles.length > 0 ? now : null,
+          },
+        ],
+      };
+    }
+    const client = clientRef.current;
+    if (!client) {
+      throw new Error("Memory client is not initialized.");
+    }
+    return client.getMemoryOverview();
+  }, [effectiveSelectedAgentId, mode, resolvedAgent.name]);
+
+  const listMemoryFiles = useCallback(
+    async (
+      scope: OrrenMemoryScope,
+      agentId?: string
+    ): Promise<OrrenMemoryFileList> => {
+      if (mode === "preview") {
+        const map =
+          scope === "user"
+            ? previewMemoryRef.current.user
+            : previewMemoryRef.current.agent;
+        const now = Date.now();
+        const files = Array.from(map.entries()).map(([p, content]) => ({
+          path: p,
+          byteSize: content.length,
+          lineCount: content.split("\n").length,
+          createdAt: now,
+          updatedAt: now,
+        }));
+        return {
+          scope,
+          agentId: scope === "agent" ? agentId ?? "preview-agent" : null,
+          usedBytes: files.reduce((s, f) => s + f.byteSize, 0),
+          limitBytes: scope === "user" ? 512 * 1024 : 256 * 1024,
+          fileCount: files.length,
+          maxFiles: 50,
+          maxFileBytes: 64 * 1024,
+          files,
+        };
+      }
+      const client = clientRef.current;
+      if (!client) throw new Error("Memory client is not initialized.");
+      return client.listMemoryFiles(scope, agentId);
+    },
+    [mode]
+  );
+
+  const readMemoryFile = useCallback(
+    async (
+      scope: OrrenMemoryScope,
+      path: string,
+      agentId?: string
+    ): Promise<{ file: OrrenMemoryFileContent }> => {
+      if (mode === "preview") {
+        const map =
+          scope === "user"
+            ? previewMemoryRef.current.user
+            : previewMemoryRef.current.agent;
+        const content = map.get(path) ?? "";
+        const now = Date.now();
+        return {
+          file: {
+            scope,
+            agentId: scope === "agent" ? agentId ?? "preview-agent" : null,
+            path,
+            content,
+            byteSize: content.length,
+            lineCount: content.split("\n").length,
+            createdAt: now,
+            updatedAt: now,
+          },
+        };
+      }
+      const client = clientRef.current;
+      if (!client) throw new Error("Memory client is not initialized.");
+      return client.readMemoryFile(scope, path, agentId);
+    },
+    [mode]
+  );
+
+  const writeMemoryFile = useCallback(
+    async (payload: {
+      scope: OrrenMemoryScope;
+      agentId?: string;
+      path: string;
+      content: string;
+    }) => {
+      if (mode === "preview") {
+        const map =
+          payload.scope === "user"
+            ? previewMemoryRef.current.user
+            : previewMemoryRef.current.agent;
+        const cleanPath = payload.path.endsWith(".md")
+          ? payload.path
+          : `${payload.path}.md`;
+        map.set(cleanPath, payload.content);
+        const usedBytes = Array.from(map.values()).reduce(
+          (s, c) => s + c.length,
+          0
+        );
+        return {
+          scope: payload.scope,
+          agentId:
+            payload.scope === "agent"
+              ? payload.agentId ?? "preview-agent"
+              : null,
+          path: cleanPath,
+          byteSize: payload.content.length,
+          lineCount: payload.content.split("\n").length,
+          usedBytes,
+          limitBytes: payload.scope === "user" ? 512 * 1024 : 256 * 1024,
+          fileCount: map.size,
+          maxFiles: 50,
+          updatedAt: Date.now(),
+        };
+      }
+      const client = clientRef.current;
+      if (!client) throw new Error("Memory client is not initialized.");
+      return client.writeMemoryFile(payload);
+    },
+    [mode]
+  );
+
+  const deleteMemoryFile = useCallback(
+    async (
+      scope: OrrenMemoryScope,
+      options: { path?: string; agentId?: string; clearAll?: boolean }
+    ) => {
+      if (mode === "preview") {
+        const map =
+          scope === "user"
+            ? previewMemoryRef.current.user
+            : previewMemoryRef.current.agent;
+        if (options.clearAll) {
+          const count = map.size;
+          const bytes = Array.from(map.values()).reduce(
+            (s, c) => s + c.length,
+            0
+          );
+          map.clear();
+          return { deletedCount: count, freedBytes: bytes };
+        }
+        if (options.path) {
+          const prev = map.get(options.path);
+          map.delete(options.path);
+          return { deleted: Boolean(prev), freedBytes: prev?.length ?? 0 };
+        }
+        return { deleted: false, freedBytes: 0 };
+      }
+      const client = clientRef.current;
+      if (!client) throw new Error("Memory client is not initialized.");
+      return client.deleteMemoryFile(scope, options);
+    },
+    [mode]
+  );
+
   const value = useMemo<OrrenContextValue>(
     () => ({
       mode,
@@ -4275,6 +4506,11 @@ export function OrrenProvider({
       deleteFeedback,
       refreshToolApprovalPreferences,
       revokeToolApprovalPreference,
+      getMemoryOverview,
+      listMemoryFiles,
+      readMemoryFile,
+      writeMemoryFile,
+      deleteMemoryFile,
       simulateStream,
       persistentMode,
       persistentThreads: effectivePersistentPayload.started,
@@ -4404,6 +4640,11 @@ export function OrrenProvider({
       deleteFeedback,
       refreshToolApprovalPreferences,
       revokeToolApprovalPreference,
+      getMemoryOverview,
+      listMemoryFiles,
+      readMemoryFile,
+      writeMemoryFile,
+      deleteMemoryFile,
       simulateStream,
       persistentMode,
       effectivePersistentPayload,

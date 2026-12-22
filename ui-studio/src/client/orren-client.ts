@@ -1,6 +1,10 @@
 import type {
   OrrenAgentInfo,
   OrrenDisplayStreamTicket,
+  OrrenMemoryOverview,
+  OrrenMemoryFileList,
+  OrrenMemoryFileContent,
+  OrrenMemoryScope,
   OrrenFeedbackRating,
   OrrenFeedbackRecord,
   OrrenFeedbackScope,
@@ -1271,5 +1275,86 @@ export class OrrenRestClient {
         ),
       }
     );
+  }
+
+  async getMemoryOverview(): Promise<OrrenMemoryOverview> {
+    const qs = this.opts.userId
+      ? `?userId=${encodeURIComponent(this.opts.userId)}`
+      : "";
+    return this.requestJson<OrrenMemoryOverview>(`/memory${qs}`, {
+      method: "GET",
+    });
+  }
+
+  async listMemoryFiles(
+    scope: OrrenMemoryScope,
+    agentId?: string
+  ): Promise<OrrenMemoryFileList> {
+    const params = new URLSearchParams({ scope });
+    if (scope === "agent" && agentId) params.set("agentId", agentId);
+    if (this.opts.userId) params.set("userId", this.opts.userId);
+    return this.requestJson<OrrenMemoryFileList>(
+      `/memory/files?${params.toString()}`,
+      { method: "GET" }
+    );
+  }
+
+  async readMemoryFile(
+    scope: OrrenMemoryScope,
+    path: string,
+    agentId?: string
+  ): Promise<{ file: OrrenMemoryFileContent }> {
+    const params = new URLSearchParams({ scope, path });
+    if (scope === "agent" && agentId) params.set("agentId", agentId);
+    if (this.opts.userId) params.set("userId", this.opts.userId);
+    return this.requestJson<{ file: OrrenMemoryFileContent }>(
+      `/memory/files/content?${params.toString()}`,
+      { method: "GET" }
+    );
+  }
+
+  async writeMemoryFile(payload: {
+    scope: OrrenMemoryScope;
+    agentId?: string;
+    path: string;
+    content: string;
+  }): Promise<{
+    scope: OrrenMemoryScope;
+    agentId: string | null;
+    path: string;
+    byteSize: number;
+    lineCount: number;
+    usedBytes: number;
+    limitBytes: number;
+    fileCount: number;
+    maxFiles: number;
+    updatedAt: number;
+  }> {
+    return this.requestJson(`/memory/files`, {
+      method: "PUT",
+      body: JSON.stringify({
+        ...payload,
+        ...(this.opts.userId ? { userId: this.opts.userId } : {}),
+      }),
+    });
+  }
+
+  async deleteMemoryFile(
+    scope: OrrenMemoryScope,
+    options: { path?: string; agentId?: string; clearAll?: boolean }
+  ): Promise<{ deleted?: boolean; deletedCount?: number; freedBytes: number }> {
+    const params = new URLSearchParams({ scope });
+    if (scope === "agent" && options.agentId) {
+      params.set("agentId", options.agentId);
+    }
+    if (options.clearAll) {
+      params.set("clearAll", "true");
+    } else if (options.path) {
+      params.set("path", options.path);
+    }
+    if (this.opts.userId) params.set("userId", this.opts.userId);
+    return this.requestJson(`/memory/files?${params.toString()}`, {
+      method: "DELETE",
+    });
   }
 }
