@@ -1,7 +1,7 @@
 import React from "react";
 import { Pressable, Text, View } from "react-native";
 import { useOrren } from "../../context/orren-provider";
-import type { OrrenMcpConnectPayload } from "../../types";
+import { isSafeMcpConnectUrl, type OrrenMcpConnectPayload } from "../../types";
 
 export interface OrrenMcpConnectCardProps {
   payload: OrrenMcpConnectPayload;
@@ -45,6 +45,7 @@ export function OrrenMcpConnectCard({ payload }: OrrenMcpConnectCardProps) {
       )}
       <Pressable
         onPress={() => {
+          if (!isSafeMcpConnectUrl(payload.connectUrl)) return;
           void adapters.openUrl?.(payload.connectUrl);
         }}
         accessibilityRole="button"

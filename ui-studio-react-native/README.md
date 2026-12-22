@@ -1,20 +1,21 @@
-# `@orren/ui-studio-react-native`
+# `@westinlet/orren-ui-studio-react-native`
 
-Native iOS & Android React Native UI components, progressive SSE streaming client, and hardware App Attestation + Proof-of-Possession (`X-Orren-PoP`) SDK for [Orren](https://orren.sh).
+Native iOS & Android React Native UI components, progressive SSE streaming client, and hardware App Attestation + Proof-of-Possession (`X-Orren-PoP`) SDK for [Orren](https://orren.so).
 
 ## Install
 
 ```bash
-npm install @orren/ui-studio-react-native
+npm install @westinlet/orren-ui-studio-react-native
+# or: pnpm add @westinlet/orren-ui-studio-react-native
 ```
 
-For **Mobile App Attestation** (Apple App Attest + Google Play Integrity) in Expo, add the config plugin to `app.json` and build a development/release client (`npx expo prebuild` / `eas build`):
+If using **Mobile App Attestation** (Apple App Attest + Google Play Integrity), also install a persistent storage adapter (e.g., `@react-native-async-storage/async-storage`), add the Expo config plugin to `app.json`, and build a development/release client (`npx expo prebuild` / `eas build`):
 
 ```json
 {
   "expo": {
     "plugins": [
-      ["@orren/ui-studio-react-native", { "iosAppAttestEnvironment": "production" }]
+      ["@westinlet/orren-ui-studio-react-native", { "iosAppAttestEnvironment": "production" }]
     ]
   }
 }
@@ -25,12 +26,12 @@ For **Mobile App Attestation** (Apple App Attest + Google Play Integrity) in Exp
 Your mobile app fetches a short-lived `orren_emb_...` token from your backend (which holds `ORREN_API_KEY` server-side). Works in Expo Go, Expo Dev Client, and bare React Native with zero native linking.
 
 ```tsx
-import { OrrenProvider, OrrenChatPanel } from "@orren/ui-studio-react-native";
+import { OrrenProvider, OrrenChatPanel } from "@westinlet/orren-ui-studio-react-native";
 
-export function SupportScreen() {
+export function SupportScreen({ yourUserJwt }: { yourUserJwt: string }) {
   return (
     <OrrenProvider
-      gatewayUrl="https://gateway.orren.sh"
+      gatewayUrl="https://gateway.orren.so"
       embedId="emb_your_setup_id"
       getClientToken={async ({ mobileDeviceKeyId } = {}) => {
         const res = await fetch("https://api.yourapp.com/orren/token", {
@@ -56,12 +57,12 @@ Enable **Mobile App Attestation** on your Saved Setup in Orren UI Studio (config
 
 ```tsx
 import AsyncStorage from "@react-native-async-storage/async-storage";
-import { OrrenProvider, OrrenAgentWorkspace } from "@orren/ui-studio-react-native";
+import { OrrenProvider, OrrenAgentWorkspace } from "@westinlet/orren-ui-studio-react-native";
 
 export function AssistantScreen() {
   return (
     <OrrenProvider
-      gatewayUrl="https://gateway.orren.sh"
+      gatewayUrl="https://gateway.orren.so"
       mobileEmbedId="emb_your_setup_id"
       adapters={{ storage: AsyncStorage }}
     >
@@ -70,3 +71,20 @@ export function AssistantScreen() {
   );
 }
 ```
+
+## Included Components & APIs
+
+- **Templates:** `OrrenChatPanel`, `OrrenAgentWorkspace`, `OrrenPersistentWorkspace`, `OrrenFloatingWidget`
+- **Primitives:** `OrrenProvider`, `useOrren`, `OrrenSessionList`, `OrrenSessionHeader`, `OrrenMessageList`, `OrrenMessageItem`, `OrrenChatInput`, `OrrenChatStart`, `OrrenMessageQueue`, `OrrenAgentList`, `OrrenMarkdown`, `OrrenReasoningBlock`, `OrrenToolCallCard`, `OrrenToolApprovalCard`, `OrrenUserQuestionCard`, `OrrenMcpConnectCard`, `OrrenFeedbackCard`, `OrrenMessageFeedbackBar`, `OrrenImageGallery`, `OrrenMessageAttachments`, `OrrenSessionFiles`, `OrrenTokenBadge`, `OrrenPersistentAgentList`, `OrrenPersistentHeader`
+- **Client & Attestation:** `OrrenNativeClient`, `createNativeAttestationProvider`, `ORREN_THEME_PRESETS`, `resolveNativeTheme`
+
+> **Note (`0.1.0`):** Web-only primitives such as `OrrenMemoryDrawer`, `OrrenGeneratedImageCard`, `OrrenToolPermissionsPopover`, and `OrrenSessionFeedbackPopover` are currently available in `@westinlet/orren-ui-studio` and planned for upcoming React Native releases.
+
+## Documentation
+
+- iOS & Apple App Attest Guide: https://orren.so/docs/embed/ios
+- Android & Google Play Integrity Guide: https://orren.so/docs/embed/android
+
+## License
+
+MIT

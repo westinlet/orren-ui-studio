@@ -1,0 +1,26 @@
+name: Feature request
+description: Suggest an enhancement or new component for Orren UI Studio SDKs
+labels: ["enhancement"]
+body:
+  - type: dropdown
+    id: package
+    attributes:
+      label: Target package
+      options:
+        - "@westinlet/orren-ui-studio (Web)"
+        - "@westinlet/orren-ui-studio-react-native (iOS / Android)"
+        - Both
+    validations:
+      required: true
+  - type: textarea
+    id: problem
+    attributes:
+      label: Use case / problem
+      description: What are you trying to build and what is missing?
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed API or behavior
+      description: Optional sketch of props, hooks, or behavior.

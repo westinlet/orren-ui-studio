@@ -18,4 +18,8 @@ RCT_EXTERN_METHOD(iosGenerateAssertion:(NSString *)keyId
                   resolver:(RCTPromiseResolveBlock)resolve
                   rejecter:(RCTPromiseRejectBlock)reject)
 
+RCT_EXTERN_METHOD(randomBytesBase64Url:(nonnull NSNumber *)byteCount
+                  resolver:(RCTPromiseResolveBlock)resolve
+                  rejecter:(RCTPromiseRejectBlock)reject)
+
 @end

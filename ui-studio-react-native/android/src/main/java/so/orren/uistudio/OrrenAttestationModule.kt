@@ -1,4 +1,4 @@
-package sh.orren.uistudio
+package so.orren.uistudio
 
 import android.os.Build
 import android.security.keystore.KeyGenParameterSpec
@@ -15,6 +15,7 @@ import java.math.BigInteger
 import java.security.KeyPairGenerator
 import java.security.KeyStore
 import java.security.MessageDigest
+import java.security.SecureRandom
 import java.security.Signature
 import java.security.interfaces.ECPublicKey
 import java.security.spec.ECGenParameterSpec
@@ -64,6 +65,18 @@ class OrrenAttestationModule(private val reactContext: ReactApplicationContext) 
   @ReactMethod
   fun isSupported(promise: Promise) {
     promise.resolve(Build.VERSION.SDK_INT >= Build.VERSION_CODES.N)
+  }
+
+  @ReactMethod
+  fun randomBytesBase64Url(byteCount: Int, promise: Promise) {
+    try {
+      val count = byteCount.coerceIn(1, 256)
+      val bytes = ByteArray(count)
+      SecureRandom().nextBytes(bytes)
+      promise.resolve(base64Url(bytes))
+    } catch (e: Exception) {
+      promise.reject("RNG_FAILED", e.message, e)
+    }
   }
 
   @ReactMethod

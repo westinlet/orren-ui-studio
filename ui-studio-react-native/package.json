@@ -1,20 +1,50 @@
 {
-  "name": "@orren/ui-studio-react-native",
+  "name": "@westinlet/orren-ui-studio-react-native",
   "version": "0.1.0",
+  "type": "commonjs",
   "description": "Native iOS & Android React Native UI components, progressive SSE client, and hardware App Attest / Play Integrity Proof-of-Possession SDK for Orren AI agents.",
   "license": "MIT",
+  "author": "Orren (https://orren.so)",
+  "keywords": [
+    "orren",
+    "ai",
+    "agents",
+    "chat",
+    "react-native",
+    "expo",
+    "ios",
+    "android",
+    "app-attest",
+    "play-integrity",
+    "sdk"
+  ],
+  "engines": {
+    "node": ">=18"
+  },
+  "sideEffects": false,
   "main": "./dist/index.cjs",
   "module": "./dist/index.mjs",
   "types": "./dist/index.d.ts",
   "react-native": "./src/index.ts",
   "exports": {
     ".": {
-      "types": "./dist/index.d.ts",
-      "import": "./dist/index.mjs",
-      "require": "./dist/index.cjs"
+      "import": {
+        "types": "./dist/index.d.mts",
+        "default": "./dist/index.mjs"
+      },
+      "require": {
+        "types": "./dist/index.d.ts",
+        "default": "./dist/index.cjs"
+      }
     },
-    "./app.plugin": "./app.plugin.js",
-    "./app.plugin.js": "./app.plugin.js"
+    "./app.plugin": {
+      "types": "./app.plugin.d.ts",
+      "default": "./app.plugin.js"
+    },
+    "./app.plugin.js": {
+      "types": "./app.plugin.d.ts",
+      "default": "./app.plugin.js"
+    }
   },
   "files": [
     "dist",
@@ -23,19 +53,28 @@
     "android",
     "plugin",
     "app.plugin.js",
+    "app.plugin.d.ts",
     "expo-module.config.json",
     "react-native.config.js",
+    "LICENSE",
     "README.md"
   ],
   "scripts": {
-    "build": "esbuild src/index.ts --bundle --format=esm --target=es2020 --jsx=automatic --external:react --external:react-native --external:react/jsx-runtime --external:expo-modules-core --outfile=dist/index.mjs && esbuild src/index.ts --bundle --format=cjs --target=es2020 --jsx=automatic --external:react --external:react-native --external:react/jsx-runtime --external:expo-modules-core --outfile=dist/index.cjs && tsc -p tsconfig.json --emitDeclarationOnly",
-    "typecheck": "tsc -p tsconfig.json --noEmit"
+    "clean": "node -e \"require('fs').rmSync('dist', { recursive: true, force: true })\"",
+    "build": "pnpm run clean && esbuild src/index.ts --bundle --format=esm --target=es2020 --jsx=automatic --external:react --external:react-native --external:react/jsx-runtime --external:expo-modules-core --outfile=dist/index.mjs && esbuild src/index.ts --bundle --format=cjs --target=es2020 --jsx=automatic --external:react --external:react-native --external:react/jsx-runtime --external:expo-modules-core --outfile=dist/index.cjs && tsc -p tsconfig.json --emitDeclarationOnly && node -e \"require('fs').writeFileSync('dist/index.d.mts', 'export * from \\\"./index.js\\\";\\n')\"",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "prepublishOnly": "pnpm run typecheck && pnpm run build"
   },
   "peerDependencies": {
+    "@expo/config-plugins": ">=7.0.0",
+    "expo-modules-core": ">=1.0.0",
     "react": "^18.0.0 || ^19.0.0",
     "react-native": ">=0.72.0"
   },
   "peerDependenciesMeta": {
+    "@expo/config-plugins": {
+      "optional": true
+    },
     "expo-modules-core": {
       "optional": true
     }
@@ -43,7 +82,7 @@
   "homepage": "https://github.com/westinlet/orren-ui-studio/tree/main/ui-studio-react-native",
   "repository": {
     "type": "git",
-    "url": "https://github.com/westinlet/orren-ui-studio.git",
+    "url": "git+https://github.com/westinlet/orren-ui-studio.git",
     "directory": "ui-studio-react-native"
   },
   "bugs": {

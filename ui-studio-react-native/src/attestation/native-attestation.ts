@@ -7,6 +7,7 @@ import type {
 
 interface NativeOrrenAttestationBridge {
   isSupported(): Promise<boolean>;
+  randomBytesBase64Url?(byteCount: number): Promise<string>;
   iosGenerateKey?(): Promise<string>;
   iosAttestKey?(keyId: string, challenge: string): Promise<string>;
   iosGenerateAssertion?(keyId: string, clientDataUtf8: string): Promise<string>;
@@ -44,7 +45,7 @@ function utf8Encode(str: string): Uint8Array {
   }
   const bytes: number[] = [];
   for (let i = 0; i < str.length; i++) {
-    let c = str.charCodeAt(i);
+    const c = str.charCodeAt(i);
     if (c < 0x80) {
       bytes.push(c);
     } else if (c < 0x800) {
@@ -182,19 +183,23 @@ export function sha256Base64Url(input: string): string {
   return bytesToBase64Url(sha256Bytes(input));
 }
 
-function generateNonce(): string {
-  const bytes = new Uint8Array(16);
+async function generateNonce(
+  bridge?: NativeOrrenAttestationBridge | null
+): Promise<string> {
   const g = globalThis as unknown as {
     crypto?: { getRandomValues?: (arr: Uint8Array) => Uint8Array };
   };
   if (g.crypto?.getRandomValues) {
+    const bytes = new Uint8Array(16);
     g.crypto.getRandomValues(bytes);
-  } else {
-    for (let i = 0; i < bytes.length; i++) {
-      bytes[i] = Math.floor(Math.random() * 256);
-    }
+    return bytesToBase64Url(bytes);
   }
-  return bytesToBase64Url(bytes);
+  if (bridge?.randomBytesBase64Url) {
+    return await bridge.randomBytesBase64Url(16);
+  }
+  throw new Error(
+    "Cryptographically secure random number generator unavailable for X-Orren-PoP nonce. Link the OrrenAttestation native module or install a Web Crypto getRandomValues polyfill."
+  );
 }
 
 function getNativeBridge(): NativeOrrenAttestationBridge | null {
@@ -336,7 +341,7 @@ export function createNativeAttestationProvider(
         htm: method.toUpperCase(),
         htu: normalizedPath,
         iat: Math.floor(Date.now() / 1000),
-        jti: generateNonce(),
+        jti: await generateNonce(bridge),
         ath: sha256Base64Url(accessToken),
       });
       const payloadB64 = utf8ToBase64Url(payloadJson);

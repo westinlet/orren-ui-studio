@@ -1,0 +1,42 @@
+name: Bug report
+description: Report a bug in @westinlet/orren-ui-studio or @westinlet/orren-ui-studio-react-native
+labels: ["bug"]
+body:
+  - type: dropdown
+    id: package
+    attributes:
+      label: Package
+      options:
+        - "@westinlet/orren-ui-studio (Web)"
+        - "@westinlet/orren-ui-studio-react-native (iOS / Android)"
+        - Both
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Package version
+      placeholder: "0.1.0"
+    validations:
+      required: true
+  - type: input
+    id: environment
+    attributes:
+      label: Runtime environment
+      placeholder: "React 19.1 / Next.js 16 / Expo 54 / iOS 18"
+    validations:
+      required: true
+  - type: textarea
+    id: description
+    attributes:
+      label: What happened?
+      description: Clear description of the bug and expected behavior.
+    validations:
+      required: true
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: Reproduction steps
+      description: Minimal code snippet or steps to reproduce.
+    validations:
+      required: true

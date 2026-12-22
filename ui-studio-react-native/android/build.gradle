@@ -1,24 +1,33 @@
 buildscript {
-  repositories {
-    google()
-    mavenCentral()
+  ext.safeExtGet = { prop, fallback ->
+    rootProject.ext.has(prop) ? rootProject.ext.get(prop) : fallback
   }
-  dependencies {
-    classpath "com.android.tools.build:gradle:8.2.2"
-    classpath "org.jetbrains.kotlin:kotlin-gradle-plugin:1.9.24"
+  if (project == rootProject) {
+    repositories {
+      google()
+      mavenCentral()
+    }
+    dependencies {
+      classpath "com.android.tools.build:gradle:8.7.2"
+      classpath "org.jetbrains.kotlin:kotlin-gradle-plugin:2.0.21"
+    }
   }
 }
 
 apply plugin: "com.android.library"
 apply plugin: "kotlin-android"
 
+def safeExtGet(prop, fallback) {
+  rootProject.ext.has(prop) ? rootProject.ext.get(prop) : fallback
+}
+
 android {
-  namespace "sh.orren.uistudio"
-  compileSdk 34
+  namespace "so.orren.uistudio"
+  compileSdk safeExtGet("compileSdkVersion", 35)
 
   defaultConfig {
-    minSdk 24
-    targetSdk 34
+    minSdk safeExtGet("minSdkVersion", 24)
+    targetSdk safeExtGet("targetSdkVersion", 35)
   }
 
   compileOptions {

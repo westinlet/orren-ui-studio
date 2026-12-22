@@ -1,19 +1,32 @@
 /**
- * Expo Config Plugin for @orren/ui-studio-react-native.
+ * Expo Config Plugin for @westinlet/orren-ui-studio-react-native.
  * Configures iOS App Attest entitlement for hardware-backed mobile attestation.
  *
  * Usage in app.json / app.config.js:
  * {
  *   "plugins": [
- *     ["@orren/ui-studio-react-native", { "iosAppAttestEnvironment": "production" }]
+ *     ["@westinlet/orren-ui-studio-react-native", { "iosAppAttestEnvironment": "production" }]
  *   ]
  * }
  */
-function withOrrenAttestation(config, props = {}) {
-  let withEntitlementsPlugin;
+function loadConfigPlugins() {
   try {
-    ({ withEntitlementsPlugin } = require("@expo/config-plugins"));
+    return require("@expo/config-plugins");
   } catch {
+    try {
+      const resolved = require.resolve("@expo/config-plugins", {
+        paths: [process.cwd()],
+      });
+      return require(resolved);
+    } catch {
+      return null;
+    }
+  }
+}
+
+function withOrrenAttestation(config, props = {}) {
+  const configPlugins = loadConfigPlugins();
+  if (!configPlugins || typeof configPlugins.withEntitlementsPlist !== "function") {
     return config;
   }
 
@@ -22,7 +35,7 @@ function withOrrenAttestation(config, props = {}) {
       ? "development"
       : "production";
 
-  return withEntitlementsPlugin(config, (mod) => {
+  return configPlugins.withEntitlementsPlist(config, (mod) => {
     mod.modResults["com.apple.developer.devicecheck.appattest-environment"] =
       environment;
     return mod;

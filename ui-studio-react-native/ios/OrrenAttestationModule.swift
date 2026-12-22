@@ -1,6 +1,7 @@
 import Foundation
 import DeviceCheck
 import CryptoKit
+import Security
 
 @objc(OrrenAttestation)
 class OrrenAttestation: NSObject {
@@ -115,5 +116,25 @@ class OrrenAttestation: NSObject {
       }
       resolve(assertionObject.base64EncodedString())
     }
+  }
+
+  @objc(randomBytesBase64Url:resolver:rejecter:)
+  func randomBytesBase64Url(
+    _ byteCount: NSNumber,
+    resolver resolve: @escaping RCTPromiseResolveBlock,
+    rejecter reject: @escaping RCTPromiseRejectBlock
+  ) {
+    let count = max(1, min(byteCount.intValue, 256))
+    var bytes = [UInt8](repeating: 0, count: count)
+    let status = SecRandomCopyBytes(kSecRandomDefault, count, &bytes)
+    guard status == errSecSuccess else {
+      reject("RNG_FAILED", "SecRandomCopyBytes failed with status \(status).", nil)
+      return
+    }
+    let b64 = Data(bytes).base64EncodedString()
+      .replacingOccurrences(of: "+", with: "-")
+      .replacingOccurrences(of: "/", with: "_")
+      .replacingOccurrences(of: "=", with: "")
+    resolve(b64)
   }
 }

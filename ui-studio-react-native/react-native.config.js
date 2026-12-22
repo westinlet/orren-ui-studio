@@ -6,7 +6,7 @@ module.exports = {
       },
       android: {
         sourceDir: "./android",
-        packageImportPath: "import sh.orren.uistudio.OrrenAttestationPackage;",
+        packageImportPath: "import so.orren.uistudio.OrrenAttestationPackage;",
         packageInstance: "new OrrenAttestationPackage()",
       },
     },

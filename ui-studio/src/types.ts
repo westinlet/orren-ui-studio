@@ -57,6 +57,9 @@ export function isSafeMcpConnectUrl(rawUrl: string): boolean {
     if (parsed.protocol !== "https:" && parsed.protocol !== "http:") {
       return false;
     }
+    if (parsed.username || parsed.password) {
+      return false;
+    }
     return parsed.pathname.startsWith("/api/mcp-oauth/");
   } catch {
     return false;
@@ -209,6 +212,8 @@ export interface OrrenMessageQueueState {
   items: OrrenQueuedMessage[];
 }
 
+export type OrrenCustomContext = string | Record<string, unknown>;
+
 export interface OrrenBehaviorConfig {
   reasoningDisplay: OrrenReasoningDisplay;
   toolCallsDisplay: OrrenToolCallsDisplay;
@@ -241,6 +246,8 @@ export interface OrrenBehaviorConfig {
   allowMessageCopy?: boolean;
   /** Show a Memory button and drawer so end users can view, edit, and delete stored User & Agent memory (defaults to true). */
   allowMemoryManagement?: boolean;
+  /** Allow client UIs (React/RN SDK props or origin-verified iFrame postMessage) to attach ephemeral `clientContext` on turns (defaults to true for authenticated embeds, false for public embeds). */
+  allowClientContext?: boolean;
 }
 
 export type OrrenMemoryScope = "user" | "agent";
@@ -521,6 +528,7 @@ export const DEFAULT_ORREN_EMBED_CONFIG: OrrenEmbedConfig = {
     allowSessionFeedback: false,
     allowMessageCopy: true,
     allowMemoryManagement: true,
+    allowClientContext: true,
   },
   identity: {
     agentName: "Orren Assistant",
@@ -869,6 +877,10 @@ export interface OrrenStep {
     | "compaction"
     | "system_event";
   content?: string;
+  turnContext?: string;
+  turnContextFormat?: "json" | "text";
+  clientContext?: string;
+  clientContextFormat?: "json" | "text";
   toolCallId?: string;
   toolName?: string;
   toolArgs?: string;
@@ -945,6 +957,11 @@ export interface OrrenSession {
   derivedKeyPrefix?: string;
   mcpPlaceholderKeys?: string[];
   cliPlaceholderKeys?: string[];
+  hasSessionContext?: boolean;
+  sessionContext?: OrrenCustomContext | null;
+  sessionContextFormat?: "json" | "text" | null;
+  sessionContextBytes?: number;
+  sessionContextUpdatedAt?: number | null;
   resolvedCliBundles?: Array<{
     cliBundleId: string;
     cliBundleVersionId: string;

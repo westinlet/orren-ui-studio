@@ -2,18 +2,31 @@
   "name": "orren-ui-studio-monorepo",
   "private": true,
   "license": "MIT",
+  "engines": {
+    "node": ">=18"
+  },
   "scripts": {
-    "build": "pnpm --filter @orren/ui-studio build && pnpm --filter @orren/ui-studio-react-native build",
-    "build:web": "pnpm --filter @orren/ui-studio build",
-    "build:react-native": "pnpm --filter @orren/ui-studio-react-native build",
-    "typecheck": "pnpm --filter @orren/ui-studio typecheck && pnpm --filter @orren/ui-studio-react-native typecheck"
+    "clean": "pnpm --filter @westinlet/orren-ui-studio clean && pnpm --filter @westinlet/orren-ui-studio-react-native clean",
+    "build": "pnpm --filter @westinlet/orren-ui-studio build && pnpm --filter @westinlet/orren-ui-studio-react-native build",
+    "build:web": "pnpm --filter @westinlet/orren-ui-studio build",
+    "build:react-native": "pnpm --filter @westinlet/orren-ui-studio-react-native build",
+    "typecheck": "pnpm --filter @westinlet/orren-ui-studio typecheck && pnpm --filter @westinlet/orren-ui-studio-react-native typecheck",
+    "lint": "eslint ui-studio/src ui-studio-react-native/src",
+    "test": "node --test test/*.test.mjs",
+    "check:exports": "publint ui-studio && publint ui-studio-react-native && attw --pack ui-studio --exclude-entrypoints ./styles.css && attw --pack ui-studio-react-native"
   },
   "devDependencies": {
+    "@arethetypeswrong/cli": "^0.18.2",
+    "@eslint/js": "^9.22.0",
     "@types/react": "^19.0.0",
     "@types/react-dom": "^19.0.0",
     "esbuild": "^0.28.2",
+    "eslint": "^9.22.0",
+    "eslint-plugin-react-hooks": "^5.2.0",
+    "publint": "^0.3.12",
     "react": "^19.0.0",
     "react-dom": "^19.0.0",
-    "typescript": "^5.8.0"
+    "typescript": "^5.8.0",
+    "typescript-eslint": "^8.26.0"
   }
 }

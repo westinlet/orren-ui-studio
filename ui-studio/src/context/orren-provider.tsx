@@ -25,6 +25,7 @@ import {
   resolveFloatingWidgetSize,
   resolveOrrenMidRunConfig,
   type OrrenAgentInfo,
+  type OrrenCustomContext,
   type OrrenDefaultMidRunBehavior,
   type OrrenDisplayStreamTicket,
   type OrrenEmbedConfig,
@@ -67,17 +68,17 @@ export interface OrrenProviderProps {
   children: React.ReactNode;
   /** "live" talks to the Orren REST/SSE API; "preview" uses interactive sample data + simulated streaming. */
   mode?: "live" | "preview";
-  /** Orren Agent Gateway URL (e.g. https://gateway.orren.ai). */
+  /** Orren Agent Gateway URL (e.g. https://gateway.orren.so). */
   gatewayUrl?: string;
   /** Optional customer backend proxy URL (e.g. /api/orren). */
   proxyUrl?: string;
-  /** Server-minted short-lived client token callback (recommended for React apps) or WorkOS getAccessToken(). */
+  /** Server-minted short-lived client token callback (recommended for React apps). */
   getClientToken?: () => Promise<string | OrrenClientTokenResult>;
-  /** Direct bearer token (pre-minted `orren_emb_...` or WorkOS JWT). */
+  /** Direct bearer token (pre-minted `orren_emb_...` client token). */
   authToken?: string;
   /** Opt-in Public/Anonymous widget publicId (`emb_...`). */
   publicEmbedId?: string;
-  /** Optional organization ID header (used with WorkOS tokens). */
+  /** Optional organization ID header (when using multi-org bearer tokens). */
   organizationId?: string;
   /** Optional target agentId / environment / branch / version. */
   agentId?: string;
@@ -125,6 +126,18 @@ export interface OrrenProviderProps {
   onSelectPersistentAgent?: (agentId: string, sessionId: string) => void;
   /** Optional callback notified whenever the image attachment gallery opens or closes. */
   onGalleryOpenChange?: (open: boolean) => void;
+  /** Optional reactive client UI context sent on each turn when `config.behavior.allowClientContext !== false`. */
+  clientContext?: OrrenCustomContext | null;
+  /** Optional lazy callback returning per-turn client UI context right before each message, queue, or steer call. */
+  getTurnContext?: () =>
+    | OrrenCustomContext
+    | null
+    | undefined
+    | Promise<OrrenCustomContext | null | undefined>;
+  /** Optional server-trusted session context (for server-authenticated or proxy callers). */
+  sessionContext?: OrrenCustomContext | null;
+  /** Optional server-trusted per-turn context (for server-authenticated or proxy callers). */
+  turnContext?: OrrenCustomContext | null;
 }
 
 export interface OrrenContextValue {
@@ -231,6 +244,10 @@ export interface OrrenContextValue {
   updateCliPlaceholders: (
     placeholders: Record<string, string>,
     mode?: "merge" | "replace"
+  ) => Promise<void>;
+  updateSessionContext: (
+    context: OrrenCustomContext | null,
+    options?: { merge?: boolean }
   ) => Promise<void>;
   refreshMcpConnectLink: (
     mcpServerId: string
@@ -438,6 +455,10 @@ export function OrrenProvider({
   livePersistentPayload,
   onSelectPersistentAgent,
   onGalleryOpenChange,
+  clientContext,
+  getTurnContext,
+  sessionContext,
+  turnContext,
 }: OrrenProviderProps) {
   const config = useMemo(() => {
     const merged = mergeOrrenConfig(partialConfig);
@@ -450,6 +471,50 @@ export function OrrenProvider({
       },
     };
   }, [partialConfig, persistentMode]);
+
+  const clientContextRef = useRef(clientContext);
+  clientContextRef.current = clientContext;
+  const getTurnContextRef = useRef(getTurnContext);
+  getTurnContextRef.current = getTurnContext;
+  const sessionContextRef = useRef(sessionContext);
+  sessionContextRef.current = sessionContext;
+  const turnContextRef = useRef(turnContext);
+  turnContextRef.current = turnContext;
+
+  const resolveOutgoingContexts = useCallback(async (): Promise<{
+    clientContext?: OrrenCustomContext;
+    turnContext?: OrrenCustomContext;
+  }> => {
+    const out: {
+      clientContext?: OrrenCustomContext;
+      turnContext?: OrrenCustomContext;
+    } = {};
+    const allowClient =
+      config.behavior.allowClientContext !== undefined
+        ? config.behavior.allowClientContext
+        : !publicEmbedId;
+    if (allowClient) {
+      let resolvedClient = clientContextRef.current;
+      if (getTurnContextRef.current) {
+        try {
+          const dynamicVal = await getTurnContextRef.current();
+          if (dynamicVal !== undefined) {
+            resolvedClient = dynamicVal;
+          }
+        } catch {
+          // Ignore callback errors and fall back to static clientContext
+        }
+      }
+      if (resolvedClient !== undefined && resolvedClient !== null) {
+        out.clientContext = resolvedClient;
+      }
+    }
+    const serverTurn = turnContextRef.current;
+    if (serverTurn !== undefined && serverTurn !== null) {
+      out.turnContext = serverTurn;
+    }
+    return out;
+  }, [config.behavior.allowClientContext, publicEmbedId]);
 
   const [fetchedAgents, setFetchedAgents] = useState<OrrenAgentInfo[]>([]);
   const agents = useMemo<OrrenAgentInfo[]>(() => {
@@ -1604,6 +1669,11 @@ export function OrrenProvider({
       try {
         const { session } = await clientRef.current.createSession({
           ...overrides,
+          ...(overrides?.context === undefined &&
+          sessionContextRef.current !== undefined &&
+          sessionContextRef.current !== null
+            ? { context: sessionContextRef.current }
+            : {}),
           agentId: targetAgentId,
         });
         if (sessionArchiveFilter === "archived") {
@@ -1863,7 +1933,13 @@ export function OrrenProvider({
     let submitting = false;
     setError(null);
     try {
-      const { session } = await client.createSession(target);
+      const { session } = await client.createSession({
+        ...target,
+        ...(sessionContextRef.current !== undefined &&
+        sessionContextRef.current !== null
+          ? { context: sessionContextRef.current }
+          : {}),
+      });
       id = session._id;
       for (const file of files) {
         if (epoch !== sessionEpoch.current) throw new Error("Draft closed");
@@ -1871,7 +1947,13 @@ export function OrrenProvider({
       }
       if (epoch !== sessionEpoch.current) throw new Error("Draft closed");
       submitting = true;
-      const result = await client.sendMessageAsync(id, content, uploaded.map(file => file._id));
+      const turnCtxs = await resolveOutgoingContexts();
+      const result = await client.sendMessageAsync(
+        id,
+        content,
+        uploaded.map((file) => file._id),
+        turnCtxs
+      );
       if (epoch !== sessionEpoch.current) return;
       setSessionSearch("");
       setSessionArchiveFilter("active");
@@ -2007,9 +2089,11 @@ export function OrrenProvider({
       }
       setQueueBusy(true);
       try {
+        const turnCtxs = await resolveOutgoingContexts();
         const res = await clientRef.current.enqueueMessage(sessionId, {
           content,
           fileIds: fileIds.length > 0 ? fileIds : undefined,
+          ...turnCtxs,
         });
         setMessageQueue(res.queue);
         if (res.dispatchedRunId) {
@@ -2587,7 +2671,8 @@ export function OrrenProvider({
           },
         ]);
         try {
-          await clientRef.current.sendMessageAsync(sessionId, content);
+          const turnCtxs = await resolveOutgoingContexts();
+          await clientRef.current.sendMessageAsync(sessionId, content, undefined, turnCtxs);
         } catch (err) {
           setError(
             err instanceof Error ? err.message : "Failed to submit message."
@@ -2610,7 +2695,8 @@ export function OrrenProvider({
           return;
         }
         try {
-          await clientRef.current.steerSession(sessionId, content);
+          const turnCtxs = await resolveOutgoingContexts();
+          await clientRef.current.steerSession(sessionId, content, turnCtxs);
           setSteps((prev) => [
             ...prev,
             {
@@ -2670,9 +2756,10 @@ export function OrrenProvider({
       let handoffToQueuedRunId: string | null = null;
 
       try {
+        const turnCtxs = await resolveOutgoingContexts();
         await clientRef.current.sendMessageStream(
           sessionId,
-          { content, fileIds },
+          { content, fileIds, ...turnCtxs },
           handleStreamEvent,
           controller.signal
         );
@@ -2745,7 +2832,8 @@ export function OrrenProvider({
       }
       if (!clientRef.current) return;
       try {
-        await clientRef.current.steerSession(activeSessionId, content.trim());
+        const turnCtxs = await resolveOutgoingContexts();
+        await clientRef.current.steerSession(activeSessionId, content.trim(), turnCtxs);
       } catch (err) {
         setError(err instanceof Error ? err.message : "Failed to steer run.");
       }
@@ -2982,6 +3070,27 @@ export function OrrenProvider({
         patchMode
       );
       await loadSessionSteps(activeSessionId, false);
+    },
+    [activeSessionId, loadSessionSteps, mode, readOnly]
+  );
+
+  const updateSessionContext = useCallback(
+    async (
+      context: OrrenCustomContext | null,
+      options?: { merge?: boolean }
+    ) => {
+      if (readOnly || !activeSessionId || mode !== "live" || !clientRef.current) return;
+      setError(null);
+      const res = await clientRef.current.updateSessionContext(
+        activeSessionId,
+        context,
+        options
+      );
+      if (res.session) {
+        setActiveSessionDoc(res.session);
+      } else {
+        await loadSessionSteps(activeSessionId, false);
+      }
     },
     [activeSessionId, loadSessionSteps, mode, readOnly]
   );
@@ -4494,6 +4603,7 @@ export function OrrenProvider({
       unarchiveSession,
       updateMcpPlaceholders,
       updateCliPlaceholders,
+      updateSessionContext,
       refreshMcpConnectLink,
       uploadAttachment,
       removeAttachment,
@@ -4628,6 +4738,7 @@ export function OrrenProvider({
       unarchiveSession,
       updateMcpPlaceholders,
       updateCliPlaceholders,
+      updateSessionContext,
       refreshMcpConnectLink,
       uploadAttachment,
       removeAttachment,

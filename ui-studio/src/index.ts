@@ -31,6 +31,11 @@ export {
 
 // Composable Primitives
 export {
+  EnvironmentIcon,
+  EnvironmentSelect,
+  environmentKind,
+} from "./components/primitives/environment-icon";
+export {
   OrrenMarkdown,
   type OrrenMarkdownProps,
 } from "./components/primitives/orren-markdown";

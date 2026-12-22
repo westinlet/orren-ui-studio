@@ -1,5 +1,6 @@
 import type {
   OrrenAgentInfo,
+  OrrenCustomContext,
   OrrenDisplayStreamTicket,
   OrrenMemoryOverview,
   OrrenMemoryFileList,
@@ -34,17 +35,17 @@ export interface OrrenClientTokenResult {
 }
 
 export interface OrrenRestClientOptions {
-  /** Base URL of the Orren Agent Gateway (e.g. https://gateway.orren.ai). Omit when using proxyUrl. */
+  /** Base URL of the Orren Agent Gateway (e.g. https://gateway.orren.so). Omit when using proxyUrl. */
   gatewayUrl?: string;
   /** Optional customer backend proxy base URL (e.g. /api/orren) that injects Authorization server-side. */
   proxyUrl?: string;
-  /** Async callback returning a short-lived server-minted `orren_emb_...` client token or WorkOS token. */
+  /** Async callback returning a short-lived server-minted `orren_emb_...` client token. */
   getClientToken?: () => Promise<string | OrrenClientTokenResult>;
-  /** Direct bearer token (e.g. pre-minted `orren_emb_...` or WorkOS JWT). */
+  /** Direct bearer token (e.g. pre-minted `orren_emb_...` client token). */
   authToken?: string;
   /** Public embed ID (`emb_...`) for opt-in Public/Anonymous Widget mode. */
   publicEmbedId?: string;
-  /** Optional organization ID header (used with WorkOS user tokens inside Orren). */
+  /** Optional organization ID header (when using multi-org bearer tokens). */
   organizationId?: string;
   /** Default agentId used when creating sessions (optional for embed tokens which pin agentId). */
   agentId?: string;
@@ -126,6 +127,7 @@ export interface CreateSessionOverrides {
   branchId?: string;
   versionId?: string;
   title?: string;
+  context?: OrrenCustomContext;
   mcpPlaceholders?: Record<string, string>;
   cliPlaceholders?: Record<string, string>;
 }
@@ -213,7 +215,7 @@ export class OrrenRestClient {
     if (this.opts.proxyUrl) {
       return this.opts.proxyUrl.replace(/\/+$/, "");
     }
-    const gw = (this.opts.gatewayUrl || "http://localhost:3001").replace(
+    const gw = (this.opts.gatewayUrl || "https://gateway.orren.so").replace(
       /\/+$/,
       ""
     );
@@ -246,7 +248,7 @@ export class OrrenRestClient {
     }
 
     if (this.opts.publicEmbedId) {
-      const gw = (this.opts.gatewayUrl || "http://localhost:3001").replace(
+      const gw = (this.opts.gatewayUrl || "https://gateway.orren.so").replace(
         /\/+$/,
         ""
       );
@@ -379,6 +381,7 @@ export class OrrenRestClient {
     if (versionId) body.versionId = versionId;
     if (this.opts.userId) body.userId = this.opts.userId;
     if (params?.title) body.title = params.title;
+    if (params?.context !== undefined) body.context = params.context;
     if (params?.mcpPlaceholders) body.mcpPlaceholders = params.mcpPlaceholders;
     if (params?.cliPlaceholders) body.cliPlaceholders = params.cliPlaceholders;
 
@@ -556,6 +559,23 @@ export class OrrenRestClient {
     await consumeSseResponse(res, onEvent);
   }
 
+  async updateSessionContext(
+    sessionId: string,
+    context: OrrenCustomContext | null,
+    options?: { merge?: boolean }
+  ): Promise<{ ok: boolean; session: OrrenSession | null }> {
+    return this.requestJson(
+      `/sessions/${encodeURIComponent(sessionId)}/context`,
+      {
+        method: "PATCH",
+        body: JSON.stringify({
+          context,
+          ...(options?.merge ? { merge: true } : {}),
+        }),
+      }
+    );
+  }
+
   async sendMessageStream(
     sessionId: string,
     payload: {
@@ -563,6 +583,9 @@ export class OrrenRestClient {
       agentId?: string;
       fileIds?: string[];
       mcpPlaceholders?: Record<string, string>;
+      sessionContext?: OrrenCustomContext | null;
+      turnContext?: OrrenCustomContext | null;
+      clientContext?: OrrenCustomContext | null;
     },
     onEvent: (event: OrrenStreamEvent) => void,
     signal?: AbortSignal
@@ -588,6 +611,16 @@ export class OrrenRestClient {
               : {}),
             ...(payload.mcpPlaceholders
               ? { mcpPlaceholders: payload.mcpPlaceholders }
+              : {}),
+            ...(payload.sessionContext !== undefined
+              ? { sessionContext: payload.sessionContext }
+              : {}),
+            ...(payload.turnContext !== undefined && payload.turnContext !== null
+              ? { turnContext: payload.turnContext }
+              : {}),
+            ...(payload.clientContext !== undefined &&
+            payload.clientContext !== null
+              ? { clientContext: payload.clientContext }
               : {}),
             stream: true,
           }),
@@ -623,10 +656,26 @@ export class OrrenRestClient {
     await consumeSseResponse(res, onEvent);
   }
 
-  async steerSession(sessionId: string, content: string): Promise<void> {
+  async steerSession(
+    sessionId: string,
+    content: string,
+    options?: {
+      turnContext?: OrrenCustomContext | null;
+      clientContext?: OrrenCustomContext | null;
+    }
+  ): Promise<void> {
     await this.requestJson(`/sessions/${encodeURIComponent(sessionId)}/steer`, {
       method: "POST",
-      body: JSON.stringify({ content }),
+      body: JSON.stringify({
+        content,
+        ...(options?.turnContext !== undefined && options.turnContext !== null
+          ? { turnContext: options.turnContext }
+          : {}),
+        ...(options?.clientContext !== undefined &&
+        options.clientContext !== null
+          ? { clientContext: options.clientContext }
+          : {}),
+      }),
     });
   }
 
@@ -640,7 +689,12 @@ export class OrrenRestClient {
 
   async enqueueMessage(
     sessionId: string,
-    payload: { content: string; fileIds?: string[] }
+    payload: {
+      content: string;
+      fileIds?: string[];
+      turnContext?: OrrenCustomContext | null;
+      clientContext?: OrrenCustomContext | null;
+    }
   ): Promise<{
     item: OrrenQueuedMessage | null;
     queue: OrrenMessageQueueState;
@@ -652,6 +706,13 @@ export class OrrenRestClient {
         content: payload.content,
         ...(payload.fileIds && payload.fileIds.length > 0
           ? { fileIds: payload.fileIds }
+          : {}),
+        ...(payload.turnContext !== undefined && payload.turnContext !== null
+          ? { turnContext: payload.turnContext }
+          : {}),
+        ...(payload.clientContext !== undefined &&
+        payload.clientContext !== null
+          ? { clientContext: payload.clientContext }
           : {}),
       }),
     });
@@ -971,13 +1032,28 @@ export class OrrenRestClient {
   async sendMessageAsync(
     sessionId: string,
     content: string,
-    fileIds?: string[]
+    fileIds?: string[],
+    options?: {
+      turnContext?: OrrenCustomContext | null;
+      clientContext?: OrrenCustomContext | null;
+    }
   ): Promise<{ runId?: string; status?: string }> {
     return this.requestJson(
       `/sessions/${encodeURIComponent(sessionId)}/messages`,
       {
         method: "POST",
-        body: JSON.stringify({ content, async: true, ...(fileIds?.length ? { fileIds } : {}) }),
+        body: JSON.stringify({
+          content,
+          async: true,
+          ...(fileIds?.length ? { fileIds } : {}),
+          ...(options?.turnContext !== undefined && options.turnContext !== null
+            ? { turnContext: options.turnContext }
+            : {}),
+          ...(options?.clientContext !== undefined &&
+          options.clientContext !== null
+            ? { clientContext: options.clientContext }
+            : {}),
+        }),
       }
     );
   }

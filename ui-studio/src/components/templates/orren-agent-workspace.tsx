@@ -117,7 +117,7 @@ export function OrrenAgentWorkspace({
         </div>}
         {composing ? <>
           <OrrenChatStart key={revision} {...start} autoFocus={start?.autoFocus ?? autoFocus} />
-          {config.layout.showPoweredBy && <div className="orren-powered-by">Powered by <a href="https://orren.sh" target="_blank" rel="noopener noreferrer">Orren.sh</a></div>}
+          {config.layout.showPoweredBy && <div className="orren-powered-by">Powered by <a href="https://orren.so" target="_blank" rel="noopener noreferrer">Orren</a></div>}
         </> : <OrrenChatPanel
           headerBadgesSlot={headerBadgesSlot}
           headerRightSlot={headerRightSlot}

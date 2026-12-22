@@ -1,8 +1,25 @@
 {
-  "name": "@orren/ui-studio",
+  "name": "@westinlet/orren-ui-studio",
   "version": "0.1.0",
+  "type": "commonjs",
   "description": "Composable shadcn-inspired React UI components and REST/SSE client for embedding Orren AI agents into any web application.",
   "license": "MIT",
+  "author": "Orren (https://orren.so)",
+  "keywords": [
+    "orren",
+    "ai",
+    "agents",
+    "chat",
+    "react",
+    "ui",
+    "sdk",
+    "mcp",
+    "streaming",
+    "sse"
+  ],
+  "engines": {
+    "node": ">=18"
+  },
   "sideEffects": [
     "**/*.css"
   ],
@@ -11,26 +28,33 @@
   "types": "./dist/index.d.ts",
   "exports": {
     ".": {
-      "types": "./dist/index.d.ts",
-      "import": "./dist/index.mjs",
-      "require": "./dist/index.cjs"
+      "import": {
+        "types": "./dist/index.d.mts",
+        "default": "./dist/index.mjs"
+      },
+      "require": {
+        "types": "./dist/index.d.ts",
+        "default": "./dist/index.cjs"
+      }
     },
     "./styles.css": "./dist/styles.css"
   },
   "files": [
     "dist",
+    "LICENSE",
     "README.md"
   ],
   "scripts": {
-    "build": "esbuild src/index.ts --bundle --format=esm --target=es2020 --jsx=automatic --banner:js='\"use client\";' --external:react --external:react-dom --external:react/jsx-runtime --external:lucide-react --external:class-variance-authority --external:clsx --external:tailwind-merge --outfile=dist/index.mjs && esbuild src/index.ts --bundle --format=cjs --target=es2020 --jsx=automatic --banner:js='\"use client\";' --external:react --external:react-dom --external:react/jsx-runtime --external:lucide-react --external:class-variance-authority --external:clsx --external:tailwind-merge --outfile=dist/index.cjs && cp src/styles.css dist/styles.css && tsc -p tsconfig.json --emitDeclarationOnly",
-    "typecheck": "tsc -p tsconfig.json --noEmit"
+    "clean": "node -e \"require('fs').rmSync('dist', { recursive: true, force: true })\"",
+    "build": "pnpm run clean && esbuild src/index.ts --bundle --format=esm --target=es2020 --jsx=automatic --banner:js='\"use client\";' --external:react --external:react-dom --external:react/jsx-runtime --external:lucide-react --external:clsx --external:tailwind-merge --outfile=dist/index.mjs && esbuild src/index.ts --bundle --format=cjs --target=es2020 --jsx=automatic --banner:js='\"use client\";' --external:react --external:react-dom --external:react/jsx-runtime --external:lucide-react --external:clsx --external:tailwind-merge --outfile=dist/index.cjs && cp src/styles.css dist/styles.css && tsc -p tsconfig.json --emitDeclarationOnly && node -e \"require('fs').writeFileSync('dist/index.d.mts', 'export * from \\\"./index.js\\\";\\n')\"",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "prepublishOnly": "pnpm run typecheck && pnpm run build"
   },
   "peerDependencies": {
     "react": "^18.0.0 || ^19.0.0",
     "react-dom": "^18.0.0 || ^19.0.0"
   },
   "dependencies": {
-    "class-variance-authority": "^0.7.1",
     "clsx": "^2.1.1",
     "lucide-react": "^1.87.0",
     "tailwind-merge": "^3.4.0"
@@ -38,7 +62,7 @@
   "homepage": "https://github.com/westinlet/orren-ui-studio/tree/main/ui-studio",
   "repository": {
     "type": "git",
-    "url": "https://github.com/westinlet/orren-ui-studio.git",
+    "url": "git+https://github.com/westinlet/orren-ui-studio.git",
     "directory": "ui-studio"
   },
   "bugs": {

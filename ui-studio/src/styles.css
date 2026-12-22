@@ -1,4 +1,4 @@
-/* @orren/ui-studio — Scoped CSS variables & component stylesheet */
+/* @westinlet/orren-ui-studio — Scoped CSS variables & component stylesheet */
 
 .orren-ui {
   --orren-bg: #ffffff;
@@ -5494,7 +5494,7 @@
 }
 
 /* --- Memory Drawer (OrrenMemoryDrawer) --- */
-.orren-memory-backdrop {
+.orren-ui .orren-memory-backdrop {
   position: fixed;
   inset: 0;
   z-index: 90;
@@ -5505,7 +5505,7 @@
   padding: 16px;
 }
 
-.orren-memory-modal {
+.orren-ui .orren-memory-modal {
   width: min(760px, 100%);
   max-height: min(620px, 88vh);
   background: var(--orren-surface, #ffffff);
@@ -5519,7 +5519,7 @@
   font-family: var(--orren-font, system-ui, sans-serif);
 }
 
-.orren-memory-header {
+.orren-ui .orren-memory-header {
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -5527,7 +5527,7 @@
   border-bottom: 1px solid var(--orren-border, #e5e7eb);
 }
 
-.orren-memory-title {
+.orren-ui .orren-memory-title {
   display: inline-flex;
   align-items: center;
   gap: 8px;
@@ -5535,7 +5535,7 @@
   font-weight: 600;
 }
 
-.orren-memory-error {
+.orren-ui .orren-memory-error {
   padding: 8px 16px;
   font-size: 12px;
   color: #dc2626;
@@ -5543,7 +5543,7 @@
   border-bottom: 1px solid rgba(220, 38, 38, 0.2);
 }
 
-.orren-memory-scopes {
+.orren-ui .orren-memory-scopes {
   display: flex;
   flex-wrap: wrap;
   gap: 6px;
@@ -5552,7 +5552,7 @@
   background: var(--orren-bg, #f9fafb);
 }
 
-.orren-memory-scope-chip {
+.orren-ui .orren-memory-scope-chip {
   display: inline-flex;
   align-items: center;
   gap: 6px;
@@ -5566,18 +5566,18 @@
   cursor: pointer;
 }
 
-.orren-memory-scope-chip.is-active {
+.orren-ui .orren-memory-scope-chip.is-active {
   border-color: var(--orren-primary, #111827);
   color: var(--orren-text, #111827);
 }
 
-.orren-memory-chip-count {
+.orren-ui .orren-memory-chip-count {
   font-size: 11px;
   opacity: 0.7;
   font-family: ui-monospace, SFMono-Regular, monospace;
 }
 
-.orren-memory-toolbar {
+.orren-ui .orren-memory-toolbar {
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -5588,14 +5588,14 @@
   color: var(--orren-muted, #6b7280);
 }
 
-.orren-memory-quota {
+.orren-ui .orren-memory-quota {
   display: flex;
   align-items: center;
   gap: 10px;
   font-family: ui-monospace, SFMono-Regular, monospace;
 }
 
-.orren-memory-quota-bar {
+.orren-ui .orren-memory-quota-bar {
   width: 88px;
   height: 5px;
   border-radius: 999px;
@@ -5603,30 +5603,30 @@
   overflow: hidden;
 }
 
-.orren-memory-quota-fill {
+.orren-ui .orren-memory-quota-fill {
   height: 100%;
   background: var(--orren-primary, #111827);
   border-radius: 999px;
 }
 
-.orren-memory-toolbar-actions {
+.orren-ui .orren-memory-toolbar-actions {
   display: flex;
   align-items: center;
   gap: 6px;
 }
 
-.orren-memory-danger {
+.orren-ui .orren-memory-danger {
   color: #dc2626;
 }
 
-.orren-memory-new-row {
+.orren-ui .orren-memory-new-row {
   display: flex;
   gap: 8px;
   padding: 8px 16px;
   border-bottom: 1px solid var(--orren-border, #e5e7eb);
 }
 
-.orren-memory-input {
+.orren-ui .orren-memory-input {
   flex: 1;
   border: 1px solid var(--orren-border, #e5e7eb);
   border-radius: 6px;
@@ -5637,7 +5637,7 @@
   color: var(--orren-text, #111827);
 }
 
-.orren-memory-primary-btn {
+.orren-ui .orren-memory-primary-btn {
   display: inline-flex;
   align-items: center;
   gap: 5px;
@@ -5651,12 +5651,12 @@
   cursor: pointer;
 }
 
-.orren-memory-primary-btn:disabled {
+.orren-ui .orren-memory-primary-btn:disabled {
   opacity: 0.45;
   cursor: not-allowed;
 }
 
-.orren-memory-body {
+.orren-ui .orren-memory-body {
   display: grid;
   grid-template-columns: 190px 1fr;
   flex: 1;
@@ -5665,13 +5665,13 @@
 }
 
 @media (max-width: 600px) {
-  .orren-memory-body {
+  .orren-ui .orren-memory-body {
     grid-template-columns: 1fr;
     grid-template-rows: 130px 1fr;
   }
 }
 
-.orren-memory-files {
+.orren-ui .orren-memory-files {
   border-right: 1px solid var(--orren-border, #e5e7eb);
   padding: 8px;
   overflow-y: auto;
@@ -5680,7 +5680,7 @@
   gap: 2px;
 }
 
-.orren-memory-file-row {
+.orren-ui .orren-memory-file-row {
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -5689,11 +5689,11 @@
   border-radius: 6px;
 }
 
-.orren-memory-file-row.is-active {
+.orren-ui .orren-memory-file-row.is-active {
   background: var(--orren-secondary-bg, rgba(0, 0, 0, 0.06));
 }
 
-.orren-memory-file-btn {
+.orren-ui .orren-memory-file-btn {
   display: flex;
   align-items: center;
   gap: 6px;
@@ -5708,13 +5708,13 @@
   cursor: pointer;
 }
 
-.orren-memory-editor {
+.orren-ui .orren-memory-editor {
   display: flex;
   flex-direction: column;
   min-height: 0;
 }
 
-.orren-memory-editor-bar {
+.orren-ui .orren-memory-editor-bar {
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -5723,13 +5723,13 @@
   background: var(--orren-bg, #f9fafb);
 }
 
-.orren-memory-file-label {
+.orren-ui .orren-memory-file-label {
   font-size: 12px;
   font-weight: 500;
   font-family: ui-monospace, SFMono-Regular, monospace;
 }
 
-.orren-memory-textarea {
+.orren-ui .orren-memory-textarea {
   flex: 1;
   width: 100%;
   border: none;
@@ -5743,7 +5743,7 @@
   outline: none;
 }
 
-.orren-memory-empty {
+.orren-ui .orren-memory-empty {
   padding: 20px;
   font-size: 12px;
   color: var(--orren-muted, #6b7280);

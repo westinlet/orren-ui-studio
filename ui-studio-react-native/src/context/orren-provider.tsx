@@ -20,6 +20,7 @@ import {
 } from "../theme";
 import type {
   OrrenAgentInfo,
+  OrrenCustomContext,
   OrrenDeepPartialConfig,
   OrrenEmbedConfig,
   OrrenFeedbackRating,
@@ -327,6 +328,14 @@ export interface OrrenProviderProps extends OrrenNativeClientOptions {
   designPreview?: boolean;
   onSessionChange?: (session: OrrenSession | null) => void;
   onError?: (error: Error) => void;
+  /** Optional reactive client UI context sent on each turn when `config.behavior.allowClientContext !== false`. */
+  clientContext?: OrrenCustomContext | null;
+  /** Optional lazy callback returning per-turn client UI context right before sending/queuing/steering. */
+  getTurnContext?: () =>
+    | OrrenCustomContext
+    | null
+    | undefined
+    | Promise<OrrenCustomContext | null | undefined>;
   children: React.ReactNode;
 }
 
@@ -340,6 +349,8 @@ export function OrrenProvider({
   designPreview = false,
   onSessionChange,
   onError,
+  clientContext,
+  getTurnContext,
   children,
   ...clientOpts
 }: OrrenProviderProps) {
@@ -733,6 +744,27 @@ export function OrrenProvider({
     [activeSessionId]
   );
 
+  const clientContextRef = useRef(clientContext);
+  clientContextRef.current = clientContext;
+  const getTurnContextRef = useRef(getTurnContext);
+  getTurnContextRef.current = getTurnContext;
+
+  const resolveClientContext = useCallback(async (): Promise<
+    OrrenCustomContext | undefined
+  > => {
+    if (config.behavior.allowClientContext === false) return undefined;
+    let resolved = clientContextRef.current;
+    if (getTurnContextRef.current) {
+      try {
+        const dynamicVal = await getTurnContextRef.current();
+        if (dynamicVal !== undefined) resolved = dynamicVal;
+      } catch {
+        // Ignore callback failure
+      }
+    }
+    return resolved !== undefined && resolved !== null ? resolved : undefined;
+  }, [config.behavior.allowClientContext]);
+
   const sendMessage = useCallback(
     async (content: string, files?: OrrenPickedFile[]) => {
       const trimmed = content.trim();
@@ -834,6 +866,7 @@ export function OrrenProvider({
         };
         const waitMode = config.behavior.streamingMode === "wait";
 
+        const resolvedClientContext = await resolveClientContext();
         await client.sendMessageStream(
           sid,
           trimmed,
@@ -841,6 +874,9 @@ export function OrrenProvider({
           {
             fileIds,
             agentId: selectedAgentId ?? undefined,
+            ...(resolvedClientContext !== undefined
+              ? { clientContext: resolvedClientContext }
+              : {}),
             signal: controller.signal,
           }
         );
@@ -875,12 +911,17 @@ export function OrrenProvider({
     async (content: string) => {
       if (!activeSessionId || !content.trim()) return;
       try {
-        await client.steerSession(activeSessionId, content.trim());
+        const resolvedClientContext = await resolveClientContext();
+        await client.steerSession(activeSessionId, content.trim(), {
+          ...(resolvedClientContext !== undefined
+            ? { clientContext: resolvedClientContext }
+            : {}),
+        });
       } catch (err) {
         reportError(err);
       }
     },
-    [activeSessionId, client, reportError]
+    [activeSessionId, client, reportError, resolveClientContext]
   );
 
   const cancelRun = useCallback(async () => {
@@ -909,10 +950,16 @@ export function OrrenProvider({
             fileIds.push(up._id);
           }
         }
+        const resolvedClientContext = await resolveClientContext();
         const res = await client.enqueueMessage(
           activeSessionId,
           content.trim(),
-          fileIds
+          fileIds,
+          {
+            ...(resolvedClientContext !== undefined
+              ? { clientContext: resolvedClientContext }
+              : {}),
+          }
         );
         setQueue(res.queue);
       } catch (err) {

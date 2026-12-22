@@ -2,6 +2,7 @@ import { createNativeAttestationProvider } from "../attestation/native-attestati
 import type {
   OrrenAgentInfo,
   OrrenAttestationProvider,
+  OrrenCustomContext,
   OrrenFeedbackRating,
   OrrenFeedbackRecord,
   OrrenMessageQueueState,
@@ -27,7 +28,7 @@ export interface OrrenClientTokenResult {
 }
 
 export interface OrrenNativeClientOptions {
-  /** Base URL of the Orren Agent Gateway (e.g. https://gateway.orren.sh). Omit when using proxyUrl. */
+  /** Base URL of the Orren Agent Gateway (e.g. https://gateway.orren.so). Omit when using proxyUrl. */
   gatewayUrl?: string;
   /** Optional customer backend proxy base URL (e.g. https://api.myapp.com/orren). */
   proxyUrl?: string;
@@ -722,7 +723,12 @@ export class OrrenNativeClient {
     sessionId: string,
     content: string,
     onEvent: (event: OrrenStreamEvent) => void,
-    options?: { fileIds?: string[]; agentId?: string; signal?: AbortSignal }
+    options?: {
+      fileIds?: string[];
+      agentId?: string;
+      clientContext?: OrrenCustomContext | null;
+      signal?: AbortSignal;
+    }
   ): Promise<void> {
     await this.streamSse(
       "POST",
@@ -734,6 +740,10 @@ export class OrrenNativeClient {
           ? { fileIds: options.fileIds }
           : {}),
         ...(options?.agentId ? { agentId: options.agentId } : {}),
+        ...(options?.clientContext !== undefined &&
+        options.clientContext !== null
+          ? { clientContext: options.clientContext }
+          : {}),
       },
       onEvent,
       options?.signal
@@ -755,11 +765,21 @@ export class OrrenNativeClient {
     );
   }
 
-  public async steerSession(sessionId: string, content: string): Promise<void> {
+  public async steerSession(
+    sessionId: string,
+    content: string,
+    options?: { clientContext?: OrrenCustomContext | null }
+  ): Promise<void> {
     await this.requestJson(
       "POST",
       `/sessions/${encodeURIComponent(sessionId)}/steer`,
-      { content }
+      {
+        content,
+        ...(options?.clientContext !== undefined &&
+        options.clientContext !== null
+          ? { clientContext: options.clientContext }
+          : {}),
+      }
     );
   }
 
@@ -774,7 +794,8 @@ export class OrrenNativeClient {
   public async enqueueMessage(
     sessionId: string,
     content: string,
-    fileIds?: string[]
+    fileIds?: string[],
+    options?: { clientContext?: OrrenCustomContext | null }
   ): Promise<{ queue: OrrenMessageQueueState; item: OrrenQueuedMessage }> {
     return this.requestJson(
       "POST",
@@ -782,6 +803,10 @@ export class OrrenNativeClient {
       {
         content,
         ...(fileIds && fileIds.length > 0 ? { fileIds } : {}),
+        ...(options?.clientContext !== undefined &&
+        options.clientContext !== null
+          ? { clientContext: options.clientContext }
+          : {}),
       }
     );
   }

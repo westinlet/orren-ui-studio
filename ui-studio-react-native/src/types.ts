@@ -52,6 +52,9 @@ export function isSafeMcpConnectUrl(rawUrl: string): boolean {
     if (parsed.protocol !== "https:" && parsed.protocol !== "http:") {
       return false;
     }
+    if (parsed.username || parsed.password) {
+      return false;
+    }
     return parsed.pathname.startsWith("/api/mcp-oauth/");
   } catch {
     return false;
@@ -121,6 +124,8 @@ export interface OrrenLayoutConfig {
   showPoweredBy: boolean;
 }
 
+export type OrrenCustomContext = string | Record<string, unknown>;
+
 export interface OrrenBehaviorConfig {
   reasoningDisplay: OrrenReasoningDisplay;
   toolCallsDisplay: OrrenToolCallsDisplay;
@@ -143,6 +148,7 @@ export interface OrrenBehaviorConfig {
   allowSessionFeedback?: boolean;
   allowMemoryManagement?: boolean;
   allowMessageCopy?: boolean;
+  allowClientContext?: boolean;
 }
 
 export function resolveOrrenMidRunConfig(

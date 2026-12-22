@@ -88,12 +88,12 @@ export function OrrenChatPanel({
         <div className="orren-powered-by">
           <span>Powered by</span>
           <a
-            href="https://orren.sh"
+            href="https://orren.so"
             target="_blank"
             rel="noopener noreferrer"
             className="orren-powered-by-link"
           >
-            Orren.sh
+            Orren
           </a>
         </div>
       )}
