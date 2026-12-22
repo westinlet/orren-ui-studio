@@ -1,0 +1,25 @@
+{
+  "expo": {
+    "name": "Summit Supply Support",
+    "slug": "summit-supply-ui-studio",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "userInterfaceStyle": "light",
+    "ios": {
+      "supportsTablet": true,
+      "bundleIdentifier": "com.summitsupply.orren.uistudio"
+    },
+    "android": {
+      "package": "com.summitsupply.orren.uistudio",
+      "softwareKeyboardLayoutMode": "resize"
+    },
+    "plugins": [
+      [
+        "@westinlet/orren-ui-studio-react-native",
+        {
+          "iosAppAttestEnvironment": "development"
+        }
+      ]
+    ]
+  }
+}

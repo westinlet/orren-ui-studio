@@ -1,0 +1,17 @@
+{
+  "expo": {
+    "name": "Summit Custom REST",
+    "slug": "summit-supply-custom-rest",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "userInterfaceStyle": "dark",
+    "ios": {
+      "supportsTablet": true,
+      "bundleIdentifier": "com.summitsupply.orren.customrest"
+    },
+    "android": {
+      "package": "com.summitsupply.orren.customrest",
+      "softwareKeyboardLayoutMode": "resize"
+    }
+  }
+}

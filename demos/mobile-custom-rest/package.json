@@ -1,0 +1,23 @@
+{
+  "name": "summit-supply-mobile-custom-rest",
+  "version": "0.1.0",
+  "private": true,
+  "main": "index.ts",
+  "description": "100% custom React Native chat UI powered by Orren's raw REST/SSE API via your Next.js backend (zero UI Studio SDK).",
+  "scripts": {
+    "start": "expo start",
+    "ios": "expo start --ios",
+    "android": "expo start --android",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "expo": "~58.1.4",
+    "expo-status-bar": "~58.0.6",
+    "react": "19.3.0",
+    "react-native": "0.88.2"
+  },
+  "devDependencies": {
+    "@types/react": "~19.3.0",
+    "typescript": "^5.8.3"
+  }
+}

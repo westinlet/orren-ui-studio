@@ -1,0 +1,10 @@
+node_modules/
+.expo/
+pnpm-lock.yaml
+.env
+.env.local
+ios/
+android/
+dist/
+*.log
+.DS_Store

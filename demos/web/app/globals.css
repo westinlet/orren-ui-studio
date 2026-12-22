@@ -1,0 +1,70 @@
+@import "tailwindcss";
+@import "@westinlet/orren-ui-studio/styles.css";
+
+:root {
+  --summit-bg: #f6f4ef;
+  --summit-surface: #ffffff;
+  --summit-ink: #13211b;
+  --summit-muted: #55665d;
+  --summit-pine: #143d2b;
+  --summit-pine-hover: #0f2f21;
+  --summit-amber: #d97706;
+  --summit-border: #e3dfd5;
+}
+
+body {
+  background: var(--summit-bg);
+  color: var(--summit-ink);
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, Roboto,
+    sans-serif;
+  -webkit-font-smoothing: antialiased;
+}
+
+/* White-label theme presets showcased on /white-label */
+.summit-theme-pine .orren-ui {
+  --orren-bg: #fcfbf8;
+  --orren-surface: #f4f1ea;
+  --orren-border: #dfd9cc;
+  --orren-primary: #143d2b;
+  --orren-primary-fg: #ffffff;
+  --orren-text: #13211b;
+  --orren-muted: #5a6b62;
+  --orren-user-bg: #143d2b;
+  --orren-user-fg: #ffffff;
+  --orren-agent-bg: #ffffff;
+  --orren-agent-fg: #13211b;
+  --orren-tool-bg: #ede9df;
+  --orren-radius: 14px;
+}
+
+.summit-theme-alpine-dark .orren-ui {
+  --orren-bg: #0f1714;
+  --orren-surface: #16221d;
+  --orren-border: #263830;
+  --orren-primary: #f59e0b;
+  --orren-primary-fg: #131c18;
+  --orren-text: #eef4f0;
+  --orren-muted: #93a89e;
+  --orren-user-bg: #d97706;
+  --orren-user-fg: #ffffff;
+  --orren-agent-bg: #1a2923;
+  --orren-agent-fg: #eef4f0;
+  --orren-tool-bg: #13201b;
+  --orren-radius: 14px;
+}
+
+.summit-theme-trail-amber .orren-ui {
+  --orren-bg: #fffdf9;
+  --orren-surface: #fef7eb;
+  --orren-border: #f0dfc4;
+  --orren-primary: #b45309;
+  --orren-primary-fg: #ffffff;
+  --orren-text: #271c10;
+  --orren-muted: #786048;
+  --orren-user-bg: #b45309;
+  --orren-user-fg: #ffffff;
+  --orren-agent-bg: #ffffff;
+  --orren-agent-fg: #271c10;
+  --orren-tool-bg: #faeedc;
+  --orren-radius: 10px;
+}

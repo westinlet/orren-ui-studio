@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="800" height="520" viewBox="0 0 800 520">
+  <rect width="800" height="520" fill="#efe9dc" />
+  <rect x="110" y="90" width="580" height="340" rx="14" fill="#c69760" stroke="#7c562c" stroke-width="6" />
+  <line x1="110" y1="210" x2="690" y2="210" stroke="#9d703b" stroke-width="5" />
+  <line x1="110" y1="310" x2="690" y2="310" stroke="#9d703b" stroke-width="5" />
+  <path d="M520 90 L570 175 L540 200 L605 260 L690 230 L690 90 Z" fill="#8b3a24" opacity="0.88" />
+  <path d="M525 94 L568 175 L544 198 L602 254" fill="none" stroke="#3c150c" stroke-width="6" stroke-linecap="round" />
+  <rect x="155" y="130" width="275" height="125" rx="8" fill="#ffffff" stroke="#143d2b" stroke-width="3" />
+  <text x="175" y="168" font-family="sans-serif" font-size="22" font-weight="700" fill="#143d2b">SUMMIT SUPPLY</text>
+  <text x="175" y="198" font-family="monospace" font-size="16" fill="#334139">ORDER: SS-2026-4812</text>
+  <text x="175" y="224" font-family="monospace" font-size="14" fill="#55665d">SKU: SM-TENT-4S (QTY 4)</text>
+  <text x="175" y="244" font-family="monospace" font-size="13" fill="#b45309">DENVER WEST HUB -> APEX FIELD OPS</text>
+  <rect x="155" y="340" width="320" height="50" rx="8" fill="#143d2b" />
+  <text x="175" y="371" font-family="sans-serif" font-size="16" font-weight="600" fill="#ffffff">CORNER CRUSH DAMAGE — PHOTO #1</text>
+</svg>
