@@ -9,6 +9,7 @@ import {
   parseMcpConnectToolResult,
   type OrrenStep,
 } from "../../types";
+import { syncTranscriptScroll, type TranscriptPosition } from "../../lib/transcript-scroll";
 import { cn, formatTokens } from "../../lib/utils";
 import {
   OrrenMessageItem,
@@ -255,15 +256,28 @@ function MessageScroller({
 }: React.PropsWithChildren<{ className?: string; loading: boolean }>) {
   const viewportRef = useRef<HTMLDivElement>(null);
   const contentRef = useRef<HTMLDivElement>(null);
-  const following = useRef(true);
+  const position = useRef<TranscriptPosition | null>(null);
+  const userInput = useRef(false);
   const [showJump, setShowJump] = useState(false);
 
-  function jumpToLatest() {
+  // A real scroll can coincide with a resize in the same frame.
+  function markScrollInput() {
+    userInput.current = true;
+  }
+
+  function syncPosition() {
     const viewport = viewportRef.current;
-    if (!viewport) return;
-    following.current = true;
-    setShowJump(false);
-    viewport.scrollTop = viewport.scrollHeight;
+    if (!viewport?.clientHeight) return;
+    const previous = position.current;
+    const next = syncTranscriptScroll(viewport, previous, userInput.current);
+    userInput.current = false;
+    position.current = next;
+    if (previous?.following !== next.following) setShowJump(!next.following);
+  }
+
+  function jumpToLatest() {
+    position.current = null;
+    syncPosition();
   }
 
   useLayoutEffect(() => {
@@ -272,17 +286,6 @@ function MessageScroller({
     if (!viewport || !content || loading) return;
 
     // Observe layout, not tokens. This also covers images, tools, and composer growth.
-    function syncPosition() {
-      if (!viewport || viewport.clientHeight === 0) return;
-      const end = Math.max(0, viewport.scrollHeight - viewport.clientHeight);
-      if (following.current) {
-        if (viewport.scrollTop !== end) viewport.scrollTop = end;
-      } else {
-        following.current = end - viewport.scrollTop <= 1;
-        setShowJump(!following.current);
-      }
-    }
-
     syncPosition();
     if (typeof ResizeObserver === "undefined") return;
     const observer = new ResizeObserver(syncPosition);
@@ -299,20 +302,24 @@ function MessageScroller({
         data-slot="message-scroller-viewport"
         role="region"
         aria-label="Conversation"
-        onClickCapture={(event) => {
-          // Opening a long trace should keep its trigger in view.
-          if (event.target instanceof Element && event.target.closest('button[aria-expanded="false"]')) {
-            following.current = false;
+        tabIndex={0}
+        onWheel={(event) => {
+          userInput.current = event.deltaY < 0;
+        }}
+        onTouchMove={markScrollInput}
+        onPointerDown={(event) => {
+          if (event.target === event.currentTarget) markScrollInput();
+        }}
+        onKeyDown={(event) => {
+          if (event.target !== event.currentTarget) return;
+          if (event.key === "End" && !event.shiftKey) {
+            event.preventDefault();
+            jumpToLatest();
+          } else if (["ArrowUp", "PageUp", "Home"].includes(event.key) || (event.shiftKey && event.key === " ")) {
+            markScrollInput();
           }
         }}
-        tabIndex={0}
-        onScroll={({ currentTarget }) => {
-          const { scrollHeight, scrollTop, clientHeight } = currentTarget;
-          const atEnd = scrollHeight - scrollTop - clientHeight <= 8;
-          if (following.current === atEnd) return;
-          following.current = atEnd;
-          setShowJump(!atEnd);
-        }}
+        onScroll={loading ? undefined : syncPosition}
       >
         <div ref={contentRef} className="orren-scroller-content" data-slot="message-scroller-content">
           {children}
