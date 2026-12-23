@@ -258,38 +258,60 @@ function MessageScroller({
   const viewportRef = useRef<HTMLDivElement>(null);
   const contentRef = useRef<HTMLDivElement>(null);
   const position = useRef<TranscriptPosition | null>(null);
-  const userInput = useRef(false);
+  const scrollInputUntil = useRef(0);
   const [showJump, setShowJump] = useState(false);
 
-  // A real scroll can coincide with a resize in the same frame.
+  // An async wheel or keyboard scroll can arrive several frames after input.
+  // A resize or a queued event from our own scroll must not consume the gesture.
   function markScrollInput() {
-    userInput.current = true;
+    scrollInputUntil.current = performance.now() + 400;
   }
 
-  function syncPosition() {
+  function handleWheel(event: React.WheelEvent<HTMLDivElement>) {
+    if (!event.deltaY || event.ctrlKey || event.defaultPrevented) return;
+    const viewport = event.currentTarget;
+    // Leave scrollable code blocks and tool output in control of their own wheel.
+    for (let node = event.target as Element | null; node && node !== viewport; node = node.parentElement) {
+      if (node.scrollHeight <= node.clientHeight || !/auto|scroll/.test(getComputedStyle(node).overflowY)) continue;
+      if (event.deltaY < 0 ? node.scrollTop > 0 : node.scrollTop + node.clientHeight < node.scrollHeight) return;
+    }
+    if (event.deltaY < 0) markScrollInput();
+    else scrollInputUntil.current = 0;
+    // Only pixel deltas are comparable to the measured distance to the bottom.
+    syncPosition(event.deltaMode === 0 ? event.deltaY : Math.sign(event.deltaY));
+  }
+
+  // Negative deltas also signal an upward keyboard scroll before it moves.
+  function syncPosition(scrollDelta = 0) {
     const viewport = viewportRef.current;
     if (!viewport?.clientHeight) return;
     const previous = position.current;
-    const next = syncTranscriptScroll(viewport, previous, userInput.current);
-    userInput.current = false;
+    const next = syncTranscriptScroll(
+      viewport, previous, performance.now() < scrollInputUntil.current, scrollDelta
+    );
     position.current = next;
     if (previous?.following !== next.following) setShowJump(!next.following);
   }
 
   function jumpToLatest() {
+    scrollInputUntil.current = 0;
     position.current = null;
     syncPosition();
   }
+
+  // Pin optimistic sends and streamed updates before paint. The observer also
+  // handles asynchronous layout changes, e.g. images, tools and composer growth.
+  useLayoutEffect(() => {
+    if (!loading) syncPosition();
+  }, [children, loading]);
 
   useLayoutEffect(() => {
     const viewport = viewportRef.current;
     const content = contentRef.current;
     if (!viewport || !content || loading) return;
 
-    // Observe layout, not tokens. This also covers images, tools, and composer growth.
-    syncPosition();
     if (typeof ResizeObserver === "undefined") return;
-    const observer = new ResizeObserver(syncPosition);
+    const observer = new ResizeObserver(() => syncPosition());
     observer.observe(content);
     observer.observe(viewport);
     return () => observer.disconnect();
@@ -304,10 +326,11 @@ function MessageScroller({
         role="region"
         aria-label="Conversation"
         tabIndex={0}
-        onWheel={(event) => {
-          userInput.current = event.deltaY < 0;
-        }}
+        onWheel={handleWheel}
         onTouchMove={markScrollInput}
+        onPointerMove={(event) => {
+          if (event.buttons) markScrollInput();
+        }}
         onPointerDown={(event) => {
           if (event.target === event.currentTarget) markScrollInput();
         }}
@@ -318,9 +341,10 @@ function MessageScroller({
             jumpToLatest();
           } else if (["ArrowUp", "PageUp", "Home"].includes(event.key) || (event.shiftKey && event.key === " ")) {
             markScrollInput();
+            syncPosition(-1);
           }
         }}
-        onScroll={loading ? undefined : syncPosition}
+        onScroll={loading ? undefined : () => syncPosition()}
       >
         <div ref={contentRef} className="orren-scroller-content" data-slot="message-scroller-content">
           {children}
