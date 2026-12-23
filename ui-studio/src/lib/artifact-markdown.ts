@@ -73,7 +73,7 @@ function createTurndown(): TurndownService {
     replacement: (_content, node) => {
       const el = node as HTMLElement;
       const id = el.getAttribute("data-orren-artifact-id");
-      const alt = (el.getAttribute("alt") || "").replace(/[\[\]]/g, "");
+      const alt = (el.getAttribute("alt") || "").replace(/[[\]]/g, "");
       return `![${alt}](orren-artifact://${id})`;
     },
   });
