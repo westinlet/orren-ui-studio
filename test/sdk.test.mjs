@@ -163,3 +163,33 @@ test("Both packages ship LICENSE and use canonical orren.so domain", () => {
     assert.equal(pkg.publishConfig?.access, "public");
   }
 });
+
+test("subscribeDatabaseStream and subscribeArtifactStream resolve cleanly on AbortError", async () => {
+  const { OrrenClient } = await import(path.join(webDir, "dist", "index.mjs"));
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async (_url, init) => {
+    const err = new Error("The operation was aborted.");
+    err.name = "AbortError";
+    if (init?.signal?.aborted) throw err;
+    return await new Promise((_resolve, reject) => {
+      init?.signal?.addEventListener("abort", () => reject(err), { once: true });
+    });
+  };
+  try {
+    const client = new OrrenClient({
+      baseUrl: "https://gateway.orren.so",
+      token: "orren_emb_test",
+    });
+    const ac1 = new AbortController();
+    const p1 = client.subscribeDatabaseStream("db_1", () => {}, ac1.signal);
+    ac1.abort();
+    await p1;
+
+    const ac2 = new AbortController();
+    const p2 = client.subscribeArtifactStream("art_1", () => {}, ac2.signal);
+    ac2.abort();
+    await p2;
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});

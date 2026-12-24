@@ -480,11 +480,13 @@ export function OrrenDatabasePanel({
 
   useEffect(() => {
     const ac = new AbortController();
-    void client.subscribeDatabaseStream(
-      databaseId,
-      () => setLiveTick((n) => n + 1),
-      ac.signal
-    );
+    void client
+      .subscribeDatabaseStream(
+        databaseId,
+        () => setLiveTick((n) => n + 1),
+        ac.signal
+      )
+      .catch(() => {});
     return () => ac.abort();
   }, [client, databaseId]);
 

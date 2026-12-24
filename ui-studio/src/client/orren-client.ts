@@ -2043,16 +2043,22 @@ export class OrrenRestClient {
    * Subscribe to live Server-Sent Events for an Artifact (`artifact_updated`,
    * `comment_updated`, `presence_updated`, `share_updated`).
    */
-  async subscribeArtifactStream(
-    artifactId: string,
-    onEvent: (event: Record<string, unknown>) => void,
+  private async readSseJsonStream(
+    url: string,
+    onParsed: (parsed: Record<string, unknown>) => void,
     signal?: AbortSignal
   ): Promise<void> {
+    if (signal?.aborted) return;
     const headers = await this.buildHeaders({ Accept: "text/event-stream" });
-    const res = await fetch(
-      `${this.getBaseUrl()}/artifacts/${encodeURIComponent(artifactId)}/stream${this.artifactUserQuery()}`,
-      { method: "GET", headers, signal }
-    );
+    let res: Response;
+    try {
+      res = await fetch(url, { method: "GET", headers, signal });
+    } catch (err) {
+      if (signal?.aborted || (err instanceof Error && err.name === "AbortError")) {
+        return;
+      }
+      throw err;
+    }
     if (!res.ok || !res.body) return;
     const reader = res.body.getReader();
     const decoder = new TextDecoder();
@@ -2067,21 +2073,37 @@ export class OrrenRestClient {
           const chunk = buffer.slice(0, sepIdx);
           buffer = buffer.slice(sepIdx + 2);
           for (const line of chunk.split("\n")) {
-            if (line.startsWith("data:")) {
-              const raw = line.slice(5).trim();
-              if (!raw) continue;
-              try {
-                onEvent(JSON.parse(raw) as Record<string, unknown>);
-              } catch {
-                // ignore malformed SSE chunk
-              }
+            if (!line.startsWith("data:")) continue;
+            const raw = line.slice(5).trim();
+            if (!raw) continue;
+            try {
+              onParsed(JSON.parse(raw) as Record<string, unknown>);
+            } catch {
+              // ignore malformed SSE chunk
             }
           }
         }
       }
+    } catch (err) {
+      if (signal?.aborted || (err instanceof Error && err.name === "AbortError")) {
+        return;
+      }
+      throw err;
     } finally {
       reader.releaseLock();
     }
+  }
+
+  async subscribeArtifactStream(
+    artifactId: string,
+    onEvent: (event: Record<string, unknown>) => void,
+    signal?: AbortSignal
+  ): Promise<void> {
+    await this.readSseJsonStream(
+      `${this.getBaseUrl()}/artifacts/${encodeURIComponent(artifactId)}/stream${this.artifactUserQuery()}`,
+      onEvent,
+      signal
+    );
   }
 
   // ---------------------------------------------------------------------------
@@ -2244,42 +2266,14 @@ export class OrrenRestClient {
     onEvent: (event: import("../types").OrrenDatabaseEvent) => void,
     signal?: AbortSignal
   ): Promise<void> {
-    const headers = await this.buildHeaders({ Accept: "text/event-stream" });
-    const res = await fetch(
+    await this.readSseJsonStream(
       `${this.getBaseUrl()}/databases/${encodeURIComponent(databaseId)}/stream`,
-      { method: "GET", headers, signal }
-    );
-    if (!res.ok || !res.body) return;
-    const reader = res.body.getReader();
-    const decoder = new TextDecoder();
-    let buffer = "";
-    try {
-      while (true) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        buffer += decoder.decode(value, { stream: true });
-        let sepIdx: number;
-        while ((sepIdx = buffer.indexOf("\n\n")) !== -1) {
-          const chunk = buffer.slice(0, sepIdx);
-          buffer = buffer.slice(sepIdx + 2);
-          for (const line of chunk.split("\n")) {
-            if (line.startsWith("data:")) {
-              const raw = line.slice(5).trim();
-              if (!raw) continue;
-              try {
-                const parsed = JSON.parse(raw) as import("../types").OrrenDatabaseEvent;
-                if (parsed && typeof parsed.type === "string") {
-                  onEvent(parsed);
-                }
-              } catch {
-                // ignore malformed SSE chunk
-              }
-            }
-          }
+      (parsed) => {
+        if (parsed && typeof parsed.type === "string") {
+          onEvent(parsed as unknown as import("../types").OrrenDatabaseEvent);
         }
-      }
-    } finally {
-      reader.releaseLock();
-    }
+      },
+      signal
+    );
   }
 }
