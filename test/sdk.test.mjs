@@ -165,7 +165,7 @@ test("Both packages ship LICENSE and use canonical orren.so domain", () => {
 });
 
 test("subscribeDatabaseStream and subscribeArtifactStream resolve cleanly on AbortError", async () => {
-  const { OrrenClient } = await import(path.join(webDir, "dist", "index.mjs"));
+  const { OrrenRestClient } = await import(path.join(webDir, "dist", "index.mjs"));
   const originalFetch = globalThis.fetch;
   globalThis.fetch = async (_url, init) => {
     const err = new Error("The operation was aborted.");
@@ -176,7 +176,7 @@ test("subscribeDatabaseStream and subscribeArtifactStream resolve cleanly on Abo
     });
   };
   try {
-    const client = new OrrenClient({
+    const client = new OrrenRestClient({
       baseUrl: "https://gateway.orren.so",
       token: "orren_emb_test",
     });
