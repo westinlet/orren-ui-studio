@@ -1,0 +1,60 @@
+{
+  "name": "@westinlet/orren-core",
+  "version": "0.1.0",
+  "type": "commonjs",
+  "description": "Platform-agnostic core protocol types, SSE/WS frame parsers, URL safety validators, headless state reducers, and tool-call formatters for Orren SDKs.",
+  "license": "MIT",
+  "author": "Orren (https://orren.so)",
+  "keywords": [
+    "orren",
+    "ai",
+    "agents",
+    "sdk",
+    "core",
+    "sse",
+    "mcp",
+    "protocol"
+  ],
+  "engines": {
+    "node": ">=18"
+  },
+  "sideEffects": false,
+  "main": "./dist/index.cjs",
+  "module": "./dist/index.mjs",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "import": {
+        "types": "./dist/index.d.mts",
+        "default": "./dist/index.mjs"
+      },
+      "require": {
+        "types": "./dist/index.d.ts",
+        "default": "./dist/index.cjs"
+      }
+    }
+  },
+  "files": [
+    "dist",
+    "LICENSE",
+    "README.md"
+  ],
+  "scripts": {
+    "clean": "node -e \"require('fs').rmSync('dist', { recursive: true, force: true })\"",
+    "build": "pnpm run clean && esbuild src/index.ts --bundle --format=esm --target=es2020 --outfile=dist/index.mjs && esbuild src/index.ts --bundle --format=cjs --target=es2020 --outfile=dist/index.cjs && tsc -p tsconfig.json --emitDeclarationOnly && node -e \"require('fs').writeFileSync('dist/index.d.mts', 'export * from \\\"./index.js\\\";\\n')\"",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "prepublishOnly": "pnpm run typecheck && pnpm run build"
+  },
+  "homepage": "https://github.com/westinlet/orren-ui-studio/tree/main/core",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/westinlet/orren-ui-studio.git",
+    "directory": "core"
+  },
+  "bugs": {
+    "url": "https://github.com/westinlet/orren-ui-studio/issues"
+  },
+  "publishConfig": {
+    "access": "public"
+  }
+}

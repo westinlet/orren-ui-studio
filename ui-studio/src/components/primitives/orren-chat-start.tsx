@@ -28,6 +28,190 @@ function Portrait({ src }: { src?: string }) {
   </span>;
 }
 
+interface DraftAttachmentsListProps {
+  files: File[];
+  draftGalleryImages: OrrenGalleryImage[];
+  showThumbs: boolean;
+  onOpenGallery: (images: OrrenGalleryImage[], index: number) => void;
+  onRemoveFile: (index: number) => void;
+}
+
+function DraftAttachmentsList({
+  files,
+  draftGalleryImages,
+  showThumbs,
+  onOpenGallery,
+  onRemoveFile,
+}: DraftAttachmentsListProps) {
+  return (
+    <div className="orren-start-files">
+      {files.map((f, i) => {
+        const isImg = isImageAttachment({ filename: f.name, mimeType: f.type });
+        const imgIdx = isImg
+          ? files
+              .slice(0, i + 1)
+              .filter((x) =>
+                isImageAttachment({ filename: x.name, mimeType: x.type })
+              ).length - 1
+          : -1;
+        if (showThumbs && isImg && imgIdx >= 0) {
+          const img = draftGalleryImages[imgIdx];
+          if (img) {
+            return (
+              <OrrenImageAttachmentThumb
+                key={i}
+                image={img}
+                size="sm"
+                onOpen={() => onOpenGallery(draftGalleryImages, imgIdx)}
+                onRemove={() => onRemoveFile(i)}
+              />
+            );
+          }
+        }
+        if (isImg && imgIdx >= 0) {
+          return (
+            <span key={i} className="orren-attachment-chip">
+              <button
+                type="button"
+                className="orren-attachment-chip-trigger"
+                onClick={() => onOpenGallery(draftGalleryImages, imgIdx)}
+                title={"View " + f.name}
+              >
+                <ImageIcon size={11} />
+                <span className="orren-truncate">{f.name}</span>
+              </button>
+              <button
+                type="button"
+                className="orren-attachment-remove"
+                onClick={() => onRemoveFile(i)}
+                aria-label={"Remove " + f.name}
+              >
+                <X size={11} />
+              </button>
+            </span>
+          );
+        }
+        return (
+          <button
+            type="button"
+            key={i}
+            onClick={() => onRemoveFile(i)}
+            aria-label={"Remove " + f.name}
+          >
+            <span className="orren-truncate">{f.name}</span>
+            <X size={13} />
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
+interface AgentPickerDialogProps {
+  dialogRef: React.RefObject<HTMLDialogElement | null>;
+  searchRef: React.RefObject<HTMLInputElement | null>;
+  query: string;
+  matching: OrrenAgentInfo[];
+  selectedAgentId?: string | null;
+  showAvatars: boolean;
+  onChangeQuery: (value: string) => void;
+  onClose: () => void;
+  onPick: (agent: OrrenAgentInfo) => void;
+}
+
+function AgentPickerDialog({
+  dialogRef,
+  searchRef,
+  query,
+  matching,
+  selectedAgentId,
+  showAvatars,
+  onChangeQuery,
+  onClose,
+  onPick,
+}: AgentPickerDialogProps) {
+  return (
+    <dialog className="orren-start-picker" ref={dialogRef} aria-label="Choose an agent">
+      <div className="orren-start-actions">
+        <strong>Choose an agent</strong>
+        <button type="button" className="orren-icon-btn" aria-label="Close" onClick={onClose}>
+          <X size={18} />
+        </button>
+      </div>
+      <label>
+        <Search size={16} />
+        <input
+          ref={searchRef}
+          type="search"
+          placeholder="Search agents"
+          value={query}
+          onChange={(e) => onChangeQuery(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === "Enter" && !e.nativeEvent.isComposing && matching[0]) {
+              e.preventDefault();
+              onPick(matching[0]);
+            }
+          }}
+        />
+      </label>
+      {matching.map((a) => (
+        <button type="button" key={a._id} className="orren-start-option" onClick={() => onPick(a)}>
+          {showAvatars && <Portrait src={a.avatarUrl} />}
+          <span>
+            {a.name}
+            <small>{a.description || a.model}</small>
+          </span>
+          {a._id === selectedAgentId && <Check size={16} />}
+        </button>
+      ))}
+      {!matching.length && <p>No matching agents.</p>}
+    </dialog>
+  );
+}
+
+function useDraftGalleryImages(files: File[]): OrrenGalleryImage[] {
+  const draftImageUrls = useMemo(() => {
+    const map = new Map<File, string>();
+    if (typeof URL === "undefined") return map;
+    for (const f of files) {
+      if (isImageAttachment({ filename: f.name, mimeType: f.type })) {
+        try {
+          map.set(f, URL.createObjectURL(f));
+        } catch {
+          // ignore
+        }
+      }
+    }
+    return map;
+  }, [files]);
+
+  useEffect(() => {
+    return () => {
+      for (const url of draftImageUrls.values()) {
+        try {
+          URL.revokeObjectURL(url);
+        } catch {
+          // ignore
+        }
+      }
+    };
+  }, [draftImageUrls]);
+
+  return useMemo(
+    () =>
+      files
+        .filter((f) => isImageAttachment({ filename: f.name, mimeType: f.type }))
+        .map((f, idx) => ({
+          fileId: `draft_${idx}_${f.name}`,
+          filename: f.name,
+          mimeType: f.type || "image/png",
+          sizeBytes: f.size,
+          previewUrl: draftImageUrls.get(f),
+        })),
+    [draftImageUrls, files]
+  );
+}
+
 export function OrrenChatStart({ target, requirements, blocked, uploadsEnabled = true, overrides, autoFocus }: OrrenChatStartProps) {
   const { config, resolvedAgent, agents, selectedAgentId, selectAgent, sendFirstMessage,
     sessions, selectSession, error, clearError, openImageGallery } = useOrren();
@@ -50,6 +234,7 @@ export function OrrenChatStart({ target, requirements, blocked, uploadsEnabled =
   ));
   const ready = !busy && !blocked && !unsupportedFiles && !!(draft.trim() || files.length);
   const recent = sessions.filter(s => !s.archivedAt).slice(0, 3);
+  const draftGalleryImages = useDraftGalleryImages(files);
 
   useEffect(() => {
     if (!autoFocus) return;
@@ -86,47 +271,6 @@ export function OrrenChatStart({ target, requirements, blocked, uploadsEnabled =
     setFiles(next);
   }
 
-  const draftImageUrls = useMemo(() => {
-    const map = new Map<File, string>();
-    if (typeof URL === "undefined") return map;
-    for (const f of files) {
-      if (isImageAttachment({ filename: f.name, mimeType: f.type })) {
-        try {
-          map.set(f, URL.createObjectURL(f));
-        } catch {
-          // ignore
-        }
-      }
-    }
-    return map;
-  }, [files]);
-
-  useEffect(() => {
-    return () => {
-      for (const url of draftImageUrls.values()) {
-        try {
-          URL.revokeObjectURL(url);
-        } catch {
-          // ignore
-        }
-      }
-    };
-  }, [draftImageUrls]);
-
-  const draftGalleryImages: OrrenGalleryImage[] = useMemo(
-    () =>
-      files
-        .filter((f) => isImageAttachment({ filename: f.name, mimeType: f.type }))
-        .map((f, idx) => ({
-          fileId: `draft_${idx}_${f.name}`,
-          filename: f.name,
-          mimeType: f.type || "image/png",
-          sizeBytes: f.size,
-          previewUrl: draftImageUrls.get(f),
-        })),
-    [draftImageUrls, files]
-  );
-
   async function submit() {
     if (!ready) return;
     setBusy(true);
@@ -162,62 +306,15 @@ export function OrrenChatStart({ target, requirements, blocked, uploadsEnabled =
                 e.preventDefault(); void submit();
               }
             }} />
-          {files.length > 0 && (() => {
-            const showThumbs = (layout.imageAttachmentDisplay ?? "inline") === "thumbnails";
-            return (
-              <div className="orren-start-files">
-                {files.map((f, i) => {
-                  const isImg = isImageAttachment({ filename: f.name, mimeType: f.type });
-                  const imgIdx = isImg
-                    ? files
-                        .slice(0, i + 1)
-                        .filter((x) => isImageAttachment({ filename: x.name, mimeType: x.type })).length - 1
-                    : -1;
-                  if (showThumbs && isImg && imgIdx >= 0) {
-                    const img = draftGalleryImages[imgIdx];
-                    if (img) {
-                      return (
-                        <OrrenImageAttachmentThumb
-                          key={i}
-                          image={img}
-                          size="sm"
-                          onOpen={() => openImageGallery(draftGalleryImages, imgIdx)}
-                          onRemove={() => setFiles(old => old.filter((_, n) => n !== i))}
-                        />
-                      );
-                    }
-                  }
-                  if (isImg && imgIdx >= 0) {
-                    return (
-                      <span key={i} className="orren-attachment-chip">
-                        <button
-                          type="button"
-                          className="orren-attachment-chip-trigger"
-                          onClick={() => openImageGallery(draftGalleryImages, imgIdx)}
-                          title={"View " + f.name}
-                        >
-                          <ImageIcon size={11} />
-                          <span className="orren-truncate">{f.name}</span>
-                        </button>
-                        <button
-                          type="button"
-                          className="orren-attachment-remove"
-                          onClick={() => setFiles(old => old.filter((_, n) => n !== i))}
-                          aria-label={"Remove " + f.name}
-                        >
-                          <X size={11} />
-                        </button>
-                      </span>
-                    );
-                  }
-                  return (
-                    <button type="button" key={i} onClick={() => setFiles(old => old.filter((_, n) => n !== i))}
-                      aria-label={"Remove " + f.name}><span className="orren-truncate">{f.name}</span><X size={13} /></button>
-                  );
-                })}
-              </div>
-            );
-          })()}
+          {files.length > 0 && (
+            <DraftAttachmentsList
+              files={files}
+              draftGalleryImages={draftGalleryImages}
+              showThumbs={(layout.imageAttachmentDisplay ?? "inline") === "thumbnails"}
+              onOpenGallery={openImageGallery}
+              onRemoveFile={(index) => setFiles((old) => old.filter((_, n) => n !== index))}
+            />
+          )}
           <div className="orren-start-actions">
             {selectable ? <button type="button" className="orren-start-agent" data-testid="chat-agent-select"
               aria-haspopup="dialog" onClick={() => choose(null)}>
@@ -262,20 +359,17 @@ export function OrrenChatStart({ target, requirements, blocked, uploadsEnabled =
           </button>)}
         </div>}
       </div>
-      <dialog className="orren-start-picker" ref={picker} aria-label="Choose an agent">
-        <div className="orren-start-actions"><strong>Choose an agent</strong>
-          <button type="button" className="orren-icon-btn" aria-label="Close" onClick={() => picker.current?.close()}><X size={18}/></button>
-        </div>
-        <label><Search size={16}/><input ref={search} type="search" placeholder="Search agents" value={query}
-          onChange={e => setQuery(e.target.value)} onKeyDown={e => {
-            if (e.key === "Enter" && !e.nativeEvent.isComposing && matching[0]) { e.preventDefault(); void pick(matching[0]); }
-          }}/></label>
-        {matching.map(a => <button type="button" key={a._id} className="orren-start-option" onClick={() => void pick(a)}>
-          {layout.showAvatars && <Portrait src={a.avatarUrl} />}<span>{a.name}<small>{a.description || a.model}</small></span>
-          {a._id === selectedAgentId && <Check size={16}/>}
-        </button>)}
-        {!matching.length && <p>No matching agents.</p>}
-      </dialog>
+      <AgentPickerDialog
+        dialogRef={picker}
+        searchRef={search}
+        query={query}
+        matching={matching}
+        selectedAgentId={selectedAgentId}
+        showAvatars={layout.showAvatars}
+        onChangeQuery={setQuery}
+        onClose={() => picker.current?.close()}
+        onPick={(agent) => void pick(agent)}
+      />
     </section>
   );
 }

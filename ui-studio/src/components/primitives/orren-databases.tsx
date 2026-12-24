@@ -88,6 +88,172 @@ export interface OrrenDatabaseTableGridProps {
   refreshSignal?: number;
 }
 
+interface DatabaseGridToolbarProps {
+  columns: OrrenDatabaseTable["columns"];
+  searchCol: string;
+  searchText: string;
+  canInsert: boolean;
+  onChangeSearchCol: (col: string) => void;
+  onChangeSearchText: (text: string) => void;
+  onRefresh: () => void;
+  onToggleAddRow: () => void;
+}
+
+function DatabaseGridToolbar({
+  columns,
+  searchCol,
+  searchText,
+  canInsert,
+  onChangeSearchCol,
+  onChangeSearchText,
+  onRefresh,
+  onToggleAddRow,
+}: DatabaseGridToolbarProps) {
+  return (
+    <div
+      className="flex flex-wrap items-center justify-between gap-2 border-b px-3 py-2"
+      style={{ borderColor: "var(--orren-border)" }}
+    >
+      <div className="flex items-center gap-1.5">
+        <select
+          className="h-7 rounded border bg-transparent px-1.5 font-mono text-[11px]"
+          style={{ borderColor: "var(--orren-border)" }}
+          value={searchCol}
+          onChange={(e) => onChangeSearchCol(e.target.value)}
+        >
+          {columns.map((c) => (
+            <option key={c.columnId} value={c.name}>
+              {c.name}
+            </option>
+          ))}
+        </select>
+        <input
+          className="h-7 w-36 rounded border bg-transparent px-2 text-xs"
+          style={{ borderColor: "var(--orren-border)" }}
+          placeholder="Filter…"
+          value={searchText}
+          onChange={(e) => onChangeSearchText(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === "Enter") onRefresh();
+          }}
+        />
+        <button
+          type="button"
+          onClick={onRefresh}
+          className="inline-flex h-7 items-center rounded border px-2"
+          style={{ borderColor: "var(--orren-border)" }}
+        >
+          <RefreshCw className="size-3" />
+        </button>
+      </div>
+
+      {canInsert && (
+        <button
+          type="button"
+          onClick={onToggleAddRow}
+          className="inline-flex h-7 items-center gap-1 rounded border px-2 font-medium"
+          style={{ borderColor: "var(--orren-border)" }}
+        >
+          <Plus className="size-3" /> Row
+        </button>
+      )}
+    </div>
+  );
+}
+
+interface DatabaseGridTableProps {
+  table: OrrenDatabaseTable;
+  loading: boolean;
+  rows: Array<Record<string, unknown>>;
+  onDeleteRow: (rowId: string) => void;
+}
+
+function DatabaseGridTable({
+  table,
+  loading,
+  rows,
+  onDeleteRow,
+}: DatabaseGridTableProps) {
+  return (
+    <div className="min-h-0 flex-1 overflow-auto">
+      <table className="w-full border-collapse text-left text-xs">
+        <thead>
+          <tr
+            className="border-b"
+            style={{ borderColor: "var(--orren-border)" }}
+          >
+            <th className="px-2.5 py-1.5 font-mono text-[10px] opacity-60">
+              _id
+            </th>
+            {table.columns.map((col) => (
+              <th key={col.columnId} className="whitespace-nowrap px-2.5 py-1.5 font-medium">
+                {col.displayName}
+              </th>
+            ))}
+            {table.permissions?.delete && <th className="w-8" />}
+          </tr>
+        </thead>
+        <tbody>
+          {loading ? (
+            <tr>
+              <td colSpan={table.columns.length + 2} className="p-6 text-center opacity-60">
+                Loading…
+              </td>
+            </tr>
+          ) : rows.length === 0 ? (
+            <tr>
+              <td colSpan={table.columns.length + 2} className="p-6 text-center opacity-60">
+                No rows
+              </td>
+            </tr>
+          ) : (
+            rows.map((row) => {
+              const id = String(row._id);
+              return (
+                <tr
+                  key={id}
+                  className="border-b"
+                  style={{ borderColor: "var(--orren-border)" }}
+                >
+                  <td className="whitespace-nowrap px-2.5 py-1.5 font-mono text-[10px] opacity-60">
+                    {id.slice(0, 12)}…
+                  </td>
+                  {table.columns.map((col) => {
+                    const val = row[col.name];
+                    return (
+                      <td
+                        key={col.columnId}
+                        className="max-w-[200px] truncate px-2.5 py-1.5"
+                      >
+                        {val === null || val === undefined
+                          ? "—"
+                          : typeof val === "object"
+                            ? JSON.stringify(val)
+                            : String(val)}
+                      </td>
+                    );
+                  })}
+                  {table.permissions?.delete && (
+                    <td className="px-2 py-1 text-right">
+                      <button
+                        type="button"
+                        onClick={() => onDeleteRow(id)}
+                        className="opacity-60 hover:opacity-100"
+                      >
+                        <Trash2 className="size-3" />
+                      </button>
+                    </td>
+                  )}
+                </tr>
+              );
+            })
+          )}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
 export function OrrenDatabaseTableGrid({
   client,
   databaseId,
@@ -151,54 +317,16 @@ export function OrrenDatabaseTableGrid({
 
   return (
     <div className="flex h-full min-h-0 flex-col text-xs">
-      <div
-        className="flex flex-wrap items-center justify-between gap-2 border-b px-3 py-2"
-        style={{ borderColor: "var(--orren-border)" }}
-      >
-        <div className="flex items-center gap-1.5">
-          <select
-            className="h-7 rounded border bg-transparent px-1.5 font-mono text-[11px]"
-            style={{ borderColor: "var(--orren-border)" }}
-            value={searchCol}
-            onChange={(e) => setSearchCol(e.target.value)}
-          >
-            {table.columns.map((c) => (
-              <option key={c.columnId} value={c.name}>
-                {c.name}
-              </option>
-            ))}
-          </select>
-          <input
-            className="h-7 w-36 rounded border bg-transparent px-2 text-xs"
-            style={{ borderColor: "var(--orren-border)" }}
-            placeholder="Filter…"
-            value={searchText}
-            onChange={(e) => setSearchText(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === "Enter") void load(undefined);
-            }}
-          />
-          <button
-            type="button"
-            onClick={() => void load(undefined)}
-            className="inline-flex h-7 items-center rounded border px-2"
-            style={{ borderColor: "var(--orren-border)" }}
-          >
-            <RefreshCw className="size-3" />
-          </button>
-        </div>
-
-        {table.permissions?.insert && (
-          <button
-            type="button"
-            onClick={() => setAddingRow((v) => !v)}
-            className="inline-flex h-7 items-center gap-1 rounded border px-2 font-medium"
-            style={{ borderColor: "var(--orren-border)" }}
-          >
-            <Plus className="size-3" /> Row
-          </button>
-        )}
-      </div>
+      <DatabaseGridToolbar
+        columns={table.columns}
+        searchCol={searchCol}
+        searchText={searchText}
+        canInsert={Boolean(table.permissions?.insert)}
+        onChangeSearchCol={setSearchCol}
+        onChangeSearchText={setSearchText}
+        onRefresh={() => void load(undefined)}
+        onToggleAddRow={() => setAddingRow((v) => !v)}
+      />
 
       {addingRow && (
         <form
@@ -233,89 +361,14 @@ export function OrrenDatabaseTableGrid({
         <div className="px-3 py-2 text-xs text-red-500">{error}</div>
       )}
 
-      <div className="min-h-0 flex-1 overflow-auto">
-        <table className="w-full border-collapse text-left text-xs">
-          <thead>
-            <tr
-              className="border-b"
-              style={{ borderColor: "var(--orren-border)" }}
-            >
-              <th className="px-2.5 py-1.5 font-mono text-[10px] opacity-60">
-                _id
-              </th>
-              {table.columns.map((col) => (
-                <th key={col.columnId} className="whitespace-nowrap px-2.5 py-1.5 font-medium">
-                  {col.displayName}
-                </th>
-              ))}
-              {table.permissions?.delete && <th className="w-8" />}
-            </tr>
-          </thead>
-          <tbody>
-            {loading ? (
-              <tr>
-                <td colSpan={table.columns.length + 2} className="p-6 text-center opacity-60">
-                  Loading…
-                </td>
-              </tr>
-            ) : (result?.rows ?? []).length === 0 ? (
-              <tr>
-                <td colSpan={table.columns.length + 2} className="p-6 text-center opacity-60">
-                  No rows
-                </td>
-              </tr>
-            ) : (
-              (result?.rows ?? []).map((row) => {
-                const id = String(row._id);
-                return (
-                  <tr
-                    key={id}
-                    className="border-b"
-                    style={{ borderColor: "var(--orren-border)" }}
-                  >
-                    <td className="whitespace-nowrap px-2.5 py-1.5 font-mono text-[10px] opacity-60">
-                      {id.slice(0, 12)}…
-                    </td>
-                    {table.columns.map((col) => {
-                      const val = row[col.name];
-                      return (
-                        <td
-                          key={col.columnId}
-                          className="max-w-[200px] truncate px-2.5 py-1.5"
-                        >
-                          {val === null || val === undefined
-                            ? "—"
-                            : typeof val === "object"
-                              ? JSON.stringify(val)
-                              : String(val)}
-                        </td>
-                      );
-                    })}
-                    {table.permissions?.delete && (
-                      <td className="px-2 py-1 text-right">
-                        <button
-                          type="button"
-                          onClick={async () => {
-                            await client.deleteDatabaseRow(
-                              databaseId,
-                              table._id,
-                              id
-                            );
-                            await load(undefined);
-                          }}
-                          className="opacity-60 hover:opacity-100"
-                        >
-                          <Trash2 className="size-3" />
-                        </button>
-                      </td>
-                    )}
-                  </tr>
-                );
-              })
-            )}
-          </tbody>
-        </table>
-      </div>
+      <DatabaseGridTable
+        table={table}
+        loading={loading}
+        rows={result?.rows ?? []}
+        onDeleteRow={(id) => {
+          void client.deleteDatabaseRow(databaseId, table._id, id).then(() => load(undefined));
+        }}
+      />
 
       <div
         className="flex items-center justify-between border-t px-3 py-1.5 text-[11px] opacity-70"
@@ -346,6 +399,47 @@ export interface OrrenDatabasePanelProps {
   refreshSignal?: number;
   onClose?: () => void;
   className?: string;
+}
+
+function DatabaseSnapshotsTab({
+  snapshots,
+  onRestore,
+}: {
+  snapshots: OrrenDatabaseSnapshot[];
+  onRestore: (snapshotId: string) => void;
+}) {
+  return (
+    <div className="h-full space-y-2 overflow-auto p-3 text-xs">
+      {snapshots.length === 0 ? (
+        <div className="opacity-60">No snapshots yet.</div>
+      ) : (
+        snapshots.map((s) => (
+          <div
+            key={s.snapshotId}
+            className="flex items-center justify-between rounded-lg border p-2"
+            style={{ borderColor: "var(--orren-border)" }}
+          >
+            <div>
+              <div className="font-mono text-[11px] font-medium">
+                {s.snapshotId}
+              </div>
+              <div className="text-[11px] opacity-70">
+                {s.rowCount} rows · {s.reason}
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => onRestore(s.snapshotId)}
+              className="inline-flex items-center gap-1 rounded border px-2 py-1 text-[11px]"
+              style={{ borderColor: "var(--orren-border)" }}
+            >
+              <RotateCcw className="size-3" /> Restore
+            </button>
+          </div>
+        ))
+      )}
+    </div>
+  );
 }
 
 export function OrrenDatabasePanel({
@@ -505,42 +599,14 @@ export function OrrenDatabasePanel({
             ))}
           </div>
         ) : (
-          <div className="h-full space-y-2 overflow-auto p-3 text-xs">
-            {snapshots.length === 0 ? (
-              <div className="opacity-60">No snapshots yet.</div>
-            ) : (
-              snapshots.map((s) => (
-                <div
-                  key={s.snapshotId}
-                  className="flex items-center justify-between rounded-lg border p-2"
-                  style={{ borderColor: "var(--orren-border)" }}
-                >
-                  <div>
-                    <div className="font-mono text-[11px] font-medium">
-                      {s.snapshotId}
-                    </div>
-                    <div className="text-[11px] opacity-70">
-                      {s.rowCount} rows · {s.reason}
-                    </div>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={async () => {
-                      await client.restoreDatabaseSnapshot(
-                        databaseId,
-                        s.snapshotId
-                      );
-                      setLiveTick((n) => n + 1);
-                    }}
-                    className="inline-flex items-center gap-1 rounded border px-2 py-1 text-[11px]"
-                    style={{ borderColor: "var(--orren-border)" }}
-                  >
-                    <RotateCcw className="size-3" /> Restore
-                  </button>
-                </div>
-              ))
-            )}
-          </div>
+          <DatabaseSnapshotsTab
+            snapshots={snapshots}
+            onRestore={(snapshotId) => {
+              void client
+                .restoreDatabaseSnapshot(databaseId, snapshotId)
+                .then(() => setLiveTick((n) => n + 1));
+            }}
+          />
         )}
       </div>
     </div>

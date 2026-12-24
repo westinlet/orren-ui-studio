@@ -65,6 +65,9 @@
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "prepublishOnly": "pnpm run typecheck && pnpm run build"
   },
+  "dependencies": {
+    "@westinlet/orren-core": "workspace:*"
+  },
   "peerDependencies": {
     "@expo/config-plugins": ">=7.0.0",
     "expo-modules-core": ">=1.0.0",

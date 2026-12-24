@@ -15,6 +15,7 @@ import {
   Sparkles,
   Users,
 } from "lucide-react";
+import type { OrrenRestClient } from "../../client/orren-client";
 import type { OrrenArtifactSummary } from "../../types";
 import { useOrren } from "../../context/orren-provider";
 import { cn } from "../../lib/utils";
@@ -39,7 +40,10 @@ export interface OrrenSessionHeaderProps {
 }
 
 function CompactHeader({
-  agent, title, children, className,
+  agent,
+  title,
+  children,
+  className,
 }: {
   agent: string;
   title: string;
@@ -55,10 +59,14 @@ function CompactHeader({
     if (!trigger.current || !menu.current) return;
     const rect = trigger.current.getBoundingClientRect();
     const width = Math.min(320, window.innerWidth - 24);
-    const left = Math.max(12, Math.min(rect.right - width, window.innerWidth - width - 12));
+    const left = Math.max(
+      12,
+      Math.min(rect.right - width, window.innerWidth - width - 12)
+    );
     menu.current.style.left = left + "px";
     menu.current.style.top = rect.bottom + 8 + "px";
-    menu.current.style.maxHeight = Math.max(0, window.innerHeight - rect.bottom - 20) + "px";
+    menu.current.style.maxHeight =
+      Math.max(0, window.innerHeight - rect.bottom - 20) + "px";
   }
 
   React.useEffect(() => {
@@ -69,9 +77,13 @@ function CompactHeader({
   return (
     <header className={cn("orren-compact-header", className)}>
       <div className="orren-compact-heading">
-        <strong className="orren-truncate" title={agent}>{agent}</strong>
+        <strong className="orren-truncate" title={agent}>
+          {agent}
+        </strong>
         <span aria-hidden="true">/</span>
-        <span className="orren-truncate" title={title}>{title}</span>
+        <span className="orren-truncate" title={title}>
+          {title}
+        </span>
       </div>
       <button
         ref={trigger}
@@ -103,46 +115,27 @@ function CompactHeader({
   );
 }
 
-export function OrrenSessionHeader({
-  className,
-  variant = "bar",
-  ignoreLayoutHide = false,
-  onToggleSidebar,
-  showNewChatButton = true,
-  showFilesButton = true,
-  showArchiveButton,
-  badgesSlot,
-  rightSlot,
-}: OrrenSessionHeaderProps) {
-  const {
-    config,
-    readOnly,
-    persistentMode,
-    resolvedAgent,
-    activeSession,
-    sessionFiles,
-    isRunning,
-    pendingApprovals,
-    pendingQuestions,
-    archivingSessionId,
-    createNewSession,
-    archiveSession,
-    unarchiveSession,
-    isAnonymousUser,
-    client,
-    activeArtifactId,
-    openArtifact,
-    closeArtifact,
-  } = useOrren();
+interface SessionArtifactsPopoverProps {
+  client: OrrenRestClient;
+  activeArtifactId: string | null;
+  openArtifact: (id: string) => void;
+  closeArtifact: () => void;
+}
 
-  const [filesOpen, setFilesOpen] = useState(false);
+function SessionArtifactsPopover({
+  client,
+  activeArtifactId,
+  openArtifact,
+  closeArtifact,
+}: SessionArtifactsPopoverProps) {
   const [artifactsOpen, setArtifactsOpen] = useState(false);
-  const [artifactsList, setArtifactsList] = useState<OrrenArtifactSummary[]>([]);
+  const [artifactsList, setArtifactsList] = useState<OrrenArtifactSummary[]>(
+    []
+  );
   const [sharedList, setSharedList] = useState<OrrenArtifactSummary[]>([]);
   const [loadingArtifacts, setLoadingArtifacts] = useState(false);
 
   const loadArtifactsPicker = async () => {
-    if (!client) return;
     setLoadingArtifacts(true);
     try {
       const ws = await client.listArtifactsWorkspace();
@@ -155,22 +148,177 @@ export function OrrenSessionHeader({
     }
   };
 
-  if (!ignoreLayoutHide && !config.layout.showHeader) return null;
+  return (
+    <div className="orren-files-anchor">
+      <button
+        type="button"
+        className={cn(
+          "orren-subtle-btn",
+          (artifactsOpen || activeArtifactId) && "is-active"
+        )}
+        onClick={() => {
+          const next = !artifactsOpen;
+          setArtifactsOpen(next);
+          if (next) void loadArtifactsPicker();
+        }}
+        aria-expanded={artifactsOpen}
+        title="Open Artifacts side panel"
+      >
+        <FolderOpen size={13} />
+        <span>Artifacts</span>
+      </button>
+      {artifactsOpen && (
+        <div className="orren-files-popover orren-artifacts-picker">
+          <div className="orren-artifacts-picker-head">
+            <strong>Artifacts</strong>
+            <div className="orren-artifacts-picker-actions">
+              <button
+                type="button"
+                className="orren-subtle-btn"
+                onClick={async () => {
+                  const created = await client.createArtifactPage({
+                    title: "Untitled Page",
+                    content: "# Untitled Page\n\n",
+                  });
+                  setArtifactsOpen(false);
+                  openArtifact(created.artifact._id);
+                }}
+              >
+                <Plus size={12} /> New Page
+              </button>
+              {activeArtifactId && (
+                <button
+                  type="button"
+                  className="orren-subtle-btn"
+                  onClick={() => {
+                    closeArtifact();
+                    setArtifactsOpen(false);
+                  }}
+                >
+                  Close panel
+                </button>
+              )}
+            </div>
+          </div>
+          {loadingArtifacts ? (
+            <div className="orren-artifact-empty">
+              <Loader2 size={14} className="orren-spin" /> Loading…
+            </div>
+          ) : (
+            <div className="orren-artifacts-picker-body">
+              {artifactsList.length === 0 && sharedList.length === 0 ? (
+                <div className="orren-artifact-empty">No artifacts yet.</div>
+              ) : (
+                <>
+                  {artifactsList.map((a) => (
+                    <button
+                      key={a._id}
+                      type="button"
+                      className={cn(
+                        "orren-artifacts-picker-row",
+                        activeArtifactId === a._id && "is-active"
+                      )}
+                      onClick={() => {
+                        openArtifact(a._id);
+                        setArtifactsOpen(false);
+                      }}
+                    >
+                      {a.type === "image" ? (
+                        <ImageIcon size={13} />
+                      ) : (
+                        <FileText size={13} />
+                      )}
+                      <span className="orren-truncate">{a.title}</span>
+                      <span className="orren-artifact-rev-badge">
+                        v{a.revision}
+                      </span>
+                    </button>
+                  ))}
+                  {sharedList.length > 0 && (
+                    <>
+                      <div className="orren-artifacts-picker-divider">
+                        <Users size={11} /> Shared with me
+                      </div>
+                      {sharedList.map((a) => (
+                        <button
+                          key={a._id}
+                          type="button"
+                          className={cn(
+                            "orren-artifacts-picker-row",
+                            activeArtifactId === a._id && "is-active"
+                          )}
+                          onClick={() => {
+                            openArtifact(a._id);
+                            setArtifactsOpen(false);
+                          }}
+                        >
+                          {a.type === "image" ? (
+                            <ImageIcon size={13} />
+                          ) : (
+                            <FileText size={13} />
+                          )}
+                          <span className="orren-truncate">{a.title}</span>
+                          <span className="orren-share-role-pill">
+                            {a.effectiveRole}
+                          </span>
+                        </button>
+                      ))}
+                    </>
+                  )}
+                </>
+              )}
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
 
-  const isArchived = Boolean(activeSession?.archivedAt);
-  const isWaitingApproval =
-    pendingApprovals.length > 0 ||
-    activeSession?.status === "waiting_for_approval";
-  const isWaitingInput =
-    pendingQuestions.length > 0 ||
-    activeSession?.status === "waiting_for_input";
-  const archiveEnabled =
-    showArchiveButton ?? config.behavior.allowSessionArchive ?? true;
-  const isArchivingThis =
-    Boolean(activeSession) && archivingSessionId === activeSession?._id;
+interface SessionHeaderActionsProps {
+  compact: boolean;
+  showNewChatButton: boolean;
+  showFilesButton: boolean;
+  archiveEnabled: boolean;
+  isArchived: boolean;
+  isArchivingThis: boolean;
+  isRunning: boolean;
+  isWaitingApproval: boolean;
+  isWaitingInput: boolean;
+  rightSlot?: React.ReactNode;
+}
 
-  const compact = variant === "compact";
-  const actions = (
+function SessionHeaderActions({
+  compact,
+  showNewChatButton,
+  showFilesButton,
+  archiveEnabled,
+  isArchived,
+  isArchivingThis,
+  isRunning,
+  isWaitingApproval,
+  isWaitingInput,
+  rightSlot,
+}: SessionHeaderActionsProps) {
+  const {
+    config,
+    readOnly,
+    persistentMode,
+    activeSession,
+    sessionFiles,
+    createNewSession,
+    archiveSession,
+    unarchiveSession,
+    isAnonymousUser,
+    client,
+    activeArtifactId,
+    openArtifact,
+    closeArtifact,
+  } = useOrren();
+
+  const [filesOpen, setFilesOpen] = useState(false);
+
+  return (
     <>
       {!persistentMode && activeSession && (
         <OrrenTokenBadge
@@ -218,131 +366,12 @@ export function OrrenSessionHeader({
       {config.behavior.allowArtifacts !== false &&
         !isAnonymousUser &&
         client && (
-          <div className="orren-files-anchor">
-            <button
-              type="button"
-              className={cn(
-                "orren-subtle-btn",
-                (artifactsOpen || activeArtifactId) && "is-active"
-              )}
-              onClick={() => {
-                const next = !artifactsOpen;
-                setArtifactsOpen(next);
-                if (next) void loadArtifactsPicker();
-              }}
-              aria-expanded={artifactsOpen}
-              title="Open Artifacts side panel"
-            >
-              <FolderOpen size={13} />
-              <span>Artifacts</span>
-            </button>
-            {artifactsOpen && (
-              <div className="orren-files-popover orren-artifacts-picker">
-                <div className="orren-artifacts-picker-head">
-                  <strong>Artifacts</strong>
-                  <div className="orren-artifacts-picker-actions">
-                    <button
-                      type="button"
-                      className="orren-subtle-btn"
-                      onClick={async () => {
-                        const created = await client.createArtifactPage({
-                          title: "Untitled Page",
-                          content: "# Untitled Page\n\n",
-                        });
-                        setArtifactsOpen(false);
-                        openArtifact(created.artifact._id);
-                      }}
-                    >
-                      <Plus size={12} /> New Page
-                    </button>
-                    {activeArtifactId && (
-                      <button
-                        type="button"
-                        className="orren-subtle-btn"
-                        onClick={() => {
-                          closeArtifact();
-                          setArtifactsOpen(false);
-                        }}
-                      >
-                        Close panel
-                      </button>
-                    )}
-                  </div>
-                </div>
-                {loadingArtifacts ? (
-                  <div className="orren-artifact-empty">
-                    <Loader2 size={14} className="orren-spin" /> Loading…
-                  </div>
-                ) : (
-                  <div className="orren-artifacts-picker-body">
-                    {artifactsList.length === 0 && sharedList.length === 0 ? (
-                      <div className="orren-artifact-empty">
-                        No artifacts yet.
-                      </div>
-                    ) : (
-                      <>
-                        {artifactsList.map((a) => (
-                          <button
-                            key={a._id}
-                            type="button"
-                            className={cn(
-                              "orren-artifacts-picker-row",
-                              activeArtifactId === a._id && "is-active"
-                            )}
-                            onClick={() => {
-                              openArtifact(a._id);
-                              setArtifactsOpen(false);
-                            }}
-                          >
-                            {a.type === "image" ? (
-                              <ImageIcon size={13} />
-                            ) : (
-                              <FileText size={13} />
-                            )}
-                            <span className="orren-truncate">{a.title}</span>
-                            <span className="orren-artifact-rev-badge">
-                              v{a.revision}
-                            </span>
-                          </button>
-                        ))}
-                        {sharedList.length > 0 && (
-                          <>
-                            <div className="orren-artifacts-picker-divider">
-                              <Users size={11} /> Shared with me
-                            </div>
-                            {sharedList.map((a) => (
-                              <button
-                                key={a._id}
-                                type="button"
-                                className={cn(
-                                  "orren-artifacts-picker-row",
-                                  activeArtifactId === a._id && "is-active"
-                                )}
-                                onClick={() => {
-                                  openArtifact(a._id);
-                                  setArtifactsOpen(false);
-                                }}
-                              >
-                                {a.type === "image" ? (
-                                  <ImageIcon size={13} />
-                                ) : (
-                                  <FileText size={13} />
-                                )}
-                                <span className="orren-truncate">{a.title}</span>
-                                <span className="orren-share-role-pill">
-                                  {a.effectiveRole}
-                                </span>
-                              </button>
-                            ))}
-                          </>
-                        )}
-                      </>
-                    )}
-                  </div>
-                )}
-              </div>
-            )}
-          </div>
+          <SessionArtifactsPopover
+            client={client}
+            activeArtifactId={activeArtifactId}
+            openArtifact={openArtifact}
+            closeArtifact={closeArtifact}
+          />
         )}
 
       <OrrenToolPermissionsPopover showLabel={compact} />
@@ -398,6 +427,59 @@ export function OrrenSessionHeader({
       )}
     </>
   );
+}
+
+export function OrrenSessionHeader({
+  className,
+  variant = "bar",
+  ignoreLayoutHide = false,
+  onToggleSidebar,
+  showNewChatButton = true,
+  showFilesButton = true,
+  showArchiveButton,
+  badgesSlot,
+  rightSlot,
+}: OrrenSessionHeaderProps) {
+  const {
+    config,
+    persistentMode,
+    resolvedAgent,
+    activeSession,
+    isRunning,
+    pendingApprovals,
+    pendingQuestions,
+    archivingSessionId,
+  } = useOrren();
+
+  if (!ignoreLayoutHide && !config.layout.showHeader) return null;
+
+  const isArchived = Boolean(activeSession?.archivedAt);
+  const isWaitingApproval =
+    pendingApprovals.length > 0 ||
+    activeSession?.status === "waiting_for_approval";
+  const isWaitingInput =
+    pendingQuestions.length > 0 ||
+    activeSession?.status === "waiting_for_input";
+  const archiveEnabled =
+    showArchiveButton ?? config.behavior.allowSessionArchive ?? true;
+  const isArchivingThis =
+    Boolean(activeSession) && archivingSessionId === activeSession?._id;
+
+  const compact = variant === "compact";
+  const actions = (
+    <SessionHeaderActions
+      compact={compact}
+      showNewChatButton={showNewChatButton}
+      showFilesButton={showFilesButton}
+      archiveEnabled={archiveEnabled}
+      isArchived={isArchived}
+      isArchivingThis={isArchivingThis}
+      isRunning={isRunning}
+      isWaitingApproval={isWaitingApproval}
+      isWaitingInput={isWaitingInput}
+      rightSlot={rightSlot}
+    />
+  );
 
   const status = isWaitingApproval
     ? "Waiting for approval"
@@ -405,7 +487,9 @@ export function OrrenSessionHeader({
       ? "Waiting for your answer"
       : isRunning
         ? "Working…"
-        : isArchived ? "Archived" : null;
+        : isArchived
+          ? "Archived"
+          : null;
 
   if (compact) {
     return (
@@ -414,7 +498,11 @@ export function OrrenSessionHeader({
         agent={resolvedAgent.name}
         title={activeSession?.title?.trim() || "Untitled conversation"}
       >
-        {status && <div className="orren-header-status" role="status">{status}</div>}
+        {status && (
+          <div className="orren-header-status" role="status">
+            {status}
+          </div>
+        )}
         {badgesSlot}
         {actions}
       </CompactHeader>

@@ -133,6 +133,110 @@ function formatElapsedSeconds(elapsedMs: number): string {
   return `${mins}m ${String(secs).padStart(2, "0")}s`;
 }
 
+interface DiffusionFrameParams {
+  width: number;
+  height: number;
+  compact: boolean;
+  seed: number;
+  tSec: number;
+  primaryColor: string;
+  highlightColor: string;
+}
+
+function drawDiffusionFrame(
+  ctx: CanvasRenderingContext2D,
+  {
+    width,
+    height,
+    compact,
+    seed,
+    tSec,
+    primaryColor,
+    highlightColor,
+  }: DiffusionFrameParams
+) {
+  if (width <= 1 || height <= 1) return;
+  ctx.clearRect(0, 0, width, height);
+
+  const pitch = compact ? 11 : 13;
+  const cols = Math.ceil(width / pitch);
+  const rows = Math.ceil(height / pitch);
+  const offsetX = (width - (cols - 1) * pitch) / 2;
+  const offsetY = (height - (rows - 1) * pitch) / 2;
+
+  const phase = seed * 2.137;
+  // Moving latent cluster centers (irrational ratios prevent visible looping)
+  const cx1 = 0.5 + 0.28 * Math.sin(tSec * 0.61 + phase);
+  const cy1 = 0.5 + 0.26 * Math.cos(tSec * 0.47 + phase * 1.3);
+  const cx2 = 0.5 + 0.32 * Math.cos(tSec * 0.43 + phase + 2.1);
+  const cy2 = 0.5 + 0.24 * Math.sin(tSec * 0.69 + phase + 0.9);
+  const cx3 = 0.5 + 0.22 * Math.sin(tSec * 0.37 + phase + 4.2);
+  const cy3 = 0.5 + 0.3 * Math.sin(tSec * 0.53 + phase + 1.7);
+
+  const invCols = 1 / Math.max(1, cols - 1);
+  const invRows = 1 / Math.max(1, rows - 1);
+
+  for (let gy = 0; gy < rows; gy++) {
+    const ny = gy * invRows;
+    for (let gx = 0; gx < cols; gx++) {
+      const nx = gx * invCols;
+
+      const d1 = Math.hypot(nx - cx1, ny - cy1);
+      const d2 = Math.hypot(nx - cx2, ny - cy2);
+      const d3 = Math.hypot(nx - cx3, ny - cy3);
+
+      // Multi-cluster latent density + organic wave interference
+      const blob =
+        Math.exp(-d1 * d1 * 6.5) * 0.72 +
+        Math.exp(-d2 * d2 * 5.8) * 0.58 +
+        Math.exp(-d3 * d3 * 8.0) * 0.52;
+
+      const wave =
+        0.5 +
+        0.5 *
+          Math.sin(
+            nx * 7.2 +
+              ny * 5.4 -
+              tSec * 1.15 +
+              phase +
+              Math.cos(ny * 6.1 + tSec * 0.8) * 0.9
+          );
+
+      // Per-cell asynchronous micro-shimmer (denoising grain)
+      const h = cellHash(gx, gy, seed);
+      const sparkle = 0.5 + 0.5 * Math.sin(tSec * (1.7 + h * 2.4) + h * 18.0);
+
+      // Gentle edge vignette so pixels bloom organically inside the frame
+      const edgeDist = Math.hypot((nx - 0.5) * 1.35, (ny - 0.5) * 1.35);
+      const vignette = Math.max(0.18, 1 - edgeDist * edgeDist * 0.72);
+
+      const energy = (blob * 0.65 + wave * 0.22 + sparkle * 0.28) * vignette;
+      if (energy < 0.22) continue;
+
+      const norm = Math.min(1, (energy - 0.22) / 0.78);
+      const size = 2.1 + norm * (compact ? 3.2 : 4.2);
+      const x = offsetX + gx * pitch - size / 2;
+      const y = offsetY + gy * pitch - size / 2;
+      const r = Math.min(size * 0.34, 2);
+
+      ctx.globalAlpha = 0.08 + norm * 0.38;
+      ctx.fillStyle = primaryColor;
+      fillRoundedCell(ctx, x, y, size, r);
+
+      // Luminous specular core on peak coalescing cells
+      if (norm > 0.66) {
+        const coreSize = size * 0.48;
+        const cx = offsetX + gx * pitch - coreSize / 2;
+        const cy = offsetY + gy * pitch - coreSize / 2;
+        ctx.globalAlpha = (norm - 0.66) * 0.68;
+        ctx.fillStyle = highlightColor;
+        fillRoundedCell(ctx, cx, cy, coreSize, coreSize * 0.4);
+      }
+    }
+  }
+  ctx.globalAlpha = 1;
+}
+
 /**
  * Procedural Latent Diffusion Field:
  * Renders layered theme-tinted aurora clouds beneath a live coalescing
@@ -193,98 +297,26 @@ function LatentDiffusionField({
       }
     };
 
-    const drawFrame = (tSec: number) => {
-      if (width <= 1 || height <= 1) return;
-      ctx.clearRect(0, 0, width, height);
-
-      const pitch = compact ? 11 : 13;
-      const cols = Math.ceil(width / pitch);
-      const rows = Math.ceil(height / pitch);
-      const offsetX = (width - (cols - 1) * pitch) / 2;
-      const offsetY = (height - (rows - 1) * pitch) / 2;
-
-      const phase = seed * 2.137;
-      // Moving latent cluster centers (irrational ratios prevent visible looping)
-      const cx1 = 0.5 + 0.28 * Math.sin(tSec * 0.61 + phase);
-      const cy1 = 0.5 + 0.26 * Math.cos(tSec * 0.47 + phase * 1.3);
-      const cx2 = 0.5 + 0.32 * Math.cos(tSec * 0.43 + phase + 2.1);
-      const cy2 = 0.5 + 0.24 * Math.sin(tSec * 0.69 + phase + 0.9);
-      const cx3 = 0.5 + 0.22 * Math.sin(tSec * 0.37 + phase + 4.2);
-      const cy3 = 0.5 + 0.3 * Math.sin(tSec * 0.53 + phase + 1.7);
-
-      const invCols = 1 / Math.max(1, cols - 1);
-      const invRows = 1 / Math.max(1, rows - 1);
-
-      for (let gy = 0; gy < rows; gy++) {
-        const ny = gy * invRows;
-        for (let gx = 0; gx < cols; gx++) {
-          const nx = gx * invCols;
-
-          const d1 = Math.hypot(nx - cx1, ny - cy1);
-          const d2 = Math.hypot(nx - cx2, ny - cy2);
-          const d3 = Math.hypot(nx - cx3, ny - cy3);
-
-          // Multi-cluster latent density + organic wave interference
-          const blob =
-            Math.exp(-d1 * d1 * 6.5) * 0.72 +
-            Math.exp(-d2 * d2 * 5.8) * 0.58 +
-            Math.exp(-d3 * d3 * 8.0) * 0.52;
-
-          const wave =
-            0.5 +
-            0.5 *
-              Math.sin(
-                nx * 7.2 +
-                  ny * 5.4 -
-                  tSec * 1.15 +
-                  phase +
-                  Math.cos(ny * 6.1 + tSec * 0.8) * 0.9
-              );
-
-          // Per-cell asynchronous micro-shimmer (denoising grain)
-          const h = cellHash(gx, gy, seed);
-          const sparkle = 0.5 + 0.5 * Math.sin(tSec * (1.7 + h * 2.4) + h * 18.0);
-
-          // Gentle edge vignette so pixels bloom organically inside the frame
-          const edgeDist = Math.hypot((nx - 0.5) * 1.35, (ny - 0.5) * 1.35);
-          const vignette = Math.max(0.18, 1 - edgeDist * edgeDist * 0.72);
-
-          const energy = (blob * 0.65 + wave * 0.22 + sparkle * 0.28) * vignette;
-          if (energy < 0.22) continue;
-
-          const norm = Math.min(1, (energy - 0.22) / 0.78);
-          const size = 2.1 + norm * (compact ? 3.2 : 4.2);
-          const x = offsetX + gx * pitch - size / 2;
-          const y = offsetY + gy * pitch - size / 2;
-          const r = Math.min(size * 0.34, 2);
-
-          ctx.globalAlpha = 0.08 + norm * 0.38;
-          ctx.fillStyle = primaryColor;
-          fillRoundedCell(ctx, x, y, size, r);
-
-          // Luminous specular core on peak coalescing cells
-          if (norm > 0.66) {
-            const coreSize = size * 0.48;
-            const cx = offsetX + gx * pitch - coreSize / 2;
-            const cy = offsetY + gy * pitch - coreSize / 2;
-            ctx.globalAlpha = (norm - 0.66) * 0.68;
-            ctx.fillStyle = highlightColor;
-            fillRoundedCell(ctx, cx, cy, coreSize, coreSize * 0.4);
-          }
-        }
-      }
-      ctx.globalAlpha = 1;
-    };
+    const draw = (tSec: number) =>
+      drawDiffusionFrame(ctx, {
+        width,
+        height,
+        compact,
+        seed,
+        tSec,
+        primaryColor,
+        highlightColor,
+      });
 
     syncMetrics();
-    drawFrame(1.4 + seed);
+    draw(1.4 + seed);
 
     const resizeObserver =
       typeof ResizeObserver !== "undefined"
         ? new ResizeObserver(() => {
             syncMetrics();
             if (reducedMotion || !visible) {
-              drawFrame(1.4 + seed);
+              draw(1.4 + seed);
             }
           })
         : null;
@@ -306,7 +338,7 @@ function LatentDiffusionField({
         // ~28fps gives a crisp, tactile generative pulse with minimal CPU cost
         if (now - lastFrameMs < 35) return;
         lastFrameMs = now;
-        drawFrame((now - startMs) / 1000);
+        draw((now - startMs) / 1000);
       };
       rafId = window.requestAnimationFrame(tick);
     }
@@ -372,6 +404,57 @@ function LatentDiffusionField({
   );
 }
 
+function GeneratedImageTileActions({
+  filename,
+  canUseArtifacts,
+  effectiveArtifactId,
+  savingToArtifacts,
+  onSaveOrOpenArtifact,
+  onDownload,
+}: {
+  filename: string;
+  canUseArtifacts: boolean;
+  effectiveArtifactId: string | null;
+  savingToArtifacts: boolean;
+  onSaveOrOpenArtifact: (e: React.MouseEvent) => void;
+  onDownload: (e: React.MouseEvent) => void;
+}) {
+  return (
+    <>
+      {canUseArtifacts && (
+        <button
+          type="button"
+          className="orren-gen-image-dl-btn"
+          style={{ right: 34 }}
+          onClick={onSaveOrOpenArtifact}
+          disabled={savingToArtifacts}
+          aria-label={
+            effectiveArtifactId ? "Open in Artifacts" : "Save to Artifacts"
+          }
+          title={
+            effectiveArtifactId ? "Open in Artifacts" : "Save to Artifacts"
+          }
+        >
+          {effectiveArtifactId ? (
+            <FolderOpen size={12} />
+          ) : (
+            <BookmarkPlus size={12} />
+          )}
+        </button>
+      )}
+      <button
+        type="button"
+        className="orren-gen-image-dl-btn"
+        onClick={onDownload}
+        aria-label={`Download ${filename}`}
+        title="Download"
+      >
+        <Download size={12} />
+      </button>
+    </>
+  );
+}
+
 function GeneratedImageTile({
   image,
   prompt,
@@ -398,11 +481,7 @@ function GeneratedImageTile({
       imgRef.current?.complete && imgRef.current?.naturalWidth
     );
     setImgLoaded(alreadyReady);
-    if (alreadyReady) {
-      setUnderlayMounted(false);
-    } else {
-      setUnderlayMounted(true);
-    }
+    setUnderlayMounted(!alreadyReady);
   }, [resolvedUrl]);
 
   useEffect(() => {
@@ -540,42 +619,14 @@ function GeneratedImageTile({
         )}
       </button>
       {resolvedUrl && imgLoaded && (
-        <>
-          {canUseArtifacts && (
-            <button
-              type="button"
-              className="orren-gen-image-dl-btn"
-              style={{ right: 34 }}
-              onClick={(e) => void handleSaveOrOpenArtifact(e)}
-              disabled={savingToArtifacts}
-              aria-label={
-                effectiveArtifactId
-                  ? "Open in Artifacts"
-                  : "Save to Artifacts"
-              }
-              title={
-                effectiveArtifactId
-                  ? "Open in Artifacts"
-                  : "Save to Artifacts"
-              }
-            >
-              {effectiveArtifactId ? (
-                <FolderOpen size={12} />
-              ) : (
-                <BookmarkPlus size={12} />
-              )}
-            </button>
-          )}
-          <button
-            type="button"
-            className="orren-gen-image-dl-btn"
-            onClick={handleDownload}
-            aria-label={`Download ${image.filename}`}
-            title="Download"
-          >
-            <Download size={12} />
-          </button>
-        </>
+        <GeneratedImageTileActions
+          filename={image.filename}
+          canUseArtifacts={canUseArtifacts}
+          effectiveArtifactId={effectiveArtifactId}
+          savingToArtifacts={savingToArtifacts}
+          onSaveOrOpenArtifact={(e) => void handleSaveOrOpenArtifact(e)}
+          onDownload={handleDownload}
+        />
       )}
     </div>
   );
@@ -602,6 +653,67 @@ export interface OrrenGeneratedImageCardProps {
   className?: string;
 }
 
+function aggregateGeneratedImageCalls(effectiveCalls: OrrenGeneratedImageCall[]) {
+  const completed: Array<{
+    key: string;
+    image: OrrenGeneratedImageItem;
+    prompt: string;
+  }> = [];
+  const pending: Array<{
+    key: string;
+    callKey: string;
+    label: string;
+    startedAt?: number;
+  }> = [];
+  const errors: string[] = [];
+  const modelNames: string[] = [];
+  const seenModelNames = new Set<string>();
+  const seenFileIds = new Set<string>();
+
+  for (let callIdx = 0; callIdx < effectiveCalls.length; callIdx++) {
+    const call = effectiveCalls[callIdx];
+    const payload = parseGeneratedImagesToolResult(call.result);
+    const callDone = call.done ?? call.result !== undefined;
+
+    if (payload && !call.isError) {
+      if (payload.modelName && !seenModelNames.has(payload.modelName)) {
+        seenModelNames.add(payload.modelName);
+        modelNames.push(payload.modelName);
+      }
+      for (const img of payload.images) {
+        if (seenFileIds.has(img.fileId)) continue;
+        seenFileIds.add(img.fileId);
+        completed.push({
+          key: img.fileId,
+          image: img,
+          prompt: payload.prompt,
+        });
+      }
+    } else if (!callDone && !payload) {
+      const pendingArgs = parsePendingArgs(call.args);
+      const callKey = call.toolCallId ?? `call-${callIdx}`;
+      for (let i = 0; i < pendingArgs.count; i++) {
+        pending.push({
+          key: `${callKey}-pending-${i}`,
+          callKey,
+          label:
+            pendingArgs.count > 1
+              ? `${i + 1}/${pendingArgs.count}`
+              : "Generating",
+          startedAt: call.startedAt,
+        });
+      }
+    } else {
+      const errText =
+        (call.result && call.result.trim()) ||
+        "Image generation did not produce an image.";
+      errors.push(errText);
+    }
+  }
+
+  return { completed, pending, errors, modelNames };
+}
+
 export function OrrenGeneratedImageCard({
   toolCallId,
   args,
@@ -620,60 +732,7 @@ export function OrrenGeneratedImageCard({
       calls && calls.length > 0
         ? calls
         : [{ toolCallId, args, result, isError, done, startedAt }];
-
-    const completed: Array<{
-      key: string;
-      image: OrrenGeneratedImageItem;
-      prompt: string;
-    }> = [];
-    const pending: Array<{ key: string; callKey: string; label: string; startedAt?: number }> = [];
-    const errors: string[] = [];
-    const modelNames: string[] = [];
-    const seenModelNames = new Set<string>();
-    const seenFileIds = new Set<string>();
-
-    for (let callIdx = 0; callIdx < effectiveCalls.length; callIdx++) {
-      const call = effectiveCalls[callIdx];
-      const payload = parseGeneratedImagesToolResult(call.result);
-      const callDone = call.done ?? call.result !== undefined;
-
-      if (payload && !call.isError) {
-        if (payload.modelName && !seenModelNames.has(payload.modelName)) {
-          seenModelNames.add(payload.modelName);
-          modelNames.push(payload.modelName);
-        }
-        for (const img of payload.images) {
-          if (seenFileIds.has(img.fileId)) continue;
-          seenFileIds.add(img.fileId);
-          completed.push({
-            key: img.fileId,
-            image: img,
-            prompt: payload.prompt,
-          });
-        }
-      } else if (!callDone && !payload) {
-        const pendingArgs = parsePendingArgs(call.args);
-        const callKey = call.toolCallId ?? `call-${callIdx}`;
-        for (let i = 0; i < pendingArgs.count; i++) {
-          pending.push({
-            key: `${callKey}-pending-${i}`,
-            callKey,
-            label:
-              pendingArgs.count > 1
-                ? `${i + 1}/${pendingArgs.count}`
-                : "Generating",
-            startedAt: call.startedAt,
-          });
-        }
-      } else {
-        const errText =
-          (call.result && call.result.trim()) ||
-          "Image generation did not produce an image.";
-        errors.push(errText);
-      }
-    }
-
-    return { completed, pending, errors, modelNames };
+    return aggregateGeneratedImageCalls(effectiveCalls);
   }, [calls, toolCallId, args, result, isError, done, startedAt]);
 
   const isGenerating = aggregated.pending.length > 0;

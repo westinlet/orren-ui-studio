@@ -51,6 +51,8 @@ importers:
         specifier: ^8.26.0
         version: 8.76.0(eslint@9.39.5(supports-color@8.1.1))(supports-color@8.1.1)(typescript@5.9.3)
 
+  core: {}
+
   ui-studio:
     dependencies:
       '@tiptap/extension-image':
@@ -89,6 +91,9 @@ importers:
       '@tiptap/starter-kit':
         specifier: ^3.35.2
         version: 3.35.3
+      '@westinlet/orren-core':
+        specifier: workspace:*
+        version: link:../core
       clsx:
         specifier: ^2.1.1
         version: 2.1.1
@@ -119,6 +124,9 @@ importers:
       '@expo/config-plugins':
         specifier: '>=7.0.0'
         version: 58.0.14(supports-color@8.1.1)(typescript@5.9.3)
+      '@westinlet/orren-core':
+        specifier: workspace:*
+        version: link:../core
       expo-modules-core:
         specifier: '>=1.0.0'
         version: 58.2.3(react-native@0.89.1(@babel/core@7.29.21(supports-color@8.1.1))(@types/react@19.3.4)(react@19.3.1)(supports-color@8.1.1))(react@19.3.1)

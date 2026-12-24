@@ -1,4 +1,5 @@
 packages:
+  - "core"
   - "ui-studio"
   - "ui-studio-react-native"
 

@@ -1,0 +1,294 @@
+import { useCallback, useEffect, useState } from "react";
+import type { OrrenNativeClient } from "../../client/orren-native-client";
+import type {
+  OrrenAgentInfo,
+  OrrenEmbedConfig,
+  OrrenMessageQueueState,
+  OrrenPersistentAgentSummary,
+  OrrenQueuedMessage,
+  OrrenSession,
+  OrrenSessionArchiveFilter,
+  OrrenStep,
+  OrrenToolApprovalRecord,
+  OrrenUserQuestionRecord,
+} from "../../types";
+import { normalizeGatewaySteps } from "./normalize-steps";
+
+export interface UseNativeSessionsParams {
+  client: OrrenNativeClient;
+  config: OrrenEmbedConfig;
+  designPreview: boolean;
+  isStreaming: boolean;
+  selectedAgentId: string | null;
+  activeSessionId: string | null;
+  streamAbortRef: React.MutableRefObject<AbortController | null>;
+  setAgents: React.Dispatch<React.SetStateAction<OrrenAgentInfo[]>>;
+  setSelectedAgentId: React.Dispatch<React.SetStateAction<string | null>>;
+  setActiveSessionId: React.Dispatch<React.SetStateAction<string | null>>;
+  setSteps: React.Dispatch<React.SetStateAction<OrrenStep[]>>;
+  setError: React.Dispatch<React.SetStateAction<string | null>>;
+  setPendingApprovals: React.Dispatch<React.SetStateAction<OrrenToolApprovalRecord[]>>;
+  setPendingQuestions: React.Dispatch<React.SetStateAction<OrrenUserQuestionRecord[]>>;
+  setQueue: React.Dispatch<React.SetStateAction<OrrenMessageQueueState>>;
+  setEditingQueuedItem: React.Dispatch<React.SetStateAction<OrrenQueuedMessage | null>>;
+  reportError: (err: unknown) => void;
+  onSessionChange?: (session: OrrenSession | null) => void;
+}
+
+function useSessionLifecycleActions(
+  params: UseNativeSessionsParams,
+  setSessions: React.Dispatch<React.SetStateAction<OrrenSession[]>>,
+  refreshSessions: () => Promise<void>,
+  loadSessionDetail: (sessionId: string) => Promise<void>
+) {
+  const {
+    client,
+    config,
+    designPreview,
+    isStreaming,
+    selectedAgentId,
+    activeSessionId,
+    streamAbortRef,
+    setSelectedAgentId,
+    setActiveSessionId,
+    setSteps,
+    setError,
+    setPendingApprovals,
+    setPendingQuestions,
+    setQueue,
+    setEditingQueuedItem,
+    reportError,
+    onSessionChange,
+  } = params;
+
+  const selectSession = useCallback(
+    async (sessionId: string) => {
+      streamAbortRef.current?.abort();
+      setActiveSessionId(sessionId);
+      setError(null);
+      await loadSessionDetail(sessionId);
+    },
+    [loadSessionDetail, setActiveSessionId, setError, streamAbortRef]
+  );
+
+  const startNewSession = useCallback(async () => {
+    streamAbortRef.current?.abort();
+    setError(null);
+    setPendingApprovals([]);
+    setPendingQuestions([]);
+    setQueue({ paused: false, pauseReason: null, items: [] });
+    setEditingQueuedItem(null);
+    if (config.layout.centeredStart || designPreview) {
+      setActiveSessionId(null);
+      setSteps([]);
+      onSessionChange?.(null);
+      return;
+    }
+    try {
+      const created = await client.createSession({
+        agentId: selectedAgentId ?? undefined,
+      });
+      setSessions((prev) => [created, ...prev]);
+      setActiveSessionId(created._id);
+      setSteps([]);
+      onSessionChange?.(created);
+    } catch (err) {
+      reportError(err);
+    }
+  }, [
+    client,
+    config.layout.centeredStart,
+    designPreview,
+    onSessionChange,
+    reportError,
+    selectedAgentId,
+    setActiveSessionId,
+    setEditingQueuedItem,
+    setError,
+    setPendingApprovals,
+    setPendingQuestions,
+    setQueue,
+    setSessions,
+    setSteps,
+    streamAbortRef,
+  ]);
+
+  const selectAgent = useCallback(
+    async (agentId: string) => {
+      setSelectedAgentId(agentId);
+      if (designPreview || !activeSessionId || isStreaming) return;
+      try {
+        const res = await client.switchSessionAgent(activeSessionId, agentId);
+        setSessions((prev) =>
+          prev.map((s) => (s._id === res.session._id ? res.session : s))
+        );
+      } catch (err) {
+        reportError(err);
+      }
+    },
+    [activeSessionId, client, designPreview, isStreaming, reportError, setSelectedAgentId, setSessions]
+  );
+
+  const archiveSession = useCallback(
+    async (sessionId: string) => {
+      try {
+        await client.archiveSession(sessionId);
+        await refreshSessions();
+        if (sessionId === activeSessionId) await loadSessionDetail(sessionId);
+      } catch (err) {
+        reportError(err);
+      }
+    },
+    [activeSessionId, client, loadSessionDetail, refreshSessions, reportError]
+  );
+
+  const unarchiveSession = useCallback(
+    async (sessionId: string) => {
+      try {
+        await client.unarchiveSession(sessionId);
+        await refreshSessions();
+        if (sessionId === activeSessionId) await loadSessionDetail(sessionId);
+      } catch (err) {
+        reportError(err);
+      }
+    },
+    [activeSessionId, client, loadSessionDetail, refreshSessions, reportError]
+  );
+
+  return {
+    selectSession,
+    startNewSession,
+    selectAgent,
+    archiveSession,
+    unarchiveSession,
+  };
+}
+
+export function useNativeSessions(params: UseNativeSessionsParams) {
+  const {
+    client,
+    designPreview,
+    selectedAgentId,
+    setAgents,
+    setSelectedAgentId,
+    setSteps,
+    setPendingApprovals,
+    setPendingQuestions,
+    setQueue,
+    reportError,
+    onSessionChange,
+  } = params;
+
+  const [sessions, setSessions] = useState<OrrenSession[]>([]);
+  const [archiveFilter, setArchiveFilter] =
+    useState<OrrenSessionArchiveFilter>("active");
+  const [sessionSearch, setSessionSearch] = useState("");
+  const [isLoadingSessions, setIsLoadingSessions] = useState(false);
+  const [isLoadingSteps, setIsLoadingSteps] = useState(false);
+  const [persistentAgents, setPersistentAgents] = useState<
+    OrrenPersistentAgentSummary[]
+  >([]);
+
+  const refreshSessions = useCallback(async () => {
+    if (designPreview) return;
+    setIsLoadingSessions(true);
+    try {
+      const list = await client.listSessions({
+        agentId: selectedAgentId ?? undefined,
+        search: sessionSearch.trim() || undefined,
+        archiveFilter,
+      });
+      setSessions(list);
+    } catch (err) {
+      reportError(err);
+    } finally {
+      setIsLoadingSessions(false);
+    }
+  }, [archiveFilter, client, designPreview, reportError, selectedAgentId, sessionSearch]);
+
+  useEffect(() => {
+    if (designPreview || !client.getApiBaseUrl()) return;
+    client
+      .listAgents()
+      .then((list) => {
+        if (list.length > 0) {
+          setAgents(list);
+          setSelectedAgentId((prev) => prev || list[0]._id);
+        }
+      })
+      .catch(() => {});
+  }, [client, designPreview, setAgents, setSelectedAgentId]);
+
+  useEffect(() => {
+    if (designPreview || !client.getApiBaseUrl()) return;
+    void refreshSessions();
+  }, [designPreview, client, refreshSessions]);
+
+  const loadSessionDetail = useCallback(
+    async (sessionId: string) => {
+      if (designPreview) return;
+      setIsLoadingSteps(true);
+      try {
+        const data = await client.getSession(sessionId);
+        setSteps(normalizeGatewaySteps(data.steps ?? []));
+        setPendingApprovals(data.pendingApprovals ?? []);
+        setPendingQuestions(data.pendingQuestions ?? []);
+        if (data.queue) setQueue(data.queue);
+        setSessions((prev) =>
+          prev.some((s) => s._id === data.session._id)
+            ? prev.map((s) => (s._id === data.session._id ? data.session : s))
+            : [data.session, ...prev]
+        );
+        if (data.session.agentId) setSelectedAgentId(data.session.agentId);
+        onSessionChange?.(data.session);
+      } catch (err) {
+        reportError(err);
+      } finally {
+        setIsLoadingSteps(false);
+      }
+    },
+    [
+      client,
+      designPreview,
+      onSessionChange,
+      reportError,
+      setPendingApprovals,
+      setPendingQuestions,
+      setQueue,
+      setSelectedAgentId,
+      setSteps,
+    ]
+  );
+
+  const refreshPersistentAgents = useCallback(async () => {
+    if (designPreview) return;
+    try {
+      setPersistentAgents(await client.listPersistentAgents());
+    } catch (err) {
+      reportError(err);
+    }
+  }, [client, designPreview, reportError]);
+
+  const lifecycle = useSessionLifecycleActions(
+    params,
+    setSessions,
+    refreshSessions,
+    loadSessionDetail
+  );
+
+  return {
+    sessions,
+    setSessions,
+    archiveFilter,
+    setArchiveFilter,
+    sessionSearch,
+    setSessionSearch,
+    isLoadingSessions,
+    isLoadingSteps,
+    persistentAgents,
+    refreshSessions,
+    loadSessionDetail,
+    refreshPersistentAgents,
+    ...lifecycle,
+  };
+}

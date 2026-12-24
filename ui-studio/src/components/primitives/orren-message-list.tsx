@@ -374,6 +374,189 @@ export interface OrrenMessageListProps {
   renderGeneratedImages?: (tool: OrrenToolCallDescriptor) => React.ReactNode;
 }
 
+type AssistantTimelineItem = Extract<GroupedTimelineItem, { type: "assistant" }>;
+
+interface WelcomeEmptyStateProps {
+  agentAvatarUrl?: string;
+  agentName: string;
+  welcomeTitle: string;
+  welcomeSubtitle?: string;
+  starterPrompts: string[];
+  readOnly: boolean;
+  onSelectPrompt: (prompt: string) => void;
+}
+
+function WelcomeEmptyState({
+  agentAvatarUrl,
+  agentName,
+  welcomeTitle,
+  welcomeSubtitle,
+  starterPrompts,
+  readOnly,
+  onSelectPrompt,
+}: WelcomeEmptyStateProps) {
+  return (
+    <div className="orren-welcome">
+      <div className="orren-welcome-icon">
+        {agentAvatarUrl ? (
+          // eslint-disable-next-line @next/next/no-img-element
+          <img
+            src={agentAvatarUrl}
+            alt={agentName}
+            className="orren-avatar-img"
+          />
+        ) : (
+          <Sparkles size={20} />
+        )}
+      </div>
+      <h3 className="orren-welcome-title">{welcomeTitle}</h3>
+      {welcomeSubtitle && (
+        <p className="orren-welcome-subtitle">{welcomeSubtitle}</p>
+      )}
+      {!readOnly && starterPrompts.length > 0 && (
+        <div className="orren-starters">
+          {starterPrompts
+            .filter((p) => p.trim())
+            .map((prompt, idx) => (
+              <button
+                key={`${prompt}-${idx}`}
+                type="button"
+                className="orren-starter-btn"
+                onClick={() => onSelectPrompt(prompt)}
+              >
+                {prompt}
+              </button>
+            ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+interface AssistantTurnRowProps {
+  item: AssistantTimelineItem;
+  resolvedAgent: { name: string; avatarUrl?: string };
+  layout: ReturnType<typeof useOrren>["config"]["layout"];
+  behavior: ReturnType<typeof useOrren>["config"]["behavior"];
+  renderToolCall?: (tool: OrrenToolCallDescriptor) => React.ReactNode;
+  renderToolApprovalCard?: (tool: OrrenToolCallDescriptor) => React.ReactNode;
+  renderUserQuestionCard?: (tool: OrrenToolCallDescriptor) => React.ReactNode;
+  renderFeedbackCard?: (tool: OrrenToolCallDescriptor) => React.ReactNode;
+  renderGeneratedImages?: (tool: OrrenToolCallDescriptor) => React.ReactNode;
+}
+
+function AssistantTurnRow({
+  item,
+  resolvedAgent,
+  layout,
+  behavior,
+  renderToolCall,
+  renderToolApprovalCard,
+  renderUserQuestionCard,
+  renderFeedbackCard,
+  renderGeneratedImages,
+}: AssistantTurnRowProps) {
+  const hasMcpConnect = item.tools.some((t) =>
+    Boolean(parseMcpConnectToolResult(t.result, t.toolName))
+  );
+  const hasHumanApproval = item.tools.some((t) => Boolean(t.approvalId));
+  const hasInteractivePlatformCard = item.tools.some(
+    (t) =>
+      t.toolName === "ask_user" ||
+      t.toolName === "request_feedback" ||
+      t.toolName === "submit_feedback" ||
+      t.toolName === "generate_image" ||
+      Boolean(parseFeedbackRequestToolResult(t.result)) ||
+      Boolean(parseFeedbackSubmittedToolResult(t.result)) ||
+      Boolean(parseGeneratedImagesToolResult(t.result))
+  );
+  const subagentDisplay = behavior.subagentDisplay ?? "hidden";
+  const visibleToolsCount = item.tools.filter((t) => {
+    if (t.toolName === "update_plan") {
+      return false;
+    }
+    if (t.toolName === "handoff_to_agent") {
+      return subagentDisplay === "detailed" && Boolean(t.isError);
+    }
+    if (t.toolName === "call_subagent") {
+      return subagentDisplay !== "hidden";
+    }
+    return behavior.toolCallsDisplay !== "hidden";
+  }).length;
+  const hasVisibleContent =
+    item.contentParts.length > 0 ||
+    hasMcpConnect ||
+    hasHumanApproval ||
+    hasInteractivePlatformCard ||
+    (behavior.reasoningDisplay !== "hidden" && item.reasoningParts.length > 0) ||
+    visibleToolsCount > 0;
+
+  if (!hasVisibleContent) return null;
+
+  const effectiveSenderName =
+    item.handoffMeta && subagentDisplay === "hidden"
+      ? resolvedAgent.name
+      : item.agentName || resolvedAgent.name;
+
+  return (
+    <OrrenMessageItem
+      role="assistant"
+      senderName={effectiveSenderName}
+      avatarUrl={resolvedAgent.avatarUrl}
+      content={item.contentParts.join("\n\n")}
+      reasoning={item.reasoningParts.join("\n\n")}
+      tools={item.tools}
+      handoffMeta={item.handoffMeta}
+      inputTokens={item.inputTokens}
+      cachedInputTokens={item.cachedInputTokens}
+      outputTokens={item.outputTokens}
+      totalTokens={item.totalTokens}
+      totalCostUsd={item.hasCost ? item.totalCostUsd : undefined}
+      uncachedInputCostUsd={
+        item.hasCost ? item.uncachedInputCostUsd : undefined
+      }
+      cachedInputCostUsd={item.hasCost ? item.cachedInputCostUsd : undefined}
+      cacheWriteCostUsd={item.hasCost ? item.cacheWriteCostUsd : undefined}
+      outputCostUsd={item.hasCost ? item.outputCostUsd : undefined}
+      costSource={item.costSource}
+      timestamp={item.timestamp}
+      feedbackStepId={item.feedbackStepId}
+      layout={layout}
+      behavior={behavior}
+      renderToolCall={renderToolCall}
+      renderToolApprovalCard={renderToolApprovalCard}
+      renderUserQuestionCard={renderUserQuestionCard}
+      renderFeedbackCard={renderFeedbackCard}
+      renderGeneratedImages={renderGeneratedImages}
+    />
+  );
+}
+
+function MessageListErrorBanner({
+  error,
+  onClear,
+}: {
+  error: string;
+  onClear: () => void;
+}) {
+  return (
+    <div className="orren-error-banner" role="alert">
+      <div className="orren-error-left">
+        <AlertTriangle size={14} />
+        <span>{error}</span>
+      </div>
+      <button
+        type="button"
+        className="orren-icon-btn"
+        onClick={onClear}
+        aria-label="Dismiss error"
+      >
+        <X size={13} />
+      </button>
+    </div>
+  );
+}
+
 export function OrrenMessageList({
   className,
   emptyState,
@@ -440,22 +623,7 @@ export function OrrenMessageList({
 
   return (
     <MessageScroller key={activeSessionId ?? "draft"} className={className} loading={stepsLoading}>
-      {error && (
-        <div className="orren-error-banner" role="alert">
-          <div className="orren-error-left">
-            <AlertTriangle size={14} />
-            <span>{error}</span>
-          </div>
-          <button
-            type="button"
-            className="orren-icon-btn"
-            onClick={clearError}
-            aria-label="Dismiss error"
-          >
-            <X size={13} />
-          </button>
-        </div>
-      )}
+      {error && <MessageListErrorBanner error={error} onClear={clearError} />}
 
       {stepsLoading ? (
         <div className="orren-center-state">
@@ -464,44 +632,15 @@ export function OrrenMessageList({
         </div>
       ) : showWelcome ? (
         emptyState ?? (
-          <div className="orren-welcome">
-            <div className="orren-welcome-icon">
-              {resolvedAgent.avatarUrl ? (
-                // eslint-disable-next-line @next/next/no-img-element
-                <img
-                  src={resolvedAgent.avatarUrl}
-                  alt={resolvedAgent.name}
-                  className="orren-avatar-img"
-                />
-              ) : (
-                <Sparkles size={20} />
-              )}
-            </div>
-            <h3 className="orren-welcome-title">
-              {config.identity.welcomeTitle}
-            </h3>
-            {config.identity.welcomeSubtitle && (
-              <p className="orren-welcome-subtitle">
-                {config.identity.welcomeSubtitle}
-              </p>
-            )}
-            {!readOnly && config.identity.starterPrompts.length > 0 && (
-              <div className="orren-starters">
-                {config.identity.starterPrompts
-                  .filter((p) => p.trim())
-                  .map((prompt, idx) => (
-                    <button
-                      key={`${prompt}-${idx}`}
-                      type="button"
-                      className="orren-starter-btn"
-                      onClick={() => void sendMessage(prompt)}
-                    >
-                      {prompt}
-                    </button>
-                  ))}
-              </div>
-            )}
-          </div>
+          <WelcomeEmptyState
+            agentAvatarUrl={resolvedAgent.avatarUrl}
+            agentName={resolvedAgent.name}
+            welcomeTitle={config.identity.welcomeTitle}
+            welcomeSubtitle={config.identity.welcomeSubtitle}
+            starterPrompts={config.identity.starterPrompts}
+            readOnly={readOnly}
+            onSelectPrompt={(prompt) => void sendMessage(prompt)}
+          />
         )
       ) : (
         <div className="orren-timeline" role="log" aria-relevant="additions">
@@ -572,79 +711,11 @@ export function OrrenMessageList({
               );
             }
 
-            const hasMcpConnect = item.tools.some((t) =>
-              Boolean(parseMcpConnectToolResult(t.result, t.toolName))
-            );
-            const hasHumanApproval = item.tools.some((t) =>
-              Boolean(t.approvalId)
-            );
-            const hasInteractivePlatformCard = item.tools.some(
-              (t) =>
-                t.toolName === "ask_user" ||
-                t.toolName === "request_feedback" ||
-                t.toolName === "submit_feedback" ||
-                t.toolName === "generate_image" ||
-                Boolean(parseFeedbackRequestToolResult(t.result)) ||
-                Boolean(parseFeedbackSubmittedToolResult(t.result)) ||
-                Boolean(parseGeneratedImagesToolResult(t.result))
-            );
-            const subagentDisplay = config.behavior.subagentDisplay ?? "hidden";
-            const visibleToolsCount = item.tools.filter((t) => {
-              if (t.toolName === "update_plan") {
-                return false;
-              }
-              if (t.toolName === "handoff_to_agent") {
-                return subagentDisplay === "detailed" && Boolean(t.isError);
-              }
-              if (t.toolName === "call_subagent") {
-                return subagentDisplay !== "hidden";
-              }
-              return config.behavior.toolCallsDisplay !== "hidden";
-            }).length;
-            const hasVisibleContent =
-              item.contentParts.length > 0 ||
-              hasMcpConnect ||
-              hasHumanApproval ||
-              hasInteractivePlatformCard ||
-              (config.behavior.reasoningDisplay !== "hidden" &&
-                item.reasoningParts.length > 0) ||
-              visibleToolsCount > 0;
-
-            if (!hasVisibleContent) return null;
-
-            const effectiveSenderName =
-              item.handoffMeta && subagentDisplay === "hidden"
-                ? resolvedAgent.name
-                : item.agentName || resolvedAgent.name;
-
             return (
-              <OrrenMessageItem
+              <AssistantTurnRow
                 key={`assistant-${index}`}
-                role="assistant"
-                senderName={effectiveSenderName}
-                avatarUrl={resolvedAgent.avatarUrl}
-                content={item.contentParts.join("\n\n")}
-                reasoning={item.reasoningParts.join("\n\n")}
-                tools={item.tools}
-                handoffMeta={item.handoffMeta}
-                inputTokens={item.inputTokens}
-                cachedInputTokens={item.cachedInputTokens}
-                outputTokens={item.outputTokens}
-                totalTokens={item.totalTokens}
-                totalCostUsd={item.hasCost ? item.totalCostUsd : undefined}
-                uncachedInputCostUsd={
-                  item.hasCost ? item.uncachedInputCostUsd : undefined
-                }
-                cachedInputCostUsd={
-                  item.hasCost ? item.cachedInputCostUsd : undefined
-                }
-                cacheWriteCostUsd={
-                  item.hasCost ? item.cacheWriteCostUsd : undefined
-                }
-                outputCostUsd={item.hasCost ? item.outputCostUsd : undefined}
-                costSource={item.costSource}
-                timestamp={item.timestamp}
-                feedbackStepId={item.feedbackStepId}
+                item={item}
+                resolvedAgent={resolvedAgent}
                 layout={config.layout}
                 behavior={config.behavior}
                 renderToolCall={renderToolCall}

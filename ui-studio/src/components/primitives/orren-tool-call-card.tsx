@@ -230,6 +230,197 @@ function renderCategoryIcon(icon: OrrenToolCallIconKind) {
   }
 }
 
+function getWebHeaderMeta(webResult: ParsedWebResult | null): string | undefined {
+  if (webResult?.type === "orren_web_search") {
+    const count = webResult.resultCount ?? webResult.results?.length ?? 0;
+    return `${count} result${count === 1 ? "" : "s"}`;
+  }
+  if (webResult?.type === "orren_web_browse") {
+    const backendLabel =
+      webResult.backend === "computer" ? "Computer" : "Cloud Browser";
+    const steps = webResult.stepsTaken ?? 0;
+    return `${backendLabel} · ${steps} step${steps === 1 ? "" : "s"}`;
+  }
+  return undefined;
+}
+
+function WebSearchResultView({ webResult }: { webResult: ParsedWebSearchResult }) {
+  return (
+    <div className="orren-web-result">
+      {webResult.query && (
+        <div className="orren-web-query">
+          Query: <strong>{webResult.query}</strong>
+        </div>
+      )}
+      {(webResult.results ?? []).length === 0 ? (
+        <div className="orren-web-empty">No matching results.</div>
+      ) : (
+        <ul className="orren-web-list">
+          {(webResult.results ?? []).map((item, idx) => (
+            <li key={`${item.url ?? idx}`} className="orren-web-item">
+              {isSafeHttpUrl(item.url) ? (
+                <a
+                  href={item.url}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="orren-web-link"
+                >
+                  <span>{item.title || item.url}</span>
+                  <ExternalLink size={11} />
+                </a>
+              ) : (
+                <span className="orren-web-link">
+                  {item.title || "Untitled"}
+                </span>
+              )}
+              {item.domain && (
+                <span className="orren-web-domain">{item.domain}</span>
+              )}
+              {item.highlights?.[0] && (
+                <p className="orren-web-snippet">
+                  {item.highlights[0].slice(0, 260)}
+                </p>
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}
+
+function WebFetchResultView({ webResult }: { webResult: ParsedWebFetchResult }) {
+  return (
+    <div className="orren-web-result">
+      <div className="orren-web-fetch-head">
+        {isSafeHttpUrl(webResult.finalUrl ?? webResult.url) ? (
+          <a
+            href={webResult.finalUrl ?? webResult.url}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="orren-web-link"
+          >
+            <span>
+              {webResult.title || webResult.finalUrl || webResult.url}
+            </span>
+            <ExternalLink size={11} />
+          </a>
+        ) : (
+          <span>{webResult.title || webResult.url}</span>
+        )}
+        {typeof webResult.charCount === "number" && (
+          <span className="orren-web-domain">
+            {webResult.charCount.toLocaleString()} chars
+          </span>
+        )}
+      </div>
+      {webResult.content && (
+        <pre className="orren-tool-pre">{webResult.content.slice(0, 3000)}</pre>
+      )}
+    </div>
+  );
+}
+
+function WebBrowseResultView({ webResult }: { webResult: ParsedWebBrowseResult }) {
+  return (
+    <div className="orren-web-result">
+      {webResult.summary && (
+        <div className="orren-web-summary">{webResult.summary}</div>
+      )}
+      {(webResult.visitedUrls ?? []).length > 0 && (
+        <div className="orren-web-visited">
+          {(webResult.visitedUrls ?? []).map((u, idx) =>
+            isSafeHttpUrl(u) ? (
+              <a
+                key={`${u}-${idx}`}
+                href={u}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="orren-web-chip"
+                title={u}
+              >
+                <span>{u.replace(/^https?:\/\//i, "").slice(0, 48)}</span>
+                <ExternalLink size={10} />
+              </a>
+            ) : null
+          )}
+        </div>
+      )}
+      {(webResult.actions ?? []).length > 0 && (
+        <details className="orren-web-actions">
+          <summary>Action log ({(webResult.actions ?? []).length})</summary>
+          <ol className="orren-web-action-list">
+            {(webResult.actions ?? []).map((a, idx) => (
+              <li key={idx}>
+                <code>{a.action}</code>
+                {a.target ? ` ${a.target}` : ""}
+                {a.note ? ` — ${a.note}` : ""}
+              </li>
+            ))}
+          </ol>
+        </details>
+      )}
+    </div>
+  );
+}
+
+interface ToolCallDetailsProps {
+  rawToolName: string;
+  webResult: ParsedWebResult | null;
+  argsText: string;
+  resultText: string;
+  done: boolean;
+  isError: boolean;
+}
+
+function ToolCallDetails({
+  rawToolName,
+  webResult,
+  argsText,
+  resultText,
+  done,
+  isError,
+}: ToolCallDetailsProps) {
+  return (
+    <div className="orren-tool-details">
+      <div className="orren-tool-raw-row">
+        <span className="orren-tool-raw-label">Tool</span>
+        <code className="orren-tool-raw-id">{rawToolName}</code>
+      </div>
+
+      {webResult?.type === "orren_web_search" && (
+        <WebSearchResultView webResult={webResult} />
+      )}
+      {webResult?.type === "orren_web_fetch" && (
+        <WebFetchResultView webResult={webResult} />
+      )}
+      {webResult?.type === "orren_web_browse" && (
+        <WebBrowseResultView webResult={webResult} />
+      )}
+
+      {!webResult && !argsText && !resultText && (
+        <span>
+          {done ? "No input or output recorded." : "Waiting for output…"}
+        </span>
+      )}
+      {!webResult && argsText && (
+        <div className="orren-tool-section">
+          <div className="orren-tool-label">Arguments</div>
+          <pre className="orren-tool-pre">{argsText}</pre>
+        </div>
+      )}
+      {!webResult && resultText && (
+        <div className="orren-tool-section">
+          <div className="orren-tool-label">
+            {isError ? "Error Output" : "Result"}
+          </div>
+          <pre className="orren-tool-pre">{resultText}</pre>
+        </div>
+      )}
+    </div>
+  );
+}
+
 export function OrrenToolCallCard({
   toolName,
   mcpServerName,
@@ -299,20 +490,7 @@ export function OrrenToolCallCard({
     isDetailed && expanded && !webResult ? formatJsonPreview(result) : "";
 
   // Only show non-redundant compact outcome metadata (domain is already in the title for web_fetch)
-  const webHeaderMeta = (() => {
-    if (webResult?.type === "orren_web_search") {
-      const count = webResult.resultCount ?? webResult.results?.length ?? 0;
-      return `${count} result${count === 1 ? "" : "s"}`;
-    }
-    if (webResult?.type === "orren_web_browse") {
-      const backendLabel =
-        webResult.backend === "computer" ? "Computer" : "Cloud Browser";
-      const steps = webResult.stepsTaken ?? 0;
-      return `${backendLabel} · ${steps} step${steps === 1 ? "" : "s"}`;
-    }
-    return undefined;
-  })();
-
+  const webHeaderMeta = getWebHeaderMeta(webResult);
   const hasRightContent = Boolean(webHeaderMeta || autoBadge || isDetailed);
 
   return (
@@ -377,152 +555,14 @@ export function OrrenToolCallCard({
       </button>
 
       {isDetailed && expanded && (
-        <div className="orren-tool-details">
-          <div className="orren-tool-raw-row">
-            <span className="orren-tool-raw-label">Tool</span>
-            <code className="orren-tool-raw-id">{formatted.rawToolName}</code>
-          </div>
-
-          {webResult?.type === "orren_web_search" && (
-            <div className="orren-web-result">
-              {webResult.query && (
-                <div className="orren-web-query">
-                  Query: <strong>{webResult.query}</strong>
-                </div>
-              )}
-              {(webResult.results ?? []).length === 0 ? (
-                <div className="orren-web-empty">No matching results.</div>
-              ) : (
-                <ul className="orren-web-list">
-                  {(webResult.results ?? []).map((item, idx) => (
-                    <li key={`${item.url ?? idx}`} className="orren-web-item">
-                      {isSafeHttpUrl(item.url) ? (
-                        <a
-                          href={item.url}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="orren-web-link"
-                        >
-                          <span>{item.title || item.url}</span>
-                          <ExternalLink size={11} />
-                        </a>
-                      ) : (
-                        <span className="orren-web-link">
-                          {item.title || "Untitled"}
-                        </span>
-                      )}
-                      {item.domain && (
-                        <span className="orren-web-domain">{item.domain}</span>
-                      )}
-                      {item.highlights?.[0] && (
-                        <p className="orren-web-snippet">
-                          {item.highlights[0].slice(0, 260)}
-                        </p>
-                      )}
-                    </li>
-                  ))}
-                </ul>
-              )}
-            </div>
-          )}
-
-          {webResult?.type === "orren_web_fetch" && (
-            <div className="orren-web-result">
-              <div className="orren-web-fetch-head">
-                {isSafeHttpUrl(webResult.finalUrl ?? webResult.url) ? (
-                  <a
-                    href={webResult.finalUrl ?? webResult.url}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="orren-web-link"
-                  >
-                    <span>
-                      {webResult.title || webResult.finalUrl || webResult.url}
-                    </span>
-                    <ExternalLink size={11} />
-                  </a>
-                ) : (
-                  <span>{webResult.title || webResult.url}</span>
-                )}
-                {typeof webResult.charCount === "number" && (
-                  <span className="orren-web-domain">
-                    {webResult.charCount.toLocaleString()} chars
-                  </span>
-                )}
-              </div>
-              {webResult.content && (
-                <pre className="orren-tool-pre">
-                  {webResult.content.slice(0, 3000)}
-                </pre>
-              )}
-            </div>
-          )}
-
-          {webResult?.type === "orren_web_browse" && (
-            <div className="orren-web-result">
-              {webResult.summary && (
-                <div className="orren-web-summary">{webResult.summary}</div>
-              )}
-              {(webResult.visitedUrls ?? []).length > 0 && (
-                <div className="orren-web-visited">
-                  {(webResult.visitedUrls ?? []).map((u, idx) =>
-                    isSafeHttpUrl(u) ? (
-                      <a
-                        key={`${u}-${idx}`}
-                        href={u}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="orren-web-chip"
-                        title={u}
-                      >
-                        <span>
-                          {u.replace(/^https?:\/\//i, "").slice(0, 48)}
-                        </span>
-                        <ExternalLink size={10} />
-                      </a>
-                    ) : null
-                  )}
-                </div>
-              )}
-              {(webResult.actions ?? []).length > 0 && (
-                <details className="orren-web-actions">
-                  <summary>
-                    Action log ({(webResult.actions ?? []).length})
-                  </summary>
-                  <ol className="orren-web-action-list">
-                    {(webResult.actions ?? []).map((a, idx) => (
-                      <li key={idx}>
-                        <code>{a.action}</code>
-                        {a.target ? ` ${a.target}` : ""}
-                        {a.note ? ` — ${a.note}` : ""}
-                      </li>
-                    ))}
-                  </ol>
-                </details>
-              )}
-            </div>
-          )}
-
-          {!webResult && !argsText && !resultText && (
-            <span>
-              {done ? "No input or output recorded." : "Waiting for output…"}
-            </span>
-          )}
-          {!webResult && argsText && (
-            <div className="orren-tool-section">
-              <div className="orren-tool-label">Arguments</div>
-              <pre className="orren-tool-pre">{argsText}</pre>
-            </div>
-          )}
-          {!webResult && resultText && (
-            <div className="orren-tool-section">
-              <div className="orren-tool-label">
-                {isError ? "Error Output" : "Result"}
-              </div>
-              <pre className="orren-tool-pre">{resultText}</pre>
-            </div>
-          )}
-        </div>
+        <ToolCallDetails
+          rawToolName={formatted.rawToolName}
+          webResult={webResult}
+          argsText={argsText}
+          resultText={resultText}
+          done={done}
+          isError={isError}
+        />
       )}
     </div>
   );

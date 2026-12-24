@@ -1,3 +1,8 @@
+import {
+  ORREN_LIMIT_ERROR_CODES,
+  mapLimitCodeToStatus,
+  parseSseJsonChunk,
+} from "@westinlet/orren-core";
 import { createNativeAttestationProvider } from "../attestation/native-attestation";
 import type {
   OrrenAgentInfo,
@@ -119,37 +124,8 @@ function parseSseChunk(
   bufferRef: { value: string },
   onEvent: (event: OrrenStreamEvent) => void
 ) {
-  bufferRef.value += chunk;
-  const normalized = bufferRef.value.replace(/\r\n/g, "\n");
-  const blocks = normalized.split("\n\n");
-  bufferRef.value = blocks.pop() ?? "";
-  for (const block of blocks) {
-    const dataLines = block
-      .split("\n")
-      .filter((l) => l.startsWith("data:"))
-      .map((l) => l.slice(5).trim());
-    if (dataLines.length === 0) continue;
-    const raw = dataLines.join("\n");
-    if (!raw || raw === "[DONE]") continue;
-    try {
-      onEvent(JSON.parse(raw) as OrrenStreamEvent);
-    } catch {
-      // Ignore malformed SSE lines
-    }
-  }
+  parseSseJsonChunk(chunk, bufferRef, onEvent);
 }
-
-const ORREN_LIMIT_ERROR_CODES = new Set<string>([
-  "end_user_disabled",
-  "end_user_quota_exceeded",
-  "end_user_spend_limit_exceeded",
-  "session_cost_limit_exceeded",
-  "end_user_rate_limited",
-  "user_group_limit_exceeded",
-  "external_usage_limit_exceeded",
-  "usage_limit_exceeded",
-  "billing_required",
-]);
 
 export class OrrenApiError extends Error {
   readonly status: number;
@@ -198,19 +174,7 @@ export class OrrenApiError extends Error {
 
     if (code && ORREN_LIMIT_ERROR_CODES.has(code)) {
       const limitStatus: OrrenEndUserStatus["status"] =
-        code === "end_user_disabled"
-          ? "disabled"
-          : code === "end_user_quota_exceeded"
-            ? "quota_exceeded"
-            : code === "end_user_spend_limit_exceeded"
-              ? "spend_limit_exceeded"
-              : code === "session_cost_limit_exceeded"
-                ? "session_cost_limit_exceeded"
-                : code === "end_user_rate_limited"
-                  ? "rate_limited"
-                  : code === "user_group_limit_exceeded"
-                    ? "group_limit_exceeded"
-                    : "global_limit_exceeded";
+        mapLimitCodeToStatus(code);
       this.limitInfo = {
         code: code as OrrenLimitErrorCode,
         status: limitStatus,

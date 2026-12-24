@@ -2,18 +2,7 @@
 
 import React, { useCallback, useEffect, useState } from "react";
 import { createPortal } from "react-dom";
-import {
-  Bot,
-  Brain,
-  Check,
-  FileText,
-  Loader2,
-  Plus,
-  Save,
-  Trash2,
-  User,
-  X,
-} from "lucide-react";
+import { Brain, X } from "lucide-react";
 import { useOrren } from "../../context/orren-provider";
 import { cn } from "../../lib/utils";
 import type {
@@ -22,16 +11,11 @@ import type {
   OrrenMemoryOverview,
   OrrenMemoryScope,
 } from "../../types";
-
-function formatBytes(bytes: number): string {
-  if (!Number.isFinite(bytes) || bytes <= 0) return "0 B";
-  if (bytes < 1024) return `${Math.round(bytes)} B`;
-  if (bytes < 1024 * 1024) {
-    const kb = bytes / 1024;
-    return `${kb >= 100 ? Math.round(kb) : Math.round(kb * 10) / 10} KB`;
-  }
-  return `${Math.round((bytes / (1024 * 1024)) * 100) / 100} MB`;
-}
+import {
+  MemoryBody,
+  MemoryScopeChips,
+  MemoryToolbar,
+} from "./parts/orren-memory-drawer-parts";
 
 export interface OrrenMemoryDrawerProps {
   open: boolean;
@@ -39,21 +23,14 @@ export interface OrrenMemoryDrawerProps {
   className?: string;
 }
 
-export function OrrenMemoryDrawer({
-  open,
-  onClose,
-  className,
-}: OrrenMemoryDrawerProps) {
+function useMemoryDrawerData(open: boolean) {
   const {
     activeSession,
     selectedAgentId,
     resolvedAgent,
-    themeCssVars,
     getMemoryOverview,
     listMemoryFiles,
     readMemoryFile,
-    writeMemoryFile,
-    deleteMemoryFile,
   } = useOrren();
 
   const [overview, setOverview] = useState<OrrenMemoryOverview | null>(null);
@@ -66,10 +43,6 @@ export function OrrenMemoryDrawer({
   );
   const [draft, setDraft] = useState("");
   const [loading, setLoading] = useState(false);
-  const [saving, setSaving] = useState(false);
-  const [savedFlag, setSavedFlag] = useState(false);
-  const [creating, setCreating] = useState(false);
-  const [newPath, setNewPath] = useState("MEMORY.md");
   const [error, setError] = useState<string | null>(null);
 
   const loadOverview = useCallback(async () => {
@@ -120,7 +93,8 @@ export function OrrenMemoryDrawer({
     void (async () => {
       const ov = await loadOverview();
       if (cancelled || !ov) return;
-      const currentAgentId = activeSession?.agentId ?? selectedAgentId ?? undefined;
+      const currentAgentId =
+        activeSession?.agentId ?? selectedAgentId ?? undefined;
       const hasCurrentAgent =
         currentAgentId &&
         ov.agentMemories.some((a) => a.agentId === currentAgentId);
@@ -161,15 +135,6 @@ export function OrrenMemoryDrawer({
     readMemoryFile,
   ]);
 
-  useEffect(() => {
-    if (!open) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose();
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [open, onClose]);
-
   const activeAgentId = activeSession?.agentId ?? selectedAgentId ?? undefined;
   const displayedAgentMemories = React.useMemo(() => {
     const list = overview?.agentMemories ?? [];
@@ -190,83 +155,141 @@ export function OrrenMemoryDrawer({
     return list;
   }, [activeAgentId, overview?.agentMemories, resolvedAgent.name]);
 
-  if (!open) return null;
+  return {
+    overview,
+    scope,
+    setScope,
+    agentId,
+    setAgentId,
+    fileList,
+    setFileList,
+    selectedPath,
+    setSelectedPath,
+    activeFile,
+    setActiveFile,
+    draft,
+    setDraft,
+    loading,
+    error,
+    setError,
+    loadOverview,
+    loadFiles,
+    displayedAgentMemories,
+  };
+}
 
-  const isDirty = Boolean(activeFile && draft !== activeFile.content);
-  const usedBytes = fileList?.usedBytes ?? 0;
-  const limitBytes = fileList?.limitBytes ?? 0;
-  const pct = limitBytes > 0 ? Math.min(100, Math.round((usedBytes / limitBytes) * 100)) : 0;
+interface MemoryDrawerActionsParams {
+  scope: OrrenMemoryScope;
+  agentId: string | undefined;
+  selectedPath: string | null;
+  draft: string;
+  newPath: string;
+  setScope: (scope: OrrenMemoryScope) => void;
+  setAgentId: (agentId: string | undefined) => void;
+  setFileList: (list: OrrenMemoryFileList | null) => void;
+  setSelectedPath: (path: string | null) => void;
+  setActiveFile: (file: OrrenMemoryFileContent | null) => void;
+  setDraft: (content: string) => void;
+  setError: (err: string | null) => void;
+  setCreating: (creating: boolean) => void;
+  setNewPath: (path: string) => void;
+  loadOverview: () => Promise<OrrenMemoryOverview | null>;
+  loadFiles: (
+    nextScope: OrrenMemoryScope,
+    nextAgentId?: string
+  ) => Promise<void>;
+}
+
+function useMemoryDrawerActions(params: MemoryDrawerActionsParams) {
+  const { listMemoryFiles, readMemoryFile, writeMemoryFile, deleteMemoryFile } =
+    useOrren();
+  const [saving, setSaving] = useState(false);
+  const [savedFlag, setSavedFlag] = useState(false);
 
   const selectScope = async (
     nextScope: OrrenMemoryScope,
     nextAgentId?: string
   ) => {
-    setScope(nextScope);
-    setAgentId(nextAgentId);
-    setSelectedPath(null);
-    setActiveFile(null);
-    setDraft("");
-    setCreating(false);
-    await loadFiles(nextScope, nextAgentId);
+    params.setScope(nextScope);
+    params.setAgentId(nextAgentId);
+    params.setSelectedPath(null);
+    params.setActiveFile(null);
+    params.setDraft("");
+    params.setCreating(false);
+    await params.loadFiles(nextScope, nextAgentId);
   };
 
   const selectFile = async (path: string) => {
-    setSelectedPath(path);
-    setError(null);
+    params.setSelectedPath(path);
+    params.setError(null);
     try {
-      const res = await readMemoryFile(scope, path, agentId);
-      setActiveFile(res.file);
-      setDraft(res.file.content);
+      const res = await readMemoryFile(params.scope, path, params.agentId);
+      params.setActiveFile(res.file);
+      params.setDraft(res.file.content);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to read file.");
+      params.setError(
+        err instanceof Error ? err.message : "Failed to read file."
+      );
     }
   };
 
   const handleSave = async () => {
-    if (!selectedPath) return;
+    if (!params.selectedPath) return;
     setSaving(true);
-    setError(null);
+    params.setError(null);
     try {
       await writeMemoryFile({
-        scope,
-        ...(scope === "agent" && agentId ? { agentId } : {}),
-        path: selectedPath,
-        content: draft,
+        scope: params.scope,
+        ...(params.scope === "agent" && params.agentId
+          ? { agentId: params.agentId }
+          : {}),
+        path: params.selectedPath,
+        content: params.draft,
       });
       setSavedFlag(true);
       setTimeout(() => setSavedFlag(false), 1500);
-      await loadOverview();
-      await loadFiles(scope, agentId);
+      await params.loadOverview();
+      await params.loadFiles(params.scope, params.agentId);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to save memory.");
+      params.setError(
+        err instanceof Error ? err.message : "Failed to save memory."
+      );
     } finally {
       setSaving(false);
     }
   };
 
   const handleCreate = async () => {
-    const trimmed = newPath.trim();
+    const trimmed = params.newPath.trim();
     if (!trimmed) return;
     setSaving(true);
-    setError(null);
+    params.setError(null);
     try {
       const res = await writeMemoryFile({
-        scope,
-        ...(scope === "agent" && agentId ? { agentId } : {}),
+        scope: params.scope,
+        ...(params.scope === "agent" && params.agentId
+          ? { agentId: params.agentId }
+          : {}),
         path: trimmed,
         content: `# ${trimmed.replace(/\.md$/i, "")}\n\n`,
       });
-      setCreating(false);
-      setNewPath("notes.md");
-      await loadOverview();
-      const list = await listMemoryFiles(scope, agentId);
-      setFileList(list);
-      setSelectedPath(res.path);
-      const readRes = await readMemoryFile(scope, res.path, agentId);
-      setActiveFile(readRes.file);
-      setDraft(readRes.file.content);
+      params.setCreating(false);
+      params.setNewPath("notes.md");
+      await params.loadOverview();
+      const list = await listMemoryFiles(params.scope, params.agentId);
+      params.setFileList(list);
+      params.setSelectedPath(res.path);
+      const readRes = await readMemoryFile(
+        params.scope,
+        res.path,
+        params.agentId
+      );
+      params.setActiveFile(readRes.file);
+      params.setDraft(readRes.file.content);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to create file.");
+      params.setError(
+        err instanceof Error ? err.message : "Failed to create file."
+      );
     } finally {
       setSaving(false);
     }
@@ -274,13 +297,15 @@ export function OrrenMemoryDrawer({
 
   const handleDelete = async (path: string) => {
     setSaving(true);
-    setError(null);
+    params.setError(null);
     try {
-      await deleteMemoryFile(scope, { path, agentId });
-      await loadOverview();
-      await loadFiles(scope, agentId);
+      await deleteMemoryFile(params.scope, { path, agentId: params.agentId });
+      await params.loadOverview();
+      await params.loadFiles(params.scope, params.agentId);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to delete file.");
+      params.setError(
+        err instanceof Error ? err.message : "Failed to delete file."
+      );
     } finally {
       setSaving(false);
     }
@@ -288,17 +313,78 @@ export function OrrenMemoryDrawer({
 
   const handleClearScope = async () => {
     setSaving(true);
-    setError(null);
+    params.setError(null);
     try {
-      await deleteMemoryFile(scope, { agentId, clearAll: true });
-      await loadOverview();
-      await loadFiles(scope, agentId);
+      await deleteMemoryFile(params.scope, {
+        agentId: params.agentId,
+        clearAll: true,
+      });
+      await params.loadOverview();
+      await params.loadFiles(params.scope, params.agentId);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to clear memory.");
+      params.setError(
+        err instanceof Error ? err.message : "Failed to clear memory."
+      );
     } finally {
       setSaving(false);
     }
   };
+
+  return {
+    saving,
+    savedFlag,
+    selectScope,
+    selectFile,
+    handleSave,
+    handleCreate,
+    handleDelete,
+    handleClearScope,
+  };
+}
+
+export function OrrenMemoryDrawer({
+  open,
+  onClose,
+  className,
+}: OrrenMemoryDrawerProps) {
+  const { themeCssVars } = useOrren();
+  const data = useMemoryDrawerData(open);
+  const [creating, setCreating] = useState(false);
+  const [newPath, setNewPath] = useState("MEMORY.md");
+
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") onClose();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [open, onClose]);
+
+  const actions = useMemoryDrawerActions({
+    scope: data.scope,
+    agentId: data.agentId,
+    selectedPath: data.selectedPath,
+    draft: data.draft,
+    newPath,
+    setScope: data.setScope,
+    setAgentId: data.setAgentId,
+    setFileList: data.setFileList,
+    setSelectedPath: data.setSelectedPath,
+    setActiveFile: data.setActiveFile,
+    setDraft: data.setDraft,
+    setError: data.setError,
+    setCreating,
+    setNewPath,
+    loadOverview: data.loadOverview,
+    loadFiles: data.loadFiles,
+  });
+
+  if (!open) return null;
+
+  const isDirty = Boolean(
+    data.activeFile && data.draft !== data.activeFile.content
+  );
 
   const modalContent = (
     <div className="orren-ui" style={themeCssVars}>
@@ -311,193 +397,67 @@ export function OrrenMemoryDrawer({
           if (e.target === e.currentTarget) onClose();
         }}
       >
-      <div className="orren-memory-modal">
-        <div className="orren-memory-header">
-          <div className="orren-memory-title">
-            <Brain size={16} />
-            <span>Memory</span>
-          </div>
-          <button
-            type="button"
-            className="orren-icon-btn"
-            onClick={onClose}
-            aria-label="Close memory"
-          >
-            <X size={16} />
-          </button>
-        </div>
-
-        {error && <div className="orren-memory-error">{error}</div>}
-
-        <div className="orren-memory-scopes">
-          <button
-            type="button"
-            className={cn(
-              "orren-memory-scope-chip",
-              scope === "user" && "is-active"
-            )}
-            onClick={() => void selectScope("user")}
-          >
-            <User size={12} />
-            <span>User Memory</span>
-            {overview && (
-              <span className="orren-memory-chip-count">
-                {overview.userMemory.fileCount}
-              </span>
-            )}
-          </button>
-          {displayedAgentMemories.map((item) => (
-            <button
-              key={item.agentId}
-              type="button"
-              className={cn(
-                "orren-memory-scope-chip",
-                scope === "agent" && agentId === item.agentId && "is-active"
-              )}
-              onClick={() => void selectScope("agent", item.agentId)}
-            >
-              <Bot size={12} />
-              <span>{item.agentName}</span>
-              <span className="orren-memory-chip-count">{item.fileCount}</span>
-            </button>
-          ))}
-        </div>
-
-        <div className="orren-memory-toolbar">
-          <div className="orren-memory-quota">
-            <span>
-              {formatBytes(usedBytes)} / {formatBytes(limitBytes)} ·{" "}
-              {fileList?.fileCount ?? 0}/{fileList?.maxFiles ?? 50} files
-            </span>
-            <div className="orren-memory-quota-bar">
-              <div
-                className="orren-memory-quota-fill"
-                style={{ width: `${pct}%` }}
-              />
+        <div className="orren-memory-modal">
+          <div className="orren-memory-header">
+            <div className="orren-memory-title">
+              <Brain size={16} />
+              <span>Memory</span>
             </div>
-          </div>
-          <div className="orren-memory-toolbar-actions">
             <button
               type="button"
-              className="orren-subtle-btn"
-              onClick={() => {
-                setNewPath(
-                  (fileList?.files ?? []).some((f) => f.path === "MEMORY.md")
-                    ? "notes.md"
-                    : "MEMORY.md"
-                );
-                setCreating((v) => !v);
-              }}
+              className="orren-icon-btn"
+              onClick={onClose}
+              aria-label="Close memory"
             >
-              <Plus size={12} />
-              <span>New</span>
-            </button>
-            {(fileList?.fileCount ?? 0) > 0 && (
-              <button
-                type="button"
-                className="orren-subtle-btn orren-memory-danger"
-                disabled={saving}
-                onClick={() => void handleClearScope()}
-              >
-                <Trash2 size={12} />
-                <span>Clear</span>
-              </button>
-            )}
-          </div>
-        </div>
-
-        {creating && (
-          <div className="orren-memory-new-row">
-            <input
-              type="text"
-              value={newPath}
-              onChange={(e) => setNewPath(e.target.value)}
-              placeholder="MEMORY.md or topic.md"
-              className="orren-memory-input"
-              aria-label="New memory file path"
-            />
-            <button
-              type="button"
-              className="orren-memory-primary-btn"
-              disabled={saving || !newPath.trim()}
-              onClick={() => void handleCreate()}
-            >
-              Create
+              <X size={16} />
             </button>
           </div>
-        )}
 
-        <div className="orren-memory-body">
-          <div className="orren-memory-files">
-            {loading && !fileList ? (
-              <div className="orren-memory-empty">
-                <Loader2 size={14} className="orren-spin" />
-              </div>
-            ) : (fileList?.files ?? []).length === 0 ? (
-              <div className="orren-memory-empty">No files stored yet.</div>
-            ) : (
-              (fileList?.files ?? []).map((f) => (
-                <div
-                  key={f.path}
-                  className={cn(
-                    "orren-memory-file-row",
-                    selectedPath === f.path && "is-active"
-                  )}
-                >
-                  <button
-                    type="button"
-                    className="orren-memory-file-btn"
-                    onClick={() => void selectFile(f.path)}
-                  >
-                    <FileText size={12} />
-                    <span className="orren-truncate">{f.path}</span>
-                  </button>
-                  <button
-                    type="button"
-                    className="orren-icon-btn"
-                    disabled={saving}
-                    onClick={() => void handleDelete(f.path)}
-                    aria-label={`Delete ${f.path}`}
-                  >
-                    <Trash2 size={11} />
-                  </button>
-                </div>
-              ))
-            )}
-          </div>
+          {data.error && <div className="orren-memory-error">{data.error}</div>}
 
-          <div className="orren-memory-editor">
-            {activeFile ? (
-              <>
-                <div className="orren-memory-editor-bar">
-                  <span className="orren-memory-file-label">
-                    {activeFile.path}
-                  </span>
-                  <button
-                    type="button"
-                    className="orren-memory-primary-btn"
-                    disabled={!isDirty || saving}
-                    onClick={() => void handleSave()}
-                  >
-                    {savedFlag ? <Check size={12} /> : <Save size={12} />}
-                    <span>{savedFlag ? "Saved" : "Save"}</span>
-                  </button>
-                </div>
-                <textarea
-                  className="orren-memory-textarea"
-                  value={draft}
-                  onChange={(e) => setDraft(e.target.value)}
-                  aria-label={`Edit ${activeFile.path}`}
-                />
-              </>
-            ) : (
-              <div className="orren-memory-empty">
-                Select a memory file or create one.
-              </div>
-            )}
-          </div>
+          <MemoryScopeChips
+            scope={data.scope}
+            agentId={data.agentId}
+            overview={data.overview}
+            displayedAgentMemories={data.displayedAgentMemories}
+            onSelectScope={(nextScope, nextAgentId) =>
+              void actions.selectScope(nextScope, nextAgentId)
+            }
+          />
+
+          <MemoryToolbar
+            fileList={data.fileList}
+            saving={actions.saving}
+            creating={creating}
+            newPath={newPath}
+            onToggleCreating={() => {
+              setNewPath(
+                (data.fileList?.files ?? []).some((f) => f.path === "MEMORY.md")
+                  ? "notes.md"
+                  : "MEMORY.md"
+              );
+              setCreating((v) => !v);
+            }}
+            onNewPathChange={setNewPath}
+            onCreate={() => void actions.handleCreate()}
+            onClearScope={() => void actions.handleClearScope()}
+          />
+
+          <MemoryBody
+            loading={data.loading}
+            fileList={data.fileList}
+            selectedPath={data.selectedPath}
+            activeFile={data.activeFile}
+            draft={data.draft}
+            isDirty={isDirty}
+            saving={actions.saving}
+            savedFlag={actions.savedFlag}
+            onSelectFile={(path) => void actions.selectFile(path)}
+            onDeleteFile={(path) => void actions.handleDelete(path)}
+            onDraftChange={data.setDraft}
+            onSave={() => void actions.handleSave()}
+          />
         </div>
-      </div>
       </div>
     </div>
   );

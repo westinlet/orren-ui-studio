@@ -1,3 +1,9 @@
+import {
+  ORREN_LIMIT_ERROR_CODES,
+  decodeJwtExpiryMs,
+  mapLimitCodeToStatus,
+  parseSseJsonChunk,
+} from "@westinlet/orren-core";
 import type {
   OrrenAgentInfo,
   OrrenArtifactComment,
@@ -205,70 +211,14 @@ async function consumeSseResponse(
   if (!res.body) return;
   const reader = res.body.getReader();
   const decoder = new TextDecoder();
-  let buffer = "";
+  const bufferRef = { value: "" };
 
   while (true) {
     const { value, done } = await reader.read();
     if (done) break;
-    buffer += decoder.decode(value, { stream: true });
-
-    const frames = buffer.split("\n\n");
-    buffer = frames.pop() ?? "";
-
-    for (const frame of frames) {
-      const lines = frame.split("\n");
-      for (const line of lines) {
-        const trimmed = line.trim();
-        if (!trimmed || trimmed.startsWith(":")) continue;
-        if (trimmed.startsWith("data:")) {
-          const rawJson = trimmed.slice(5).trim();
-          if (!rawJson || rawJson === "[DONE]") continue;
-          try {
-            const parsed = JSON.parse(rawJson) as OrrenStreamEvent;
-            onEvent(parsed);
-          } catch {
-            // ignore malformed SSE chunk
-          }
-        }
-      }
-    }
+    parseSseJsonChunk(decoder.decode(value, { stream: true }), bufferRef, onEvent);
   }
 }
-
-function decodeJwtExpiryMs(token: string): number | null {
-  const parts = token.split(".");
-  if (parts.length !== 3 || !parts[1]) return null;
-  try {
-    const normalized = parts[1].replace(/-/g, "+").replace(/_/g, "/");
-    const padded = normalized.padEnd(Math.ceil(normalized.length / 4) * 4, "=");
-    const jsonStr =
-      typeof atob === "function"
-        ? atob(padded)
-        : typeof Buffer !== "undefined"
-          ? Buffer.from(padded, "base64").toString("utf8")
-          : null;
-    if (!jsonStr) return null;
-    const payload = JSON.parse(jsonStr) as { exp?: unknown };
-    if (typeof payload.exp === "number" && Number.isFinite(payload.exp)) {
-      return payload.exp * 1000;
-    }
-  } catch {
-    // Opaque or malformed token — fall back to default TTL
-  }
-  return null;
-}
-
-const ORREN_LIMIT_ERROR_CODES = new Set<string>([
-  "end_user_disabled",
-  "end_user_quota_exceeded",
-  "end_user_spend_limit_exceeded",
-  "session_cost_limit_exceeded",
-  "end_user_rate_limited",
-  "user_group_limit_exceeded",
-  "external_usage_limit_exceeded",
-  "usage_limit_exceeded",
-  "billing_required",
-]);
 
 export class OrrenApiError extends Error {
   readonly status: number;
@@ -317,19 +267,7 @@ export class OrrenApiError extends Error {
 
     if (code && ORREN_LIMIT_ERROR_CODES.has(code)) {
       const limitStatus: OrrenEndUserStatus["status"] =
-        code === "end_user_disabled"
-          ? "disabled"
-          : code === "end_user_quota_exceeded"
-            ? "quota_exceeded"
-            : code === "end_user_spend_limit_exceeded"
-              ? "spend_limit_exceeded"
-              : code === "session_cost_limit_exceeded"
-                ? "session_cost_limit_exceeded"
-                : code === "end_user_rate_limited"
-                  ? "rate_limited"
-                  : code === "user_group_limit_exceeded"
-                    ? "group_limit_exceeded"
-                    : "global_limit_exceeded";
+        mapLimitCodeToStatus(code);
       this.limitInfo = {
         code: code as OrrenLimitErrorCode,
         status: limitStatus,

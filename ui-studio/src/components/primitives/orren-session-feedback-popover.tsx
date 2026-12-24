@@ -18,6 +18,140 @@ export interface OrrenSessionFeedbackPopoverProps {
   className?: string;
 }
 
+interface SessionFeedbackReadOnlyProps {
+  sessionFeedback: ReturnType<typeof useOrren>["sessionFeedback"];
+}
+
+function SessionFeedbackReadOnly({
+  sessionFeedback,
+}: SessionFeedbackReadOnlyProps) {
+  return (
+    <div className="orren-session-feedback-readonly">
+      {sessionFeedback ? (
+        <>
+          <span
+            className={cn(
+              "orren-feedback-rating-badge",
+              sessionFeedback.rating === "positive"
+                ? "orren-feedback-badge-positive"
+                : "orren-feedback-badge-negative"
+            )}
+          >
+            {sessionFeedback.rating === "positive" ? (
+              <ThumbsUp size={11} />
+            ) : (
+              <ThumbsDown size={11} />
+            )}
+            <span>
+              {sessionFeedback.rating === "positive"
+                ? "Helpful"
+                : "Not helpful"}
+            </span>
+          </span>
+          {sessionFeedback.comment && (
+            <p className="orren-feedback-logged-comment">
+              {sessionFeedback.comment}
+            </p>
+          )}
+        </>
+      ) : (
+        <p className="orren-question-resolved-muted">
+          No session feedback recorded yet.
+        </p>
+      )}
+    </div>
+  );
+}
+
+interface SessionFeedbackFormProps {
+  rating: OrrenFeedbackRating | null;
+  comment: string;
+  hasExisting: boolean;
+  isBusy: boolean;
+  onSelectRating: (rating: OrrenFeedbackRating) => void;
+  onChangeComment: (value: string) => void;
+  onClear: () => void;
+  onSubmit: (e: React.FormEvent) => void;
+}
+
+function SessionFeedbackForm({
+  rating,
+  comment,
+  hasExisting,
+  isBusy,
+  onSelectRating,
+  onChangeComment,
+  onClear,
+  onSubmit,
+}: SessionFeedbackFormProps) {
+  return (
+    <form className="orren-session-feedback-form" onSubmit={onSubmit}>
+      <div className="orren-feedback-thumb-row">
+        <button
+          type="button"
+          onClick={() => onSelectRating("positive")}
+          className={cn(
+            "orren-feedback-thumb-btn",
+            rating === "positive" && "orren-feedback-thumb-btn-positive"
+          )}
+          aria-pressed={rating === "positive"}
+        >
+          <ThumbsUp size={14} />
+          <span>Helpful</span>
+        </button>
+        <button
+          type="button"
+          onClick={() => onSelectRating("negative")}
+          className={cn(
+            "orren-feedback-thumb-btn",
+            rating === "negative" && "orren-feedback-thumb-btn-negative"
+          )}
+          aria-pressed={rating === "negative"}
+        >
+          <ThumbsDown size={14} />
+          <span>Not helpful</span>
+        </button>
+      </div>
+
+      <textarea
+        className="orren-feedback-textarea"
+        rows={3}
+        placeholder="Share feedback on this chat (optional)…"
+        value={comment}
+        onChange={(e) => onChangeComment(e.target.value)}
+      />
+
+      <div className="orren-feedback-card-footer">
+        {hasExisting ? (
+          <button
+            type="button"
+            className="orren-question-btn-skip"
+            disabled={isBusy}
+            onClick={onClear}
+          >
+            <Trash2 size={12} />
+            <span>Remove</span>
+          </button>
+        ) : (
+          <span />
+        )}
+        <button
+          type="submit"
+          className="orren-question-btn-submit"
+          disabled={!rating || isBusy}
+        >
+          {isBusy ? (
+            <Loader2 size={12} className="orren-spin" />
+          ) : (
+            <CheckCircle2 size={12} />
+          )}
+          <span>{hasExisting ? "Update" : "Submit"}</span>
+        </button>
+      </div>
+    </form>
+  );
+}
+
 export function OrrenSessionFeedbackPopover({
   className,
 }: OrrenSessionFeedbackPopoverProps) {
@@ -134,108 +268,18 @@ export function OrrenSessionFeedbackPopover({
           </div>
 
           {isLocked ? (
-            <div className="orren-session-feedback-readonly">
-              {sessionFeedback ? (
-                <>
-                  <span
-                    className={cn(
-                      "orren-feedback-rating-badge",
-                      sessionFeedback.rating === "positive"
-                        ? "orren-feedback-badge-positive"
-                        : "orren-feedback-badge-negative"
-                    )}
-                  >
-                    {sessionFeedback.rating === "positive" ? (
-                      <ThumbsUp size={11} />
-                    ) : (
-                      <ThumbsDown size={11} />
-                    )}
-                    <span>
-                      {sessionFeedback.rating === "positive"
-                        ? "Helpful"
-                        : "Not helpful"}
-                    </span>
-                  </span>
-                  {sessionFeedback.comment && (
-                    <p className="orren-feedback-logged-comment">
-                      {sessionFeedback.comment}
-                    </p>
-                  )}
-                </>
-              ) : (
-                <p className="orren-question-resolved-muted">
-                  No session feedback recorded yet.
-                </p>
-              )}
-            </div>
+            <SessionFeedbackReadOnly sessionFeedback={sessionFeedback} />
           ) : (
-            <form
-              className="orren-session-feedback-form"
+            <SessionFeedbackForm
+              rating={rating}
+              comment={comment}
+              hasExisting={Boolean(sessionFeedback)}
+              isBusy={isBusy}
+              onSelectRating={setRating}
+              onChangeComment={setComment}
+              onClear={() => void handleClear()}
               onSubmit={(e) => void handleSubmit(e)}
-            >
-              <div className="orren-feedback-thumb-row">
-                <button
-                  type="button"
-                  onClick={() => setRating("positive")}
-                  className={cn(
-                    "orren-feedback-thumb-btn",
-                    rating === "positive" && "orren-feedback-thumb-btn-positive"
-                  )}
-                  aria-pressed={rating === "positive"}
-                >
-                  <ThumbsUp size={14} />
-                  <span>Helpful</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setRating("negative")}
-                  className={cn(
-                    "orren-feedback-thumb-btn",
-                    rating === "negative" && "orren-feedback-thumb-btn-negative"
-                  )}
-                  aria-pressed={rating === "negative"}
-                >
-                  <ThumbsDown size={14} />
-                  <span>Not helpful</span>
-                </button>
-              </div>
-
-              <textarea
-                className="orren-feedback-textarea"
-                rows={3}
-                placeholder="Share feedback on this chat (optional)…"
-                value={comment}
-                onChange={(e) => setComment(e.target.value)}
-              />
-
-              <div className="orren-feedback-card-footer">
-                {sessionFeedback ? (
-                  <button
-                    type="button"
-                    className="orren-question-btn-skip"
-                    disabled={isBusy}
-                    onClick={() => void handleClear()}
-                  >
-                    <Trash2 size={12} />
-                    <span>Remove</span>
-                  </button>
-                ) : (
-                  <span />
-                )}
-                <button
-                  type="submit"
-                  className="orren-question-btn-submit"
-                  disabled={!rating || isBusy}
-                >
-                  {isBusy ? (
-                    <Loader2 size={12} className="orren-spin" />
-                  ) : (
-                    <CheckCircle2 size={12} />
-                  )}
-                  <span>{sessionFeedback ? "Update" : "Submit"}</span>
-                </button>
-              </div>
-            </form>
+            />
           )}
         </div>
       )}

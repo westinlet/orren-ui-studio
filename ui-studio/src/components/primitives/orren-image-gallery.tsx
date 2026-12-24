@@ -181,6 +181,100 @@ export function OrrenImageAttachmentThumb({
 
 const EMPTY_IMAGES: OrrenGalleryImage[] = [];
 
+interface GalleryTopBarProps {
+  filename: string;
+  index: number;
+  total: number;
+  onDownload: () => void;
+  onClose: () => void;
+}
+
+function GalleryTopBar({
+  filename,
+  index,
+  total,
+  onDownload,
+  onClose,
+}: GalleryTopBarProps) {
+  return (
+    <div className="orren-gallery-topbar">
+      <div className="orren-gallery-meta">
+        <span className="orren-gallery-filename" title={filename}>
+          {filename}
+        </span>
+        {total > 1 && (
+          <span className="orren-gallery-counter">
+            {index + 1} / {total}
+          </span>
+        )}
+      </div>
+      <div className="orren-gallery-actions">
+        <button
+          type="button"
+          className="orren-gallery-btn"
+          onClick={onDownload}
+          aria-label={`Download ${filename}`}
+          title="Download"
+        >
+          <Download size={16} />
+        </button>
+        <button
+          type="button"
+          className="orren-gallery-btn"
+          onClick={onClose}
+          aria-label="Close gallery"
+          title="Close (Esc)"
+        >
+          <X size={18} />
+        </button>
+      </div>
+    </div>
+  );
+}
+
+interface GalleryThumbStripProps {
+  images: OrrenGalleryImage[];
+  index: number;
+  filePreviewUrls: Record<string, string>;
+  onSelect: (index: number) => void;
+}
+
+function GalleryThumbStrip({
+  images,
+  index,
+  filePreviewUrls,
+  onSelect,
+}: GalleryThumbStripProps) {
+  return (
+    <div className="orren-gallery-strip" role="tablist" aria-label="Message images">
+      {images.map((img, i) => {
+        const thumbUrl = img.previewUrl || filePreviewUrls[img.fileId];
+        return (
+          <button
+            key={`${img.fileId}-${i}`}
+            type="button"
+            role="tab"
+            aria-selected={i === index}
+            className={cn(
+              "orren-gallery-strip-item",
+              i === index && "orren-gallery-strip-item-active"
+            )}
+            onClick={() => onSelect(i)}
+            aria-label={`View ${img.filename}`}
+          >
+            {thumbUrl ? (
+              /* eslint-disable-next-line @next/next/no-img-element */
+              <img src={thumbUrl} alt="" />
+            ) : (
+              <ImageIcon size={14} />
+            )}
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
 export function OrrenImageGallery({ inDialog = false }: { inDialog?: boolean } = {}) {
   const {
     galleryState,
@@ -270,38 +364,13 @@ export function OrrenImageGallery({ inDialog = false }: { inDialog?: boolean } =
         if (e.target === e.currentTarget) closeImageGallery();
       }}
     >
-      <div className="orren-gallery-topbar">
-        <div className="orren-gallery-meta">
-          <span className="orren-gallery-filename" title={active.filename}>
-            {active.filename}
-          </span>
-          {hasMultiple && (
-            <span className="orren-gallery-counter">
-              {index + 1} / {images.length}
-            </span>
-          )}
-        </div>
-        <div className="orren-gallery-actions">
-          <button
-            type="button"
-            className="orren-gallery-btn"
-            onClick={handleDownload}
-            aria-label={`Download ${active.filename}`}
-            title="Download"
-          >
-            <Download size={16} />
-          </button>
-          <button
-            type="button"
-            className="orren-gallery-btn"
-            onClick={closeImageGallery}
-            aria-label="Close gallery"
-            title="Close (Esc)"
-          >
-            <X size={18} />
-          </button>
-        </div>
-      </div>
+      <GalleryTopBar
+        filename={active.filename}
+        index={index}
+        total={images.length}
+        onDownload={handleDownload}
+        onClose={closeImageGallery}
+      />
 
       <div
         className="orren-gallery-stage"
@@ -366,32 +435,12 @@ export function OrrenImageGallery({ inDialog = false }: { inDialog?: boolean } =
       </div>
 
       {hasMultiple && (
-        <div className="orren-gallery-strip" role="tablist" aria-label="Message images">
-          {images.map((img, i) => {
-            const thumbUrl = img.previewUrl || filePreviewUrls[img.fileId];
-            return (
-              <button
-                key={`${img.fileId}-${i}`}
-                type="button"
-                role="tab"
-                aria-selected={i === index}
-                className={cn(
-                  "orren-gallery-strip-item",
-                  i === index && "orren-gallery-strip-item-active"
-                )}
-                onClick={() => setGalleryIndex(i)}
-                aria-label={`View ${img.filename}`}
-              >
-                {thumbUrl ? (
-                  /* eslint-disable-next-line @next/next/no-img-element */
-                  <img src={thumbUrl} alt="" />
-                ) : (
-                  <ImageIcon size={14} />
-                )}
-              </button>
-            );
-          })}
-        </div>
+        <GalleryThumbStrip
+          images={images}
+          index={index}
+          filePreviewUrls={filePreviewUrls}
+          onSelect={setGalleryIndex}
+        />
       )}
     </div>
   );

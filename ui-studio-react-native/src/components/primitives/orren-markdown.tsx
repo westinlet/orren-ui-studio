@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from "react";
 import { Pressable, ScrollView, Text, View, type StyleProp, type TextStyle } from "react-native";
 import { useOrren } from "../../context/orren-provider";
+import type { ResolvedOrrenTheme } from "../../theme";
 
 interface OrrenMarkdownProps {
   content: string;
@@ -98,258 +99,317 @@ function parseBlocks(raw: string): Block[] {
   return blocks;
 }
 
-export function OrrenMarkdown({ content, textColor, style }: OrrenMarkdownProps) {
-  const { theme, adapters } = useOrren();
-  const [copiedIndex, setCopiedIndex] = useState<number | null>(null);
-  const blocks = useMemo(() => parseBlocks(content || ""), [content]);
-  const color = textColor || theme.colors.text;
-
-  const renderInline = (text: string, keyPrefix: string) => {
-    const tokenRegex =
-      /(\*\*[^*]+\*\*|\*[^*]+\*|~~[^~]+~~|`[^`]+`|\[[^\]]+\]\([^)]+\))/g;
-    const parts = text.split(tokenRegex);
-    return parts.map((part, idx) => {
-      const key = `${keyPrefix}_${idx}`;
-      if (part.startsWith("**") && part.endsWith("**")) {
+function renderInlineTokens(
+  text: string,
+  keyPrefix: string,
+  color: string,
+  theme: ResolvedOrrenTheme,
+  openUrl?: (url: string) => Promise<void> | void
+) {
+  const tokenRegex =
+    /(\*\*[^*]+\*\*|\*[^*]+\*|~~[^~]+~~|`[^`]+`|\[[^\]]+\]\([^)]+\))/g;
+  const parts = text.split(tokenRegex);
+  return parts.map((part, idx) => {
+    const key = `${keyPrefix}_${idx}`;
+    if (part.startsWith("**") && part.endsWith("**")) {
+      return (
+        <Text key={key} style={{ fontWeight: "700", color }}>
+          {part.slice(2, -2)}
+        </Text>
+      );
+    }
+    if (part.startsWith("*") && part.endsWith("*")) {
+      return (
+        <Text key={key} style={{ fontStyle: "italic", color }}>
+          {part.slice(1, -1)}
+        </Text>
+      );
+    }
+    if (part.startsWith("~~") && part.endsWith("~~")) {
+      return (
+        <Text
+          key={key}
+          style={{ textDecorationLine: "line-through", color: theme.colors.mutedText }}
+        >
+          {part.slice(2, -2)}
+        </Text>
+      );
+    }
+    if (part.startsWith("`") && part.endsWith("`")) {
+      return (
+        <Text
+          key={key}
+          style={{
+            fontFamily: theme.monoFontFamily,
+            fontSize: 13,
+            backgroundColor: theme.colors.toolSurfaceBg,
+            color,
+          }}
+        >
+          {` ${part.slice(1, -1)} `}
+        </Text>
+      );
+    }
+    const linkMatch = part.match(/^\[([^\]]+)\]\(([^)]+)\)$/);
+    if (linkMatch) {
+      const [, label, rawHref] = linkMatch;
+      const href = rawHref.trim();
+      const isSafeHref = /^(?:https?:\/\/|mailto:)/i.test(href);
+      if (!isSafeHref) {
         return (
-          <Text key={key} style={{ fontWeight: "700", color }}>
-            {part.slice(2, -2)}
-          </Text>
-        );
-      }
-      if (part.startsWith("*") && part.endsWith("*")) {
-        return (
-          <Text key={key} style={{ fontStyle: "italic", color }}>
-            {part.slice(1, -1)}
-          </Text>
-        );
-      }
-      if (part.startsWith("~~") && part.endsWith("~~")) {
-        return (
-          <Text
-            key={key}
-            style={{ textDecorationLine: "line-through", color: theme.colors.mutedText }}
-          >
-            {part.slice(2, -2)}
-          </Text>
-        );
-      }
-      if (part.startsWith("`") && part.endsWith("`")) {
-        return (
-          <Text
-            key={key}
-            style={{
-              fontFamily: theme.monoFontFamily,
-              fontSize: 13,
-              backgroundColor: theme.colors.toolSurfaceBg,
-              color,
-            }}
-          >
-            {` ${part.slice(1, -1)} `}
-          </Text>
-        );
-      }
-      const linkMatch = part.match(/^\[([^\]]+)\]\(([^)]+)\)$/);
-      if (linkMatch) {
-        const [, label, rawHref] = linkMatch;
-        const href = rawHref.trim();
-        const isSafeHref = /^(?:https?:\/\/|mailto:)/i.test(href);
-        if (!isSafeHref) {
-          return (
-            <Text key={key} style={{ color }}>
-              {label}
-            </Text>
-          );
-        }
-        return (
-          <Text
-            key={key}
-            style={{ color: theme.colors.primary, textDecorationLine: "underline" }}
-            onPress={() => {
-              void adapters.openUrl?.(href);
-            }}
-          >
+          <Text key={key} style={{ color }}>
             {label}
           </Text>
         );
       }
       return (
-        <Text key={key} style={{ color }}>
-          {part}
+        <Text
+          key={key}
+          style={{ color: theme.colors.primary, textDecorationLine: "underline" }}
+          onPress={() => {
+            void openUrl?.(href);
+          }}
+        >
+          {label}
         </Text>
       );
-    });
-  };
+    }
+    return (
+      <Text key={key} style={{ color }}>
+        {part}
+      </Text>
+    );
+  });
+}
 
+function MarkdownCodeBlock({
+  block,
+  theme,
+  canCopy,
+  copied,
+  onCopy,
+}: {
+  block: Block;
+  theme: ResolvedOrrenTheme;
+  canCopy: boolean;
+  copied: boolean;
+  onCopy: () => void;
+}) {
   return (
-    <View style={{ gap: 8 }}>
-      {blocks.map((block, idx) => {
-        if (block.kind === "code") {
-          const canCopy = Boolean(adapters.copyToClipboard);
-          return (
-            <View
-              key={idx}
-              style={{
-                borderRadius: theme.radiusSm,
-                borderWidth: 1,
-                borderColor: theme.colors.border,
-                backgroundColor: theme.isDark ? "#0d1117" : "#18181b",
-                overflow: "hidden",
-              }}
-            >
-              {(block.lang || canCopy) && (
-                <View
-                  style={{
-                    flexDirection: "row",
-                    justifyContent: "space-between",
-                    alignItems: "center",
-                    paddingHorizontal: 10,
-                    paddingVertical: 6,
-                    borderBottomWidth: 1,
-                    borderBottomColor: "rgba(255,255,255,0.08)",
-                  }}
-                >
-                  <Text
-                    style={{
-                      fontSize: 11,
-                      color: "#a1a1aa",
-                      fontFamily: theme.monoFontFamily,
-                    }}
-                  >
-                    {block.lang || "code"}
-                  </Text>
-                  {canCopy && (
-                    <Pressable
-                      onPress={() => {
-                        void adapters.copyToClipboard?.(block.text);
-                        setCopiedIndex(idx);
-                        setTimeout(() => setCopiedIndex(null), 1500);
-                      }}
-                    >
-                      <Text style={{ fontSize: 11, color: "#e4e4e7", fontWeight: "600" }}>
-                        {copiedIndex === idx ? "Copied" : "Copy"}
-                      </Text>
-                    </Pressable>
-                  )}
-                </View>
-              )}
-              <ScrollView horizontal showsHorizontalScrollIndicator={false}>
-                <Text
-                  selectable
-                  style={{
-                    padding: 10,
-                    fontSize: 12.5,
-                    lineHeight: 19,
-                    color: "#f4f4f5",
-                    fontFamily: theme.monoFontFamily,
-                  }}
-                >
-                  {block.text}
-                </Text>
-              </ScrollView>
-            </View>
-          );
-        }
+    <View
+      style={{
+        borderRadius: theme.radiusSm,
+        borderWidth: 1,
+        borderColor: theme.colors.border,
+        backgroundColor: theme.isDark ? "#0d1117" : "#18181b",
+        overflow: "hidden",
+      }}
+    >
+      {(block.lang || canCopy) && (
+        <View
+          style={{
+            flexDirection: "row",
+            justifyContent: "space-between",
+            alignItems: "center",
+            paddingHorizontal: 10,
+            paddingVertical: 6,
+            borderBottomWidth: 1,
+            borderBottomColor: "rgba(255,255,255,0.08)",
+          }}
+        >
+          <Text
+            style={{
+              fontSize: 11,
+              color: "#a1a1aa",
+              fontFamily: theme.monoFontFamily,
+            }}
+          >
+            {block.lang || "code"}
+          </Text>
+          {canCopy && (
+            <Pressable onPress={onCopy}>
+              <Text style={{ fontSize: 11, color: "#e4e4e7", fontWeight: "600" }}>
+                {copied ? "Copied" : "Copy"}
+              </Text>
+            </Pressable>
+          )}
+        </View>
+      )}
+      <ScrollView horizontal showsHorizontalScrollIndicator={false}>
+        <Text
+          selectable
+          style={{
+            padding: 10,
+            fontSize: 12.5,
+            lineHeight: 19,
+            color: "#f4f4f5",
+            fontFamily: theme.monoFontFamily,
+          }}
+        >
+          {block.text}
+        </Text>
+      </ScrollView>
+    </View>
+  );
+}
 
-        if (block.kind === "heading") {
-          const fontSize =
-            block.level === 1 ? 20 : block.level === 2 ? 17 : block.level === 3 ? 15.5 : 14.5;
-          return (
+function MarkdownBlock({
+  block,
+  index,
+  color,
+  theme,
+  style,
+  canCopy,
+  copied,
+  onCopyCode,
+  openUrl,
+}: {
+  block: Block;
+  index: number;
+  color: string;
+  theme: ResolvedOrrenTheme;
+  style?: StyleProp<TextStyle>;
+  canCopy: boolean;
+  copied: boolean;
+  onCopyCode: () => void;
+  openUrl?: (url: string) => Promise<void> | void;
+}) {
+  if (block.kind === "code") {
+    return (
+      <MarkdownCodeBlock
+        block={block}
+        theme={theme}
+        canCopy={canCopy}
+        copied={copied}
+        onCopy={onCopyCode}
+      />
+    );
+  }
+
+  if (block.kind === "heading") {
+    const fontSize =
+      block.level === 1 ? 20 : block.level === 2 ? 17 : block.level === 3 ? 15.5 : 14.5;
+    return (
+      <Text
+        selectable
+        style={[
+          {
+            fontSize,
+            fontWeight: "700",
+            color,
+            lineHeight: fontSize * 1.35,
+            fontFamily: theme.fontFamily,
+          },
+          style,
+        ]}
+      >
+        {renderInlineTokens(block.text, `h_${index}`, color, theme, openUrl)}
+      </Text>
+    );
+  }
+
+  if (block.kind === "blockquote") {
+    return (
+      <View
+        style={{
+          borderLeftWidth: 3,
+          borderLeftColor: theme.colors.primary,
+          paddingLeft: 10,
+          paddingVertical: 2,
+        }}
+      >
+        <Text
+          selectable
+          style={[
+            {
+              fontSize: 14,
+              lineHeight: 20,
+              color: theme.colors.mutedText,
+              fontFamily: theme.fontFamily,
+            },
+            style,
+          ]}
+        >
+          {renderInlineTokens(block.text, `q_${index}`, color, theme, openUrl)}
+        </Text>
+      </View>
+    );
+  }
+
+  if (block.kind === "list" && block.items) {
+    return (
+      <View style={{ gap: 4, paddingLeft: 4 }}>
+        {block.items.map((item, j) => (
+          <View key={j} style={{ flexDirection: "row", gap: 8 }}>
+            <Text style={{ color: theme.colors.mutedText, fontSize: 14, lineHeight: 21 }}>
+              •
+            </Text>
             <Text
-              key={idx}
               selectable
               style={[
                 {
-                  fontSize,
-                  fontWeight: "700",
+                  flex: 1,
+                  fontSize: 14.5,
+                  lineHeight: 21,
                   color,
-                  lineHeight: fontSize * 1.35,
                   fontFamily: theme.fontFamily,
                 },
                 style,
               ]}
             >
-              {renderInline(block.text, `h_${idx}`)}
+              {renderInlineTokens(item, `li_${index}_${j}`, color, theme, openUrl)}
             </Text>
-          );
-        }
+          </View>
+        ))}
+      </View>
+    );
+  }
 
-        if (block.kind === "blockquote") {
-          return (
-            <View
-              key={idx}
-              style={{
-                borderLeftWidth: 3,
-                borderLeftColor: theme.colors.primary,
-                paddingLeft: 10,
-                paddingVertical: 2,
-              }}
-            >
-              <Text
-                selectable
-                style={[
-                  {
-                    fontSize: 14,
-                    lineHeight: 20,
-                    color: theme.colors.mutedText,
-                    fontFamily: theme.fontFamily,
-                  },
-                  style,
-                ]}
-              >
-                {renderInline(block.text, `q_${idx}`)}
-              </Text>
-            </View>
-          );
-        }
+  return (
+    <Text
+      selectable
+      style={[
+        {
+          fontSize: 14.5,
+          lineHeight: 21,
+          color,
+          fontFamily: theme.fontFamily,
+        },
+        style,
+      ]}
+    >
+      {renderInlineTokens(block.text, `p_${index}`, color, theme, openUrl)}
+    </Text>
+  );
+}
 
-        if (block.kind === "list" && block.items) {
-          return (
-            <View key={idx} style={{ gap: 4, paddingLeft: 4 }}>
-              {block.items.map((item, j) => (
-                <View key={j} style={{ flexDirection: "row", gap: 8 }}>
-                  <Text style={{ color: theme.colors.mutedText, fontSize: 14, lineHeight: 21 }}>
-                    •
-                  </Text>
-                  <Text
-                    selectable
-                    style={[
-                      {
-                        flex: 1,
-                        fontSize: 14.5,
-                        lineHeight: 21,
-                        color,
-                        fontFamily: theme.fontFamily,
-                      },
-                      style,
-                    ]}
-                  >
-                    {renderInline(item, `li_${idx}_${j}`)}
-                  </Text>
-                </View>
-              ))}
-            </View>
-          );
-        }
+export function OrrenMarkdown({ content, textColor, style }: OrrenMarkdownProps) {
+  const { theme, adapters } = useOrren();
+  const [copiedIndex, setCopiedIndex] = useState<number | null>(null);
+  const blocks = useMemo(() => parseBlocks(content || ""), [content]);
+  const color = textColor || theme.colors.text;
+  const canCopy = Boolean(adapters.copyToClipboard);
 
-        return (
-          <Text
-            key={idx}
-            selectable
-            style={[
-              {
-                fontSize: 14.5,
-                lineHeight: 21,
-                color,
-                fontFamily: theme.fontFamily,
-              },
-              style,
-            ]}
-          >
-            {renderInline(block.text, `p_${idx}`)}
-          </Text>
-        );
-      })}
+  return (
+    <View style={{ gap: 8 }}>
+      {blocks.map((block, idx) => (
+        <MarkdownBlock
+          key={idx}
+          block={block}
+          index={idx}
+          color={color}
+          theme={theme}
+          style={style}
+          canCopy={canCopy}
+          copied={copiedIndex === idx}
+          onCopyCode={() => {
+            void adapters.copyToClipboard?.(block.text);
+            setCopiedIndex(idx);
+            setTimeout(() => setCopiedIndex(null), 1500);
+          }}
+          openUrl={adapters.openUrl}
+        />
+      ))}
     </View>
   );
 }

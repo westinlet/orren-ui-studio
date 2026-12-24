@@ -2,10 +2,11 @@
 
 import React from "react";
 import { AlertCircle, Clock, Lock, Sparkles } from "lucide-react";
-import type {
-  OrrenEndUserStatus,
-  OrrenLimitEventInfo,
-  OrrenLimitUiConfig,
+import {
+  isSafeExternalUrl,
+  type OrrenEndUserStatus,
+  type OrrenLimitEventInfo,
+  type OrrenLimitUiConfig,
 } from "../../types";
 import { cn } from "../../lib/utils";
 
@@ -127,9 +128,9 @@ export function OrrenLimitBanner({
     onCtaClick?.(info);
     if (ctaUrl && typeof window !== "undefined") {
       try {
-        const parsed = new URL(ctaUrl, window.location.href);
-        if (parsed.protocol === "https:" || parsed.protocol === "http:") {
-          window.open(parsed.toString(), "_blank", "noopener,noreferrer");
+        const parsed = new URL(ctaUrl, window.location.href).toString();
+        if (isSafeExternalUrl(parsed)) {
+          window.open(parsed, "_blank", "noopener,noreferrer");
         }
       } catch {
         // Ignore invalid URL

@@ -24,20 +24,23 @@ export interface OrrenComputerViewerProps {
   onClose?: () => void;
 }
 
-export function OrrenComputerViewer({
-  agentId,
-  agentName,
-  displayNumber,
-  className,
-  onClose,
-}: OrrenComputerViewerProps) {
+interface StreamMessage {
+  type: string;
+  data?: string;
+  mimeType?: string;
+  sandboxStatus?: OrrenSandboxStatus;
+  displayNumber?: number;
+  interactive?: boolean;
+  message?: string;
+}
+
+function useComputerStream(
+  agentId: string,
+  displayNumber: number | null | undefined
+) {
   const {
     mode,
     persistentComputer,
-    computerActionBusy,
-    wakeComputer,
-    pauseComputer,
-    resetComputer,
     createDisplayTicket,
     readOnly,
   } = useOrren();
@@ -52,10 +55,7 @@ export function OrrenComputerViewer({
   );
   const [frameSrc, setFrameSrc] = useState<string | null>(null);
   const [warning, setWarning] = useState<string | null>(null);
-  const [confirmReset, setConfirmReset] = useState(false);
-
   const wsRef = useRef<WebSocket | null>(null);
-  const screenRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     setLiveStatus(persistentComputer.sandboxStatus);
@@ -98,15 +98,7 @@ export function OrrenComputerViewer({
       };
       ws.onmessage = (ev) => {
         try {
-          const msg = JSON.parse(String(ev.data)) as {
-            type: string;
-            data?: string;
-            mimeType?: string;
-            sandboxStatus?: OrrenSandboxStatus;
-            displayNumber?: number;
-            interactive?: boolean;
-            message?: string;
-          };
+          const msg = JSON.parse(String(ev.data)) as StreamMessage;
           if (msg.type === "frame" && msg.data) {
             setFrameSrc(
               `data:${msg.mimeType || "image/png"};base64,${msg.data}`
@@ -169,20 +161,323 @@ export function OrrenComputerViewer({
     }
   };
 
+  const sendInput = (event: Record<string, unknown>) => {
+    if (!interactive || readOnly) return;
+    if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
+      wsRef.current.send(JSON.stringify({ type: "input", event }));
+    }
+  };
+
+  return {
+    wsRef,
+    interactive,
+    connecting,
+    liveStatus,
+    setLiveStatus,
+    liveDisplayNumber,
+    frameSrc,
+    setFrameSrc,
+    warning,
+    setWarning,
+    connectStream,
+    toggleInteractive,
+    sendInput,
+  };
+}
+
+interface ComputerViewerToolbarProps {
+  agentName?: string;
+  liveDisplayNumber: number | null;
+  liveStatus: OrrenSandboxStatus;
+  interactive: boolean;
+  readOnly: boolean;
+  computerActionBusy: boolean;
+  mode: string;
+  onToggleInteractive: () => void;
+  onPause: () => void;
+  onWake: () => void;
+  onToggleReset: () => void;
+  onReconnect: () => void;
+  onClose?: () => void;
+}
+
+function ComputerViewerToolbar({
+  agentName,
+  liveDisplayNumber,
+  liveStatus,
+  interactive,
+  readOnly,
+  computerActionBusy,
+  mode,
+  onToggleInteractive,
+  onPause,
+  onWake,
+  onToggleReset,
+  onReconnect,
+  onClose,
+}: ComputerViewerToolbarProps) {
+  return (
+    <div className="orren-computer-toolbar">
+      <div className="orren-computer-toolbar-left">
+        <Monitor size={14} />
+        <span className="orren-computer-title">
+          {agentName ? `${agentName} Display` : "Virtual Display"}
+        </span>
+        {liveDisplayNumber !== null && (
+          <span className="orren-computer-badge">:{liveDisplayNumber}</span>
+        )}
+        <span
+          className={cn(
+            "orren-computer-status-pill",
+            liveStatus === "running"
+              ? "orren-computer-pill-running"
+              : liveStatus === "starting"
+                ? "orren-computer-pill-starting"
+                : "orren-computer-pill-paused"
+          )}
+        >
+          {liveStatus === "running"
+            ? "Running"
+            : liveStatus === "starting"
+              ? "Waking…"
+              : "Sleeping"}
+        </span>
+      </div>
+
+      <div className="orren-computer-toolbar-right">
+        {!readOnly && (
+          <button
+            type="button"
+            onClick={onToggleInteractive}
+            className={cn(
+              "orren-computer-btn",
+              interactive && "orren-computer-btn-active"
+            )}
+            title={
+              interactive
+                ? "Interactive control active (click to return to View-Only)"
+                : "View-Only (click to Take Control)"
+            }
+            data-testid="computer-viewer-control-toggle"
+          >
+            {interactive ? <Hand size={13} /> : <Eye size={13} />}
+            <span>{interactive ? "Controlling" : "Take Control"}</span>
+          </button>
+        )}
+
+        {!readOnly && liveStatus === "running" ? (
+          <button
+            type="button"
+            disabled={computerActionBusy}
+            onClick={onPause}
+            className="orren-computer-btn"
+            title="Sleep shared computer"
+          >
+            <Pause size={13} />
+            <span>Sleep</span>
+          </button>
+        ) : !readOnly ? (
+          <button
+            type="button"
+            disabled={computerActionBusy || liveStatus === "starting"}
+            onClick={onWake}
+            className="orren-computer-btn"
+            title="Wake shared computer"
+          >
+            <Play size={13} />
+            <span>Wake</span>
+          </button>
+        ) : null}
+
+        {!readOnly && (
+          <button
+            type="button"
+            disabled={computerActionBusy}
+            onClick={onToggleReset}
+            className="orren-computer-btn"
+            title="Reset shared computer VM"
+          >
+            <RotateCcw size={13} />
+          </button>
+        )}
+
+        {mode !== "preview" && (
+          <button
+            type="button"
+            onClick={onReconnect}
+            className="orren-computer-btn"
+            title="Reconnect display stream"
+          >
+            <RefreshCw size={13} />
+          </button>
+        )}
+
+        {onClose && (
+          <button
+            type="button"
+            onClick={onClose}
+            className="orren-computer-btn"
+            aria-label="Close display viewer"
+          >
+            <X size={13} />
+          </button>
+        )}
+      </div>
+    </div>
+  );
+}
+
+interface ComputerViewerStageProps {
+  screenRef: React.RefObject<HTMLDivElement | null>;
+  mode: string;
+  agentName?: string;
+  liveDisplayNumber: number | null;
+  liveStatus: OrrenSandboxStatus;
+  interactive: boolean;
+  connecting: boolean;
+  frameSrc: string | null;
+  readOnly: boolean;
+  onClick: (e: React.MouseEvent<HTMLDivElement>) => void;
+  onWheel: (e: React.WheelEvent<HTMLDivElement>) => void;
+  onKeyDown: (e: React.KeyboardEvent<HTMLDivElement>) => void;
+  onWake: () => void;
+}
+
+function ComputerViewerStage({
+  screenRef,
+  mode,
+  agentName,
+  liveDisplayNumber,
+  liveStatus,
+  interactive,
+  connecting,
+  frameSrc,
+  readOnly,
+  onClick,
+  onWheel,
+  onKeyDown,
+  onWake,
+}: ComputerViewerStageProps) {
+  return (
+    <div
+      ref={screenRef}
+      tabIndex={interactive ? 0 : -1}
+      onClick={onClick}
+      onContextMenu={(e) => {
+        if (interactive) {
+          e.preventDefault();
+          onClick(e);
+        }
+      }}
+      onWheel={onWheel}
+      onKeyDown={onKeyDown}
+      className={cn(
+        "orren-computer-stage",
+        interactive && "orren-computer-stage-interactive"
+      )}
+    >
+      {mode === "preview" ? (
+        <div className="orren-computer-preview-mock">
+          <div className="orren-computer-preview-chrome">
+            <span />
+            <span />
+            <span />
+            <div className="orren-computer-preview-url">
+              DISPLAY=:{liveDisplayNumber ?? 10} · Chromium (Isolated Agent
+              Profile)
+            </div>
+          </div>
+          <div className="orren-computer-preview-body">
+            <Monitor size={28} />
+            <strong>{agentName || "Persistent Agent"} Virtual Display</strong>
+            <p>
+              {liveStatus === "running"
+                ? interactive
+                  ? "Interactive control enabled — click or type directly on this display."
+                  : "Live view-only stream. Toggle Take Control to interact."
+                : "Computer is sleeping (auto-pauses after 10 min idle). Click Wake to resume."}
+            </p>
+          </div>
+        </div>
+      ) : frameSrc && liveStatus === "running" ? (
+        // eslint-disable-next-line @next/next/no-img-element
+        <img
+          src={frameSrc}
+          alt={`${agentName || "Agent"} virtual display`}
+          className="orren-computer-frame"
+          draggable={false}
+        />
+      ) : (
+        <div className="orren-computer-empty">
+          {connecting || liveStatus === "starting" ? (
+            <>
+              <Loader2 size={22} className="orren-spin" />
+              <span>
+                {liveStatus === "starting"
+                  ? "Waking shared computer…"
+                  : "Connecting to virtual display…"}
+              </span>
+            </>
+          ) : (
+            <>
+              <Monitor size={24} />
+              <strong>Shared computer is sleeping</strong>
+              <p>
+                Sleeps automatically 10 minutes after all persistent agents
+                finish. Send a message or click Wake to resume instantly.
+              </p>
+              {!readOnly && (
+                <button
+                  type="button"
+                  onClick={onWake}
+                  className="orren-persistent-empty-cta"
+                >
+                  <Play size={13} />
+                  Wake Computer
+                </button>
+              )}
+            </>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+export function OrrenComputerViewer({
+  agentId,
+  agentName,
+  displayNumber,
+  className,
+  onClose,
+}: OrrenComputerViewerProps) {
+  const {
+    mode,
+    computerActionBusy,
+    wakeComputer,
+    pauseComputer,
+    resetComputer,
+    readOnly,
+  } = useOrren();
+
+  const [confirmReset, setConfirmReset] = useState(false);
+  const screenRef = useRef<HTMLDivElement | null>(null);
+  const stream = useComputerStream(agentId, displayNumber);
+
   const handleWake = async () => {
-    setWarning(null);
+    stream.setWarning(null);
     if (
       mode !== "preview" &&
-      wsRef.current &&
-      wsRef.current.readyState === WebSocket.OPEN
+      stream.wsRef.current &&
+      stream.wsRef.current.readyState === WebSocket.OPEN
     ) {
-      setLiveStatus("starting");
-      wsRef.current.send(JSON.stringify({ type: "wake" }));
+      stream.setLiveStatus("starting");
+      stream.wsRef.current.send(JSON.stringify({ type: "wake" }));
       return;
     }
     await wakeComputer(agentId);
     if (mode !== "preview") {
-      void connectStream();
+      void stream.connectStream();
     }
   };
 
@@ -197,18 +492,11 @@ export function OrrenComputerViewer({
     };
   };
 
-  const sendInput = (event: Record<string, unknown>) => {
-    if (!interactive || readOnly) return;
-    if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
-      wsRef.current.send(JSON.stringify({ type: "input", event }));
-    }
-  };
-
   const handleClick = (e: React.MouseEvent<HTMLDivElement>) => {
-    if (!interactive) return;
+    if (!stream.interactive) return;
     screenRef.current?.focus();
     const { x, y } = mapCoords(e);
-    sendInput({
+    stream.sendInput({
       type: e.detail >= 2 ? "dblclick" : "click",
       x,
       y,
@@ -217,9 +505,11 @@ export function OrrenComputerViewer({
   };
 
   const handleWheel = (e: React.WheelEvent<HTMLDivElement>) => {
-    if (!interactive) return;
-    const { x, y } = mapCoords(e as unknown as React.MouseEvent<HTMLDivElement>);
-    sendInput({
+    if (!stream.interactive) return;
+    const { x, y } = mapCoords(
+      e as unknown as React.MouseEvent<HTMLDivElement>
+    );
+    stream.sendInput({
       type: "scroll",
       x,
       y,
@@ -229,10 +519,10 @@ export function OrrenComputerViewer({
   };
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
-    if (!interactive) return;
+    if (!stream.interactive) return;
     e.preventDefault();
     if (e.key.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey) {
-      sendInput({ type: "type", text: e.key });
+      stream.sendInput({ type: "type", text: e.key });
       return;
     }
     const parts: string[] = [];
@@ -241,7 +531,7 @@ export function OrrenComputerViewer({
     if (e.metaKey) parts.push("super");
     if (e.shiftKey && e.key.length > 1) parts.push("shift");
     parts.push(e.key);
-    sendInput({ type: "key", key: parts.join("+") });
+    stream.sendInput({ type: "key", key: parts.join("+") });
   };
 
   return (
@@ -249,113 +539,21 @@ export function OrrenComputerViewer({
       className={cn("orren-computer-viewer", className)}
       data-testid="orren-computer-viewer"
     >
-      <div className="orren-computer-toolbar">
-        <div className="orren-computer-toolbar-left">
-          <Monitor size={14} />
-          <span className="orren-computer-title">
-            {agentName ? `${agentName} Display` : "Virtual Display"}
-          </span>
-          {liveDisplayNumber !== null && (
-            <span className="orren-computer-badge">:{liveDisplayNumber}</span>
-          )}
-          <span
-            className={cn(
-              "orren-computer-status-pill",
-              liveStatus === "running"
-                ? "orren-computer-pill-running"
-                : liveStatus === "starting"
-                  ? "orren-computer-pill-starting"
-                  : "orren-computer-pill-paused"
-            )}
-          >
-            {liveStatus === "running"
-              ? "Running"
-              : liveStatus === "starting"
-                ? "Waking…"
-                : "Sleeping"}
-          </span>
-        </div>
-
-        <div className="orren-computer-toolbar-right">
-          {!readOnly && (
-            <button
-              type="button"
-              onClick={toggleInteractive}
-              className={cn(
-                "orren-computer-btn",
-                interactive && "orren-computer-btn-active"
-              )}
-              title={
-                interactive
-                  ? "Interactive control active (click to return to View-Only)"
-                  : "View-Only (click to Take Control)"
-              }
-              data-testid="computer-viewer-control-toggle"
-            >
-              {interactive ? <Hand size={13} /> : <Eye size={13} />}
-              <span>{interactive ? "Controlling" : "Take Control"}</span>
-            </button>
-          )}
-
-          {!readOnly && liveStatus === "running" ? (
-            <button
-              type="button"
-              disabled={computerActionBusy}
-              onClick={() => void pauseComputer()}
-              className="orren-computer-btn"
-              title="Sleep shared computer"
-            >
-              <Pause size={13} />
-              <span>Sleep</span>
-            </button>
-          ) : !readOnly ? (
-            <button
-              type="button"
-              disabled={computerActionBusy || liveStatus === "starting"}
-              onClick={() => void handleWake()}
-              className="orren-computer-btn"
-              title="Wake shared computer"
-            >
-              <Play size={13} />
-              <span>Wake</span>
-            </button>
-          ) : null}
-
-          {!readOnly && (
-            <button
-              type="button"
-              disabled={computerActionBusy}
-              onClick={() => setConfirmReset((v) => !v)}
-              className="orren-computer-btn"
-              title="Reset shared computer VM"
-            >
-              <RotateCcw size={13} />
-            </button>
-          )}
-
-          {mode !== "preview" && (
-            <button
-              type="button"
-              onClick={() => void connectStream()}
-              className="orren-computer-btn"
-              title="Reconnect display stream"
-            >
-              <RefreshCw size={13} />
-            </button>
-          )}
-
-          {onClose && (
-            <button
-              type="button"
-              onClick={onClose}
-              className="orren-computer-btn"
-              aria-label="Close display viewer"
-            >
-              <X size={13} />
-            </button>
-          )}
-        </div>
-      </div>
+      <ComputerViewerToolbar
+        agentName={agentName}
+        liveDisplayNumber={stream.liveDisplayNumber}
+        liveStatus={stream.liveStatus}
+        interactive={stream.interactive}
+        readOnly={readOnly}
+        computerActionBusy={computerActionBusy}
+        mode={mode}
+        onToggleInteractive={stream.toggleInteractive}
+        onPause={() => void pauseComputer()}
+        onWake={() => void handleWake()}
+        onToggleReset={() => setConfirmReset((v) => !v)}
+        onReconnect={() => void stream.connectStream()}
+        onClose={onClose}
+      />
 
       {confirmReset && (
         <div className="orren-computer-reset-banner">
@@ -369,7 +567,7 @@ export function OrrenComputerViewer({
               className="orren-persistent-confirm-yes"
               onClick={() => {
                 setConfirmReset(false);
-                setFrameSrc(null);
+                stream.setFrameSrc(null);
                 void resetComputer();
               }}
             >
@@ -386,89 +584,25 @@ export function OrrenComputerViewer({
         </div>
       )}
 
-      {warning && <div className="orren-computer-warning">{warning}</div>}
+      {stream.warning && (
+        <div className="orren-computer-warning">{stream.warning}</div>
+      )}
 
-      <div
-        ref={screenRef}
-        tabIndex={interactive ? 0 : -1}
+      <ComputerViewerStage
+        screenRef={screenRef}
+        mode={mode}
+        agentName={agentName}
+        liveDisplayNumber={stream.liveDisplayNumber}
+        liveStatus={stream.liveStatus}
+        interactive={stream.interactive}
+        connecting={stream.connecting}
+        frameSrc={stream.frameSrc}
+        readOnly={readOnly}
         onClick={handleClick}
-        onContextMenu={(e) => {
-          if (interactive) {
-            e.preventDefault();
-            handleClick(e);
-          }
-        }}
         onWheel={handleWheel}
         onKeyDown={handleKeyDown}
-        className={cn(
-          "orren-computer-stage",
-          interactive && "orren-computer-stage-interactive"
-        )}
-      >
-        {mode === "preview" ? (
-          <div className="orren-computer-preview-mock">
-            <div className="orren-computer-preview-chrome">
-              <span />
-              <span />
-              <span />
-              <div className="orren-computer-preview-url">
-                DISPLAY=:{liveDisplayNumber ?? 10} · Chromium (Isolated Agent Profile)
-              </div>
-            </div>
-            <div className="orren-computer-preview-body">
-              <Monitor size={28} />
-              <strong>{agentName || "Persistent Agent"} Virtual Display</strong>
-              <p>
-                {liveStatus === "running"
-                  ? interactive
-                    ? "Interactive control enabled — click or type directly on this display."
-                    : "Live view-only stream. Toggle Take Control to interact."
-                  : "Computer is sleeping (auto-pauses after 10 min idle). Click Wake to resume."}
-              </p>
-            </div>
-          </div>
-        ) : frameSrc && liveStatus === "running" ? (
-          // eslint-disable-next-line @next/next/no-img-element
-          <img
-            src={frameSrc}
-            alt={`${agentName || "Agent"} virtual display`}
-            className="orren-computer-frame"
-            draggable={false}
-          />
-        ) : (
-          <div className="orren-computer-empty">
-            {connecting || liveStatus === "starting" ? (
-              <>
-                <Loader2 size={22} className="orren-spin" />
-                <span>
-                  {liveStatus === "starting"
-                    ? "Waking shared computer…"
-                    : "Connecting to virtual display…"}
-                </span>
-              </>
-            ) : (
-              <>
-                <Monitor size={24} />
-                <strong>Shared computer is sleeping</strong>
-                <p>
-                  Sleeps automatically 10 minutes after all persistent agents
-                  finish. Send a message or click Wake to resume instantly.
-                </p>
-                {!readOnly && (
-                  <button
-                    type="button"
-                    onClick={() => void handleWake()}
-                    className="orren-persistent-empty-cta"
-                  >
-                    <Play size={13} />
-                    Wake Computer
-                  </button>
-                )}
-              </>
-            )}
-          </div>
-        )}
-      </div>
+        onWake={() => void handleWake()}
+      />
     </div>
   );
 }

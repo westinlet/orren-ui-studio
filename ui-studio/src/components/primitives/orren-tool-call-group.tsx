@@ -30,6 +30,55 @@ export interface OrrenToolCallGroupProps {
   className?: string;
 }
 
+function formatToolGroupLiveCounter(count: number, durationMs: number): string {
+  const toolWord = count === 1 ? "tool" : "tools";
+  const elapsed = formatToolWorkDuration(durationMs);
+  if (elapsed && elapsed !== "<1s") {
+    return `${count} ${toolWord} · ${elapsed}`;
+  }
+  return `${count} ${toolWord}`;
+}
+
+interface ToolGroupExpandedListProps {
+  tools: OrrenToolCallDescriptor[];
+  display: OrrenToolCallsDisplay;
+  renderToolCall?: (tool: OrrenToolCallDescriptor) => React.ReactNode;
+}
+
+function ToolGroupExpandedList({
+  tools,
+  display,
+  renderToolCall,
+}: ToolGroupExpandedListProps) {
+  return (
+    <div className="orren-tool-group-list">
+      {tools.map((tool) => {
+        if (renderToolCall && display === "detailed") {
+          const custom = renderToolCall(tool);
+          if (custom !== undefined && custom !== null) {
+            return (
+              <React.Fragment key={tool.toolCallId}>{custom}</React.Fragment>
+            );
+          }
+        }
+        return (
+          <OrrenToolCallCard
+            key={tool.toolCallId}
+            toolName={tool.toolName}
+            mcpServerName={tool.mcpServerName}
+            args={tool.args}
+            result={tool.result}
+            isError={tool.isError}
+            done={tool.done ?? true}
+            approvalResolution={tool.approvalResolution}
+            display={display}
+          />
+        );
+      })}
+    </div>
+  );
+}
+
 export function OrrenToolCallGroup({
   tools,
   display,
@@ -109,14 +158,7 @@ export function OrrenToolCallGroup({
     errorCount,
   });
 
-  const liveCounter = (() => {
-    const toolWord = tools.length === 1 ? "tool" : "tools";
-    const elapsed = formatToolWorkDuration(durationMs);
-    if (elapsed && elapsed !== "<1s") {
-      return `${tools.length} ${toolWord} · ${elapsed}`;
-    }
-    return `${tools.length} ${toolWord}`;
-  })();
+  const liveCounter = formatToolGroupLiveCounter(tools.length, durationMs);
 
   // Changing this key triggers the crisp slide/dissolve ticker animation on each tool transition
   // and again when morphing to the settled "Worked for X (N tools)" summary.
@@ -209,33 +251,11 @@ export function OrrenToolCallGroup({
       >
         <div className="orren-tool-group-body">
           {expanded && (
-            <div className="orren-tool-group-list">
-              {tools.map((tool) => {
-                if (renderToolCall && display === "detailed") {
-                  const custom = renderToolCall(tool);
-                  if (custom !== undefined && custom !== null) {
-                    return (
-                      <React.Fragment key={tool.toolCallId}>
-                        {custom}
-                      </React.Fragment>
-                    );
-                  }
-                }
-                return (
-                  <OrrenToolCallCard
-                    key={tool.toolCallId}
-                    toolName={tool.toolName}
-                    mcpServerName={tool.mcpServerName}
-                    args={tool.args}
-                    result={tool.result}
-                    isError={tool.isError}
-                    done={tool.done ?? true}
-                    approvalResolution={tool.approvalResolution}
-                    display={display}
-                  />
-                );
-              })}
-            </div>
+            <ToolGroupExpandedList
+              tools={tools}
+              display={display}
+              renderToolCall={renderToolCall}
+            />
           )}
         </div>
       </div>

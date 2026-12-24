@@ -1,7 +1,12 @@
 import React, { useState } from "react";
 import { ActivityIndicator, Image, Pressable, Text, View } from "react-native";
 import { useOrren } from "../../context/orren-provider";
-import { parseMcpConnectToolResult, type OrrenStep, type OrrenToolCall } from "../../types";
+import type { ResolvedOrrenTheme } from "../../theme";
+import {
+  parseMcpConnectToolResult,
+  type OrrenStep,
+  type OrrenToolCall,
+} from "../../types";
 import { OrrenMessageFeedbackBar } from "./orren-feedback-card";
 import { OrrenMessageAttachments } from "./orren-image-gallery";
 import { OrrenMarkdown } from "./orren-markdown";
@@ -54,6 +59,172 @@ function Avatar({
   );
 }
 
+function CompactionNotice({
+  step,
+  theme,
+}: {
+  step: OrrenStep;
+  theme: ResolvedOrrenTheme;
+}) {
+  return (
+    <View
+      style={{
+        alignSelf: "center",
+        paddingHorizontal: 12,
+        paddingVertical: 5,
+        borderRadius: 999,
+        borderWidth: 1,
+        borderColor: theme.colors.border,
+        backgroundColor: theme.colors.surface,
+        marginVertical: 4,
+      }}
+    >
+      <Text style={{ fontSize: 11.5, color: theme.colors.mutedText }}>
+        Context compacted
+        {step.tokensBefore && step.tokensAfter
+          ? ` (${step.tokensBefore.toLocaleString()} → ${step.tokensAfter.toLocaleString()} tok)`
+          : ""}
+      </Text>
+    </View>
+  );
+}
+
+function MessageSenderHeader({
+  isUser,
+  bubbleMode,
+  showAvatars,
+  showSenderNames,
+  senderName,
+  senderAvatar,
+  timeLabel,
+  theme,
+}: {
+  isUser: boolean;
+  bubbleMode: boolean;
+  showAvatars: boolean;
+  showSenderNames: boolean;
+  senderName: string;
+  senderAvatar?: string;
+  timeLabel: string | null;
+  theme: ResolvedOrrenTheme;
+}) {
+  return (
+    <View
+      style={{
+        flexDirection: isUser && bubbleMode ? "row-reverse" : "row",
+        alignItems: "center",
+        gap: 8,
+      }}
+    >
+      {showAvatars && (
+        <Avatar
+          name={senderName}
+          uri={senderAvatar}
+          bg={isUser ? theme.colors.primary : theme.colors.surface}
+          fg={isUser ? theme.colors.primaryForeground : theme.colors.text}
+        />
+      )}
+      {showSenderNames && (
+        <Text
+          style={{
+            fontSize: 12.5,
+            fontWeight: "600",
+            color: theme.colors.text,
+            fontFamily: theme.fontFamily,
+          }}
+        >
+          {senderName}
+        </Text>
+      )}
+      {timeLabel && (
+        <Text style={{ fontSize: 11, color: theme.colors.mutedText }}>
+          {timeLabel}
+        </Text>
+      )}
+    </View>
+  );
+}
+
+function MessageToolCallsSection({
+  step,
+  groupToolCalls,
+  renderToolCall,
+}: {
+  step: OrrenStep;
+  groupToolCalls: boolean;
+  renderToolCall?: (toolCall: OrrenToolCall) => React.ReactNode;
+}) {
+  if (!step.toolCalls) return null;
+  const visibleToolCalls = step.toolCalls.filter(
+    (tc) => tc.name !== "update_plan"
+  );
+  if (visibleToolCalls.length === 0) return null;
+
+  return (
+    <View style={{ gap: 6 }}>
+      {groupToolCalls ? (
+        <OrrenToolCallGroup
+          toolCalls={visibleToolCalls}
+          isActive={Boolean(
+            step.isStreaming &&
+              !(step.content && step.content.trim().length > 0)
+          )}
+          renderToolCall={renderToolCall}
+        />
+      ) : (
+        visibleToolCalls.map((tc) =>
+          renderToolCall ? (
+            <React.Fragment key={tc.id}>{renderToolCall(tc)}</React.Fragment>
+          ) : (
+            <OrrenToolCallCard key={tc.id} toolCall={tc} />
+          )
+        )
+      )}
+    </View>
+  );
+}
+
+function MessageActionsFooter({
+  step,
+  isUser,
+  showCopy,
+  showMessageTokenUsage,
+  copied,
+  theme,
+  onCopy,
+}: {
+  step: OrrenStep;
+  isUser: boolean;
+  showCopy: boolean;
+  showMessageTokenUsage: boolean;
+  copied: boolean;
+  theme: ResolvedOrrenTheme;
+  onCopy: () => void;
+}) {
+  return (
+    <View
+      style={{
+        flexDirection: "row",
+        alignItems: "center",
+        flexWrap: "wrap",
+        gap: 8,
+      }}
+    >
+      {showCopy && (
+        <Pressable onPress={onCopy}>
+          <Text style={{ fontSize: 11.5, color: theme.colors.mutedText }}>
+            {copied ? "Copied" : "Copy"}
+          </Text>
+        </Pressable>
+      )}
+      {!isUser && showMessageTokenUsage && step.usage && (
+        <OrrenTokenBadge usage={step.usage} />
+      )}
+      {!isUser && <OrrenMessageFeedbackBar stepId={step._id} />}
+    </View>
+  );
+}
+
 export function OrrenMessageItem({
   step,
   renderToolCall,
@@ -70,27 +241,7 @@ export function OrrenMessageItem({
 
   if (step.type === "compaction") {
     if (!config.behavior.showCompactionNotices) return null;
-    return (
-      <View
-        style={{
-          alignSelf: "center",
-          paddingHorizontal: 12,
-          paddingVertical: 5,
-          borderRadius: 999,
-          borderWidth: 1,
-          borderColor: theme.colors.border,
-          backgroundColor: theme.colors.surface,
-          marginVertical: 4,
-        }}
-      >
-        <Text style={{ fontSize: 11.5, color: theme.colors.mutedText }}>
-          Context compacted
-          {step.tokensBefore && step.tokensAfter
-            ? ` (${step.tokensBefore.toLocaleString()} → ${step.tokensAfter.toLocaleString()} tok)`
-            : ""}
-        </Text>
-      </View>
-    );
+    return <CompactionNotice step={step} theme={theme} />;
   }
 
   const isUser = step.type === "user";
@@ -143,39 +294,16 @@ export function OrrenMessageItem({
       {(config.layout.showAvatars ||
         config.layout.showSenderNames ||
         timeLabel) && (
-        <View
-          style={{
-            flexDirection: isUser && bubbleMode ? "row-reverse" : "row",
-            alignItems: "center",
-            gap: 8,
-          }}
-        >
-          {config.layout.showAvatars && (
-            <Avatar
-              name={senderName}
-              uri={senderAvatar}
-              bg={isUser ? theme.colors.primary : theme.colors.surface}
-              fg={isUser ? theme.colors.primaryForeground : theme.colors.text}
-            />
-          )}
-          {config.layout.showSenderNames && (
-            <Text
-              style={{
-                fontSize: 12.5,
-                fontWeight: "600",
-                color: theme.colors.text,
-                fontFamily: theme.fontFamily,
-              }}
-            >
-              {senderName}
-            </Text>
-          )}
-          {timeLabel && (
-            <Text style={{ fontSize: 11, color: theme.colors.mutedText }}>
-              {timeLabel}
-            </Text>
-          )}
-        </View>
+        <MessageSenderHeader
+          isUser={isUser}
+          bubbleMode={bubbleMode}
+          showAvatars={config.layout.showAvatars}
+          showSenderNames={config.layout.showSenderNames}
+          senderName={senderName}
+          senderAvatar={senderAvatar}
+          timeLabel={timeLabel}
+          theme={theme}
+        />
       )}
 
       <View
@@ -193,38 +321,13 @@ export function OrrenMessageItem({
           <OrrenReasoningBlock reasoning={step.reasoning} />
         )}
 
-        {!isUser &&
-          step.toolCalls &&
-          (() => {
-            const visibleToolCalls = step.toolCalls.filter(
-              (tc) => tc.name !== "update_plan"
-            );
-            if (visibleToolCalls.length === 0) return null;
-            return (
-              <View style={{ gap: 6 }}>
-                {config.behavior.groupToolCalls !== false ? (
-                  <OrrenToolCallGroup
-                    toolCalls={visibleToolCalls}
-                    isActive={Boolean(
-                      step.isStreaming &&
-                        !(step.content && step.content.trim().length > 0)
-                    )}
-                    renderToolCall={renderToolCall}
-                  />
-                ) : (
-                  visibleToolCalls.map((tc) =>
-                    renderToolCall ? (
-                      <React.Fragment key={tc.id}>
-                        {renderToolCall(tc)}
-                      </React.Fragment>
-                    ) : (
-                      <OrrenToolCallCard key={tc.id} toolCall={tc} />
-                    )
-                  )
-                )}
-              </View>
-            );
-          })()}
+        {!isUser && (
+          <MessageToolCallsSection
+            step={step}
+            groupToolCalls={config.behavior.groupToolCalls !== false}
+            renderToolCall={renderToolCall}
+          />
+        )}
 
         {mcpCards.map((payload) => (
           <OrrenMcpConnectCard key={payload.mcpServerId} payload={payload} />
@@ -243,39 +346,28 @@ export function OrrenMessageItem({
           <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
             <ActivityIndicator size="small" color={theme.colors.primary} />
             <Text style={{ fontSize: 13, color: theme.colors.mutedText }}>
-              {config.behavior.streamingMode === "wait" ? "Working..." : "Writing..."}
+              {config.behavior.streamingMode === "wait"
+                ? "Working..."
+                : "Writing..."}
             </Text>
           </View>
         ) : null}
       </View>
 
       {!step.isStreaming && (
-        <View
-          style={{
-            flexDirection: "row",
-            alignItems: "center",
-            flexWrap: "wrap",
-            gap: 8,
+        <MessageActionsFooter
+          step={step}
+          isUser={isUser}
+          showCopy={showCopy}
+          showMessageTokenUsage={config.behavior.showMessageTokenUsage !== false}
+          copied={copied}
+          theme={theme}
+          onCopy={() => {
+            void adapters.copyToClipboard?.(step.content ?? "");
+            setCopied(true);
+            setTimeout(() => setCopied(false), 1500);
           }}
-        >
-          {showCopy && (
-            <Pressable
-              onPress={() => {
-                void adapters.copyToClipboard?.(step.content ?? "");
-                setCopied(true);
-                setTimeout(() => setCopied(false), 1500);
-              }}
-            >
-              <Text style={{ fontSize: 11.5, color: theme.colors.mutedText }}>
-                {copied ? "Copied" : "Copy"}
-              </Text>
-            </Pressable>
-          )}
-          {!isUser &&
-            config.behavior.showMessageTokenUsage !== false &&
-            step.usage && <OrrenTokenBadge usage={step.usage} />}
-          {!isUser && <OrrenMessageFeedbackBar stepId={step._id} />}
-        </View>
+        />
       )}
     </View>
   );

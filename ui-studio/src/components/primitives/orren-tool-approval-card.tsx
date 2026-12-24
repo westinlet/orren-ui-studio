@@ -78,6 +78,241 @@ function scopeBadgeLabel(scope?: OrrenToolApprovalScope): string {
   return "";
 }
 
+interface ApprovalHeaderProps {
+  isPending: boolean;
+  isExecuting: boolean;
+  isApproved: boolean;
+  isDenied: boolean;
+  isCancelled: boolean;
+  isError: boolean;
+  statusPillText: string;
+  server: string | null;
+  tool: string;
+  reason?: string;
+  formatted: ReturnType<typeof formatToolCallDisplay>;
+}
+
+function ApprovalCardHeader({
+  isPending,
+  isExecuting,
+  isApproved,
+  isDenied,
+  isCancelled,
+  isError,
+  statusPillText,
+  server,
+  tool,
+  reason,
+  formatted,
+}: ApprovalHeaderProps) {
+  return (
+    <div className="orren-approval-header">
+      <div className="orren-approval-icon">
+        {isPending ? (
+          <ShieldAlert size={15} />
+        ) : isExecuting ? (
+          <Loader2 size={15} className="orren-spin" />
+        ) : isApproved && !isError ? (
+          <ShieldCheck size={15} />
+        ) : isApproved && isError ? (
+          <AlertCircle size={15} />
+        ) : (
+          <ShieldOff size={15} />
+        )}
+      </div>
+
+      <div className="orren-approval-heading">
+        <div className="orren-approval-title-row">
+          <span className="orren-approval-tool" title={formatted.rawToolName}>
+            <span>{formatted.action}</span>
+            {formatted.detail && (
+              <span className="orren-tool-detail">: {formatted.detail}</span>
+            )}
+            {formatted.serverLabel && (
+              <span className="orren-tool-server">
+                {" "}
+                · {formatted.serverLabel}
+              </span>
+            )}
+          </span>
+          <span
+            className={cn(
+              "orren-approval-pill",
+              isPending && "orren-approval-pill-pending",
+              isApproved && !isError && "orren-approval-pill-approved",
+              (isDenied || (isApproved && isError)) &&
+                "orren-approval-pill-denied",
+              isCancelled && "orren-approval-pill-cancelled"
+            )}
+          >
+            {statusPillText}
+          </span>
+        </div>
+        {isPending && (
+          <div className="orren-approval-subtitle">
+            Review the input parameters below before allowing{" "}
+            <code className="orren-tool-raw-id">
+              {server ? `${server} / ${tool}` : formatted.rawToolName}
+            </code>
+            .
+          </div>
+        )}
+        {isDenied && reason && (
+          <div className="orren-approval-subtitle">
+            Reason sent to agent: &ldquo;{reason}&rdquo;
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+interface ApprovalPendingControlsProps {
+  showReasonBox: boolean;
+  denyReason: string;
+  isSubmitting: boolean;
+  isAnonymousUser: boolean;
+  onChangeDenyReason: (value: string) => void;
+  onToggleReasonBox: () => void;
+  onDecision: (
+    decision: "approve" | "deny",
+    chosenScope: OrrenToolApprovalScope
+  ) => void;
+}
+
+function ApprovalPendingControls({
+  showReasonBox,
+  denyReason,
+  isSubmitting,
+  isAnonymousUser,
+  onChangeDenyReason,
+  onToggleReasonBox,
+  onDecision,
+}: ApprovalPendingControlsProps) {
+  return (
+    <div className="orren-approval-controls">
+      {showReasonBox && (
+        <div className="orren-approval-reason-row">
+          <input
+            type="text"
+            value={denyReason}
+            onChange={(e) => onChangeDenyReason(e.target.value)}
+            placeholder="Optional note explaining why you denied this call (sent to agent)…"
+            className="orren-approval-reason-input"
+            disabled={isSubmitting}
+          />
+        </div>
+      )}
+
+      <div className="orren-approval-btn-row">
+        <div className="orren-approval-btn-group">
+          <button
+            type="button"
+            className="orren-approval-btn orren-approval-btn-primary"
+            disabled={isSubmitting}
+            onClick={() => onDecision("approve", "once")}
+          >
+            {isSubmitting ? (
+              <Loader2 size={12} className="orren-spin" />
+            ) : (
+              <Check size={12} />
+            )}
+            <span>Allow once</span>
+          </button>
+          <button
+            type="button"
+            className="orren-approval-btn orren-approval-btn-secondary"
+            disabled={isSubmitting}
+            onClick={() => onDecision("approve", "session")}
+          >
+            <span>Allow for session</span>
+          </button>
+          {!isAnonymousUser && (
+            <button
+              type="button"
+              className="orren-approval-btn orren-approval-btn-secondary"
+              disabled={isSubmitting}
+              onClick={() => onDecision("approve", "always")}
+            >
+              <span>Allow always</span>
+            </button>
+          )}
+        </div>
+
+        <div className="orren-approval-btn-group">
+          <button
+            type="button"
+            className="orren-approval-btn orren-approval-btn-danger"
+            disabled={isSubmitting}
+            onClick={() => onDecision("deny", "once")}
+          >
+            <Ban size={12} />
+            <span>Deny</span>
+          </button>
+          <button
+            type="button"
+            className="orren-approval-btn orren-approval-btn-ghost-danger"
+            disabled={isSubmitting}
+            onClick={() => onDecision("deny", "session")}
+          >
+            <span>Deny for session</span>
+          </button>
+          <button
+            type="button"
+            className="orren-approval-btn orren-approval-btn-ghost"
+            disabled={isSubmitting}
+            onClick={onToggleReasonBox}
+            title="Add optional reason for denying"
+          >
+            <MessageSquare size={12} />
+            <span>{showReasonBox ? "Hide note" : "Add note"}</span>
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function ApprovalCollapsibleSection({
+  open,
+  onToggle,
+  label,
+  trailingIcon,
+  content,
+  isErrorStyle = false,
+}: {
+  open: boolean;
+  onToggle: () => void;
+  label: string;
+  trailingIcon?: React.ReactNode;
+  content: string;
+  isErrorStyle?: boolean;
+}) {
+  return (
+    <div className="orren-approval-section">
+      <button
+        type="button"
+        className="orren-approval-section-toggle"
+        onClick={onToggle}
+      >
+        {open ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
+        <span>{label}</span>
+        {trailingIcon}
+      </button>
+      {open && (
+        <pre
+          className={cn(
+            "orren-approval-pre",
+            isErrorStyle && "orren-approval-pre-error"
+          )}
+        >
+          {content}
+        </pre>
+      )}
+    </div>
+  );
+}
+
 export function OrrenToolApprovalCard({
   approvalId,
   toolName,
@@ -188,167 +423,41 @@ export function OrrenToolApprovalCard({
         className
       )}
     >
-      <div className="orren-approval-header">
-        <div className="orren-approval-icon">
-          {isPending ? (
-            <ShieldAlert size={15} />
-          ) : isExecuting ? (
-            <Loader2 size={15} className="orren-spin" />
-          ) : isApproved && !isError ? (
-            <ShieldCheck size={15} />
-          ) : isApproved && isError ? (
-            <AlertCircle size={15} />
-          ) : (
-            <ShieldOff size={15} />
-          )}
-        </div>
-
-        <div className="orren-approval-heading">
-          <div className="orren-approval-title-row">
-            <span
-              className="orren-approval-tool"
-              title={formatted.rawToolName}
-            >
-              <span>{formatted.action}</span>
-              {formatted.detail && (
-                <span className="orren-tool-detail">: {formatted.detail}</span>
-              )}
-              {formatted.serverLabel && (
-                <span className="orren-tool-server">
-                  {" "}
-                  · {formatted.serverLabel}
-                </span>
-              )}
-            </span>
-            <span
-              className={cn(
-                "orren-approval-pill",
-                isPending && "orren-approval-pill-pending",
-                isApproved && !isError && "orren-approval-pill-approved",
-                (isDenied || (isApproved && isError)) &&
-                  "orren-approval-pill-denied",
-                isCancelled && "orren-approval-pill-cancelled"
-              )}
-            >
-              {statusPillText}
-            </span>
-          </div>
-          {isPending && (
-            <div className="orren-approval-subtitle">
-              Review the input parameters below before allowing{" "}
-              <code className="orren-tool-raw-id">
-                {server ? `${server} / ${tool}` : formatted.rawToolName}
-              </code>
-              .
-            </div>
-          )}
-          {isDenied && reason && (
-            <div className="orren-approval-subtitle">
-              Reason sent to agent: &ldquo;{reason}&rdquo;
-            </div>
-          )}
-        </div>
-      </div>
+      <ApprovalCardHeader
+        isPending={isPending}
+        isExecuting={isExecuting}
+        isApproved={isApproved}
+        isDenied={isDenied}
+        isCancelled={isCancelled}
+        isError={isError}
+        statusPillText={statusPillText}
+        server={server}
+        tool={tool}
+        reason={reason}
+        formatted={formatted}
+      />
 
       {/* Tool Input Arguments */}
-      <div className="orren-approval-section">
-        <button
-          type="button"
-          className="orren-approval-section-toggle"
-          onClick={() => setArgsOpen((v) => !v)}
-        >
-          {argsOpen ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
-          <span>Input</span>
-        </button>
-        {argsOpen && (
-          <pre className="orren-approval-pre">
-            {formattedArgs || "{}"}
-          </pre>
-        )}
-      </div>
+      <ApprovalCollapsibleSection
+        open={argsOpen}
+        onToggle={() => setArgsOpen((v) => !v)}
+        label="Input"
+        content={formattedArgs || "{}"}
+      />
 
       {/* Pending Action Bar */}
       {isPending && !readOnly && (
-        <div className="orren-approval-controls">
-          {showReasonBox && (
-            <div className="orren-approval-reason-row">
-              <input
-                type="text"
-                value={denyReason}
-                onChange={(e) => setDenyReason(e.target.value)}
-                placeholder="Optional note explaining why you denied this call (sent to agent)…"
-                className="orren-approval-reason-input"
-                disabled={isSubmitting}
-              />
-            </div>
-          )}
-
-          <div className="orren-approval-btn-row">
-            <div className="orren-approval-btn-group">
-              <button
-                type="button"
-                className="orren-approval-btn orren-approval-btn-primary"
-                disabled={isSubmitting}
-                onClick={() => void handleDecision("approve", "once")}
-              >
-                {isSubmitting ? (
-                  <Loader2 size={12} className="orren-spin" />
-                ) : (
-                  <Check size={12} />
-                )}
-                <span>Allow once</span>
-              </button>
-              <button
-                type="button"
-                className="orren-approval-btn orren-approval-btn-secondary"
-                disabled={isSubmitting}
-                onClick={() => void handleDecision("approve", "session")}
-              >
-                <span>Allow for session</span>
-              </button>
-              {!isAnonymousUser && (
-                <button
-                  type="button"
-                  className="orren-approval-btn orren-approval-btn-secondary"
-                  disabled={isSubmitting}
-                  onClick={() => void handleDecision("approve", "always")}
-                >
-                  <span>Allow always</span>
-                </button>
-              )}
-            </div>
-
-            <div className="orren-approval-btn-group">
-              <button
-                type="button"
-                className="orren-approval-btn orren-approval-btn-danger"
-                disabled={isSubmitting}
-                onClick={() => void handleDecision("deny", "once")}
-              >
-                <Ban size={12} />
-                <span>Deny</span>
-              </button>
-              <button
-                type="button"
-                className="orren-approval-btn orren-approval-btn-ghost-danger"
-                disabled={isSubmitting}
-                onClick={() => void handleDecision("deny", "session")}
-              >
-                <span>Deny for session</span>
-              </button>
-              <button
-                type="button"
-                className="orren-approval-btn orren-approval-btn-ghost"
-                disabled={isSubmitting}
-                onClick={() => setShowReasonBox((v) => !v)}
-                title="Add optional reason for denying"
-              >
-                <MessageSquare size={12} />
-                <span>{showReasonBox ? "Hide note" : "Add note"}</span>
-              </button>
-            </div>
-          </div>
-        </div>
+        <ApprovalPendingControls
+          showReasonBox={showReasonBox}
+          denyReason={denyReason}
+          isSubmitting={isSubmitting}
+          isAnonymousUser={isAnonymousUser}
+          onChangeDenyReason={setDenyReason}
+          onToggleReasonBox={() => setShowReasonBox((v) => !v)}
+          onDecision={(decision, chosenScope) =>
+            void handleDecision(decision, chosenScope)
+          }
+        />
       )}
 
       {/* Executing Indicator */}
@@ -361,35 +470,24 @@ export function OrrenToolApprovalCard({
 
       {/* Tool Output / Result */}
       {!isPending && formattedResult && (
-        <div className="orren-approval-section">
-          <button
-            type="button"
-            className="orren-approval-section-toggle"
-            onClick={() => setOutputOpen((v) => !v)}
-          >
-            {outputOpen ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
-            <span>
-              {isDenied
-                ? "Denial Notice Sent to Agent"
-                : isError
-                  ? "Error Output"
-                  : "Output"}
-            </span>
-            {!isDenied && !isError && (
+        <ApprovalCollapsibleSection
+          open={outputOpen}
+          onToggle={() => setOutputOpen((v) => !v)}
+          label={
+            isDenied
+              ? "Denial Notice Sent to Agent"
+              : isError
+                ? "Error Output"
+                : "Output"
+          }
+          trailingIcon={
+            !isDenied && !isError ? (
               <CheckCircle2 size={11} className="orren-tool-icon-ok" />
-            )}
-          </button>
-          {outputOpen && (
-            <pre
-              className={cn(
-                "orren-approval-pre",
-                (isError || isDenied) && "orren-approval-pre-error"
-              )}
-            >
-              {formattedResult}
-            </pre>
-          )}
-        </div>
+            ) : undefined
+          }
+          content={formattedResult}
+          isErrorStyle={isError || isDenied}
+        />
       )}
     </div>
   );

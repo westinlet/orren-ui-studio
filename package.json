@@ -6,14 +6,15 @@
     "node": ">=18"
   },
   "scripts": {
-    "clean": "pnpm --filter @westinlet/orren-ui-studio clean && pnpm --filter @westinlet/orren-ui-studio-react-native clean",
-    "build": "pnpm --filter @westinlet/orren-ui-studio build && pnpm --filter @westinlet/orren-ui-studio-react-native build",
-    "build:web": "pnpm --filter @westinlet/orren-ui-studio build",
-    "build:react-native": "pnpm --filter @westinlet/orren-ui-studio-react-native build",
-    "typecheck": "pnpm --filter @westinlet/orren-ui-studio typecheck && pnpm --filter @westinlet/orren-ui-studio-react-native typecheck",
-    "lint": "eslint ui-studio/src ui-studio-react-native/src",
+    "clean": "pnpm --filter @westinlet/orren-core clean && pnpm --filter @westinlet/orren-ui-studio clean && pnpm --filter @westinlet/orren-ui-studio-react-native clean",
+    "build": "pnpm --filter @westinlet/orren-core build && pnpm --filter @westinlet/orren-ui-studio build && pnpm --filter @westinlet/orren-ui-studio-react-native build",
+    "build:core": "pnpm --filter @westinlet/orren-core build",
+    "build:web": "pnpm --filter @westinlet/orren-core build && pnpm --filter @westinlet/orren-ui-studio build",
+    "build:react-native": "pnpm --filter @westinlet/orren-core build && pnpm --filter @westinlet/orren-ui-studio-react-native build",
+    "typecheck": "pnpm --filter @westinlet/orren-core typecheck && pnpm --filter @westinlet/orren-ui-studio typecheck && pnpm --filter @westinlet/orren-ui-studio-react-native typecheck",
+    "lint": "eslint core/src ui-studio/src ui-studio-react-native/src",
     "test": "node --test test/*.test.mjs",
-    "check:exports": "publint ui-studio && publint ui-studio-react-native && attw --pack ui-studio --exclude-entrypoints ./styles.css && attw --pack ui-studio-react-native"
+    "check:exports": "publint core && publint ui-studio && publint ui-studio-react-native && attw --pack core && attw --pack ui-studio --exclude-entrypoints ./styles.css && attw --pack ui-studio-react-native"
   },
   "devDependencies": {
     "@arethetypeswrong/cli": "^0.18.2",

@@ -1,0 +1,621 @@
+import { useCallback, useEffect, useRef, useState } from "react";
+import type { OrrenRestClient } from "../../client/orren-client";
+import {
+  ORREN_SAMPLE_QUEUED_MESSAGES,
+  ORREN_SAMPLE_SESSIONS,
+  ORREN_SAMPLE_STEPS_BY_SESSION,
+  ORREN_SAMPLE_TASK_PLAN,
+  type OrrenAgentInfo,
+  type OrrenCustomContext,
+  type OrrenEmbedConfig,
+  type OrrenFeedbackRecord,
+  type OrrenMessageQueueState,
+  type OrrenSession,
+  type OrrenSessionArchiveFilter,
+  type OrrenStep,
+  type OrrenToolApprovalRecord,
+  type OrrenUploadedFile,
+  type OrrenUserQuestionRecord,
+} from "../../types";
+import { EMPTY_MESSAGE_QUEUE, SESSIONS_PAGE_SIZE } from "../provider-types";
+import { useSessionActions } from "./use-session-actions";
+
+export interface UseSessionsLifecycleParams {
+  mode: "live" | "preview";
+  readOnly: boolean;
+  persistentMode: boolean;
+  config: OrrenEmbedConfig;
+  hasLiveCredentials: boolean;
+  environment?: string;
+  environmentId?: string;
+  branchId?: string;
+  versionId?: string;
+  publicEmbedId?: string;
+  authToken?: string;
+  proxyUrl?: string;
+  organizationId?: string;
+  initialSessionId?: string;
+  liveSessions?: OrrenSession[];
+  liveSessionsHasMore: boolean;
+  liveSessionsLoadingMore: boolean;
+  onLoadMoreLiveSessions?: () => void;
+  seed?: { transcript: { session: OrrenSession; steps: OrrenStep[] }; organizationId?: string };
+  agents: OrrenAgentInfo[];
+  effectiveSelectedAgentId: string | null;
+  activeSessionId: string | null;
+  isRunning: boolean;
+  previewStepsMap: Record<string, OrrenStep[]>;
+  clientRef: React.MutableRefObject<OrrenRestClient | null>;
+  sessionEpoch: React.MutableRefObject<number>;
+  sessionContextRef: React.MutableRefObject<OrrenCustomContext | null | undefined>;
+  previewQueueMapRef: React.MutableRefObject<Record<string, OrrenMessageQueueState>>;
+  loadSessionStepsRef: React.MutableRefObject<
+    ((sessionId: string, attachIfRunning?: boolean, keepInitialSteps?: boolean) => Promise<void>) | null
+  >;
+  refreshSessionsRef: React.MutableRefObject<(() => Promise<void>) | null>;
+  setSelectedAgentId: React.Dispatch<React.SetStateAction<string | null>>;
+  setActiveSessionId: React.Dispatch<React.SetStateAction<string | null>>;
+  setActiveSessionDoc: React.Dispatch<React.SetStateAction<OrrenSession | null>>;
+  setActiveAgentVersion: React.Dispatch<
+    React.SetStateAction<{ _id: string; versionNumber: number; model: string } | null>
+  >;
+  setSessions: React.Dispatch<React.SetStateAction<OrrenSession[]>>;
+  setSteps: React.Dispatch<React.SetStateAction<OrrenStep[]>>;
+  setPreviewStepsMap: React.Dispatch<React.SetStateAction<Record<string, OrrenStep[]>>>;
+  setStepsLoading: React.Dispatch<React.SetStateAction<boolean>>;
+  setPendingApprovals: React.Dispatch<React.SetStateAction<OrrenToolApprovalRecord[]>>;
+  setPendingQuestions: React.Dispatch<React.SetStateAction<OrrenUserQuestionRecord[]>>;
+  setSessionFeedbackList: React.Dispatch<React.SetStateAction<OrrenFeedbackRecord[]>>;
+  setPendingAttachments: React.Dispatch<React.SetStateAction<OrrenUploadedFile[]>>;
+  setSessionFiles: React.Dispatch<React.SetStateAction<OrrenUploadedFile[]>>;
+  setPreviewQueueMap: React.Dispatch<
+    React.SetStateAction<Record<string, OrrenMessageQueueState>>
+  >;
+  setMessageQueue: React.Dispatch<React.SetStateAction<OrrenMessageQueueState>>;
+  setError: React.Dispatch<React.SetStateAction<string | null>>;
+  gatewaySessions: OrrenSession[];
+  resetStreamingState: () => void;
+  attachToRunStream: (sessionId: string, runId: string) => Promise<void>;
+  refreshSessionFilesFor: (sessionId: string) => Promise<void>;
+  resolveOutgoingContexts: () => Promise<{
+    clientContext?: OrrenCustomContext;
+    turnContext?: OrrenCustomContext;
+  }>;
+  runPreviewSimulation: (promptText?: string, newSessionId?: string) => void;
+  onSessionChange?: (sessionId: string | null) => void;
+  onAgentChange?: (agentId: string) => void;
+}
+
+function mergeUniqueSessions(
+  existing: OrrenSession[],
+  incoming: OrrenSession[]
+): OrrenSession[] {
+  if (incoming.length === 0) return existing;
+  const byId = new Map<string, OrrenSession>();
+  const order: string[] = [];
+  for (const s of existing) {
+    if (!byId.has(s._id)) order.push(s._id);
+    byId.set(s._id, s);
+  }
+  for (const s of incoming) {
+    if (!byId.has(s._id)) order.push(s._id);
+    byId.set(s._id, s);
+  }
+  return order.map((id) => byId.get(id)!);
+}
+
+function useSessionSyncEffects(
+  params: UseSessionsLifecycleParams,
+  paramsRef: React.MutableRefObject<UseSessionsLifecycleParams>,
+  sessionSearch: string,
+  archivedSessionsExpanded: boolean,
+  setters: {
+    setSessionsNextCursor: React.Dispatch<React.SetStateAction<string | null>>;
+    setGatewaySessionsHasMore: React.Dispatch<React.SetStateAction<boolean>>;
+    setPreviewActiveLimit: React.Dispatch<React.SetStateAction<number>>;
+    setArchivedSessions: React.Dispatch<React.SetStateAction<OrrenSession[]>>;
+    setArchivedSessionsExpanded: React.Dispatch<React.SetStateAction<boolean>>;
+    setArchivedNextCursor: React.Dispatch<React.SetStateAction<string | null>>;
+    setArchivedSessionsHasMore: React.Dispatch<React.SetStateAction<boolean>>;
+    setPreviewArchivedLimit: React.Dispatch<React.SetStateAction<number>>;
+    setPreviewAllSessions: React.Dispatch<React.SetStateAction<OrrenSession[]>>;
+    setSessionArchiveFilter: React.Dispatch<React.SetStateAction<OrrenSessionArchiveFilter>>;
+  },
+  refreshSessions: () => Promise<void>,
+  loadSessionSteps: (
+    sessionId: string,
+    attachIfRunning?: boolean,
+    keepInitialSteps?: boolean
+  ) => Promise<void>,
+  loadArchivedSessions: (opts?: { append?: boolean }) => Promise<void>
+) {
+  useEffect(() => {
+    const p = paramsRef.current;
+    p.resetStreamingState();
+    p.setError(null);
+    p.setPendingAttachments([]);
+    p.setSessionFiles([]);
+    setters.setSessionsNextCursor(null);
+    setters.setGatewaySessionsHasMore(false);
+    setters.setPreviewActiveLimit(SESSIONS_PAGE_SIZE);
+    setters.setArchivedSessions([]);
+    setters.setArchivedSessionsExpanded(false);
+    setters.setArchivedNextCursor(null);
+    setters.setArchivedSessionsHasMore(false);
+    setters.setPreviewArchivedLimit(SESSIONS_PAGE_SIZE);
+    if (p.mode === "preview") {
+      setters.setPreviewAllSessions([...ORREN_SAMPLE_SESSIONS]);
+      setters.setSessionArchiveFilter("active");
+      p.setSessions(ORREN_SAMPLE_SESSIONS.slice(0, SESSIONS_PAGE_SIZE));
+      setters.setGatewaySessionsHasMore(ORREN_SAMPLE_SESSIONS.length > SESSIONS_PAGE_SIZE);
+      const firstSession =
+        p.config.layout.centeredStart && !p.persistentMode
+          ? null
+          : ORREN_SAMPLE_SESSIONS[0] ?? null;
+      const firstId = firstSession?._id ?? null;
+      p.setActiveSessionId(firstId);
+      p.setActiveSessionDoc(
+        firstSession
+          ? {
+              ...firstSession,
+              taskPlan:
+                firstSession._id === "sample_session_1" ? ORREN_SAMPLE_TASK_PLAN : null,
+            }
+          : null
+      );
+      p.setSteps(firstId ? ORREN_SAMPLE_STEPS_BY_SESSION[firstId] ?? [] : []);
+      const initialPreviewQueue: OrrenMessageQueueState = {
+        paused: false,
+        pauseReason: null,
+        items: ORREN_SAMPLE_QUEUED_MESSAGES.map((item) => ({ ...item })),
+      };
+      p.setPreviewQueueMap({ sample_session_1: initialPreviewQueue });
+      p.setMessageQueue(
+        firstId === "sample_session_1" ? initialPreviewQueue : EMPTY_MESSAGE_QUEUE
+      );
+      return;
+    }
+    p.setSessions([]);
+    p.setActiveSessionId(p.initialSessionId ?? null);
+    p.setMessageQueue(EMPTY_MESSAGE_QUEUE);
+    const initial =
+      p.seed &&
+      p.seed.organizationId === p.organizationId &&
+      p.seed.transcript?.session._id === p.initialSessionId
+        ? p.seed.transcript
+        : undefined;
+    p.setActiveSessionDoc(initial?.session ?? null);
+    p.setSteps(initial?.steps ?? []);
+    if (p.hasLiveCredentials) {
+      void refreshSessions();
+      if (p.initialSessionId) {
+        void loadSessionSteps(p.initialSessionId, true, Boolean(initial));
+      }
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [
+    params.mode,
+    params.environment,
+    params.environmentId,
+    params.branchId,
+    params.versionId,
+    params.publicEmbedId,
+    params.authToken,
+    params.proxyUrl,
+    params.organizationId,
+  ]);
+
+  useEffect(() => {
+    const p = paramsRef.current;
+    if (
+      p.mode !== "live" ||
+      !params.initialSessionId ||
+      params.initialSessionId === p.activeSessionId
+    ) {
+      return;
+    }
+    p.resetStreamingState();
+    p.setActiveSessionId(params.initialSessionId);
+    if (p.hasLiveCredentials) void loadSessionSteps(params.initialSessionId);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [params.initialSessionId]);
+
+  const archivedExpandedRef = useRef(archivedSessionsExpanded);
+  archivedExpandedRef.current = archivedSessionsExpanded;
+  const loadArchivedRef = useRef(loadArchivedSessions);
+  loadArchivedRef.current = loadArchivedSessions;
+
+  useEffect(() => {
+    const t = setTimeout(() => {
+      void refreshSessions();
+      if (archivedExpandedRef.current) {
+        void loadArchivedRef.current({ append: false });
+      } else {
+        setters.setArchivedSessions([]);
+        setters.setArchivedNextCursor(null);
+        setters.setArchivedSessionsHasMore(false);
+      }
+    }, 220);
+    return () => clearTimeout(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [sessionSearch, refreshSessions]);
+}
+
+function useArchivedSessionsList(
+  paramsRef: React.MutableRefObject<UseSessionsLifecycleParams>,
+  previewAllSessions: OrrenSession[],
+  sessionSearch: string
+) {
+  const [archivedSessions, setArchivedSessions] = useState<OrrenSession[]>([]);
+  const [archivedSessionsExpanded, setArchivedSessionsExpanded] = useState(false);
+  const [archivedSessionsLoading, setArchivedSessionsLoading] = useState(false);
+  const [archivedSessionsLoadingMore, setArchivedSessionsLoadingMore] = useState(false);
+  const [archivedNextCursor, setArchivedNextCursor] = useState<string | null>(null);
+  const [archivedSessionsHasMore, setArchivedSessionsHasMore] = useState(false);
+  const [previewArchivedLimit, setPreviewArchivedLimit] = useState(SESSIONS_PAGE_SIZE);
+
+  const loadArchivedSessions = useCallback(
+    async (opts?: { append?: boolean }) => {
+      const p = paramsRef.current;
+      const append = Boolean(opts?.append);
+      if (p.mode === "preview") {
+        const q = sessionSearch.trim().toLowerCase();
+        const filtered = previewAllSessions.filter(
+          (s) => Boolean(s.archivedAt) && (!q || (s.title || "").toLowerCase().includes(q))
+        );
+        const nextLimit = append
+          ? previewArchivedLimit + SESSIONS_PAGE_SIZE
+          : SESSIONS_PAGE_SIZE;
+        setPreviewArchivedLimit(nextLimit);
+        setArchivedSessions(filtered.slice(0, nextLimit));
+        setArchivedNextCursor(null);
+        setArchivedSessionsHasMore(filtered.length > nextLimit);
+        return;
+      }
+      if (!p.clientRef.current || !p.hasLiveCredentials) return;
+      if (append) {
+        if (!archivedNextCursor || archivedSessionsLoadingMore) return;
+        setArchivedSessionsLoadingMore(true);
+      } else {
+        setArchivedSessionsLoading(true);
+      }
+      try {
+        const res = await p.clientRef.current.listSessions({
+          q: sessionSearch.trim() || undefined,
+          archived: "true",
+          limit: SESSIONS_PAGE_SIZE,
+          cursor: append ? archivedNextCursor : null,
+        });
+        const incoming = res.sessions ?? [];
+        setArchivedSessions((prev) =>
+          append ? mergeUniqueSessions(prev, incoming) : incoming
+        );
+        setArchivedNextCursor(res.nextCursor ?? null);
+        setArchivedSessionsHasMore(!res.isDone && Boolean(res.nextCursor));
+      } catch (err) {
+        p.setError(
+          err instanceof Error ? err.message : "Failed to load archived sessions."
+        );
+      } finally {
+        if (append) setArchivedSessionsLoadingMore(false);
+        else setArchivedSessionsLoading(false);
+      }
+    },
+    [archivedNextCursor, archivedSessionsLoadingMore, paramsRef, previewAllSessions, previewArchivedLimit, sessionSearch]
+  );
+
+  const showArchivedSessions = useCallback(async () => {
+    setArchivedSessionsExpanded(true);
+    await loadArchivedSessions({ append: false });
+  }, [loadArchivedSessions]);
+
+  const hideArchivedSessions = useCallback(() => setArchivedSessionsExpanded(false), []);
+  const loadMoreArchivedSessions = useCallback(
+    async () => loadArchivedSessions({ append: true }),
+    [loadArchivedSessions]
+  );
+
+  return {
+    archivedSessions,
+    setArchivedSessions,
+    archivedSessionsExpanded,
+    setArchivedSessionsExpanded,
+    archivedSessionsLoading,
+    archivedSessionsLoadingMore,
+    archivedSessionsHasMore,
+    setArchivedNextCursor,
+    setArchivedSessionsHasMore,
+    setPreviewArchivedLimit,
+    loadArchivedSessions,
+    showArchivedSessions,
+    hideArchivedSessions,
+    loadMoreArchivedSessions,
+  };
+}
+
+function useLoadSessionSteps(
+  params: UseSessionsLifecycleParams,
+  paramsRef: React.MutableRefObject<UseSessionsLifecycleParams>,
+  previewAllSessions: OrrenSession[],
+  sessionArchiveFilter: OrrenSessionArchiveFilter
+) {
+  const loadSessionSteps = useCallback(
+    async (sessionId: string, attachIfRunning = true, keepInitialSteps = false) => {
+      const p = paramsRef.current;
+      if (p.mode === "preview") {
+        p.setSteps(p.previewStepsMap[sessionId] ?? []);
+        const found = previewAllSessions.find((s) => s._id === sessionId) ?? null;
+        p.setActiveSessionDoc(
+          found
+            ? {
+                ...found,
+                taskPlan:
+                  found._id === "sample_session_1" ? ORREN_SAMPLE_TASK_PLAN : null,
+              }
+            : null
+        );
+        p.setMessageQueue(p.previewQueueMapRef.current[sessionId] ?? EMPTY_MESSAGE_QUEUE);
+        if (found?.agentId) p.setSelectedAgentId(found.agentId);
+        return;
+      }
+      if (!p.clientRef.current || !p.hasLiveCredentials) return;
+      const epoch = p.sessionEpoch.current;
+      if (attachIfRunning && !keepInitialSteps) {
+        p.setStepsLoading(true);
+        p.setSteps([]);
+        p.setMessageQueue(EMPTY_MESSAGE_QUEUE);
+      }
+      try {
+        const res = await p.clientRef.current.getSession(sessionId);
+        if (p.sessionEpoch.current !== epoch) return;
+        p.setSteps(res.steps ?? []);
+        p.setActiveAgentVersion(res.agentVersion ?? null);
+        p.setActiveSessionDoc(res.session ?? null);
+        p.setPendingApprovals(res.pendingApprovals ?? []);
+        p.setPendingQuestions(res.pendingQuestions ?? []);
+        p.setSessionFeedbackList(res.feedback ?? []);
+        p.setMessageQueue(res.queue ?? EMPTY_MESSAGE_QUEUE);
+        if (res.session?.agentId) p.setSelectedAgentId(res.session.agentId);
+        const isArchived = Boolean(res.session?.archivedAt);
+        const matchesFilter =
+          sessionArchiveFilter === "all" ||
+          (sessionArchiveFilter === "archived" ? isArchived : !isArchived);
+        p.setSessions((prev) => {
+          if (prev.some((s) => s._id === res.session._id)) {
+            return matchesFilter
+              ? prev.map((s) => (s._id === res.session._id ? res.session : s))
+              : prev.filter((s) => s._id !== res.session._id);
+          }
+          return matchesFilter ? [res.session, ...prev] : prev;
+        });
+        void p.refreshSessionFilesFor(sessionId);
+
+        if (
+          attachIfRunning &&
+          (res.session?.status === "running" ||
+            res.session?.status === "waiting_for_approval" ||
+            res.session?.status === "waiting_for_input")
+        ) {
+          const runsRes = await p.clientRef.current.listRuns(sessionId).catch(() => null);
+          if (p.sessionEpoch.current !== epoch) return;
+          const runningRun = runsRes?.runs?.find(
+            (r) =>
+              r.status === "running" ||
+              r.status === "waiting_for_approval" ||
+              r.status === "waiting_for_input"
+          );
+          if (runningRun) void p.attachToRunStream(sessionId, runningRun._id);
+        }
+      } catch (err) {
+        if (p.sessionEpoch.current === epoch) {
+          p.setError(err instanceof Error ? err.message : "Failed to load session.");
+        }
+      } finally {
+        if (attachIfRunning && p.sessionEpoch.current === epoch) {
+          p.setStepsLoading(false);
+        }
+      }
+    },
+    [paramsRef, previewAllSessions, sessionArchiveFilter]
+  );
+
+  useEffect(() => {
+    params.loadSessionStepsRef.current = loadSessionSteps;
+  }, [loadSessionSteps, params.loadSessionStepsRef]);
+
+  return loadSessionSteps;
+}
+
+export function useSessionsLifecycle(params: UseSessionsLifecycleParams) {
+  const paramsRef = useRef(params);
+  paramsRef.current = params;
+
+  const [previewAllSessions, setPreviewAllSessions] = useState<OrrenSession[]>(() => [
+    ...ORREN_SAMPLE_SESSIONS,
+  ]);
+  const [sessionsLoading, setSessionsLoading] = useState(false);
+  const [sessionsLoadingMore, setSessionsLoadingMore] = useState(false);
+  const [sessionsNextCursor, setSessionsNextCursor] = useState<string | null>(null);
+  const [gatewaySessionsHasMore, setGatewaySessionsHasMore] = useState(false);
+  const [previewActiveLimit, setPreviewActiveLimit] = useState(SESSIONS_PAGE_SIZE);
+  const [sessionSearch, setSessionSearch] = useState("");
+  const [sessionArchiveFilter, setSessionArchiveFilter] =
+    useState<OrrenSessionArchiveFilter>("active");
+  const [archivingSessionId, setArchivingSessionId] = useState<string | null>(null);
+  const [switchingAgent, setSwitchingAgent] = useState(false);
+
+  const hasHostList =
+    params.mode === "live" &&
+    sessionArchiveFilter === "active" &&
+    !sessionSearch.trim() &&
+    params.liveSessions !== undefined;
+  const sessions =
+    hasHostList && params.liveSessions ? params.liveSessions : params.gatewaySessions;
+  const sessionsHasMore = hasHostList
+    ? Boolean(params.liveSessionsHasMore)
+    : gatewaySessionsHasMore;
+  const effectiveSessionsLoadingMore = hasHostList
+    ? Boolean(params.liveSessionsLoadingMore)
+    : sessionsLoadingMore;
+
+  const loadSessionSteps = useLoadSessionSteps(
+    params,
+    paramsRef,
+    previewAllSessions,
+    sessionArchiveFilter
+  );
+
+  const refreshSessions = useCallback(async () => {
+    const p = paramsRef.current;
+    if (p.mode === "preview") {
+      const q = sessionSearch.trim().toLowerCase();
+      const filtered = previewAllSessions.filter((s) => {
+        const isArchived = Boolean(s.archivedAt);
+        if (sessionArchiveFilter === "active" && isArchived) return false;
+        if (sessionArchiveFilter === "archived" && !isArchived) return false;
+        return !q || (s.title || "").toLowerCase().includes(q);
+      });
+      p.setSessions(filtered.slice(0, previewActiveLimit));
+      setSessionsNextCursor(null);
+      setGatewaySessionsHasMore(filtered.length > previewActiveLimit);
+      return;
+    }
+    if (hasHostList || !p.clientRef.current || !p.hasLiveCredentials) return;
+    setSessionsLoading(true);
+    try {
+      const archivedParam =
+        sessionArchiveFilter === "archived"
+          ? "true"
+          : sessionArchiveFilter === "all"
+            ? "all"
+            : "false";
+      const res = await p.clientRef.current.listSessions({
+        q: sessionSearch.trim() || undefined,
+        archived: archivedParam,
+        limit: SESSIONS_PAGE_SIZE,
+      });
+      p.setSessions(res.sessions ?? []);
+      setSessionsNextCursor(res.nextCursor ?? null);
+      setGatewaySessionsHasMore(!res.isDone && Boolean(res.nextCursor));
+    } catch (err) {
+      p.setError(err instanceof Error ? err.message : "Failed to load sessions.");
+    } finally {
+      setSessionsLoading(false);
+    }
+  }, [hasHostList, previewActiveLimit, previewAllSessions, sessionArchiveFilter, sessionSearch]);
+
+  useEffect(() => {
+    params.refreshSessionsRef.current = refreshSessions;
+  }, [params.refreshSessionsRef, refreshSessions]);
+
+  const loadMoreSessions = useCallback(async () => {
+    const p = paramsRef.current;
+    if (hasHostList) {
+      p.onLoadMoreLiveSessions?.();
+      return;
+    }
+    if (p.mode === "preview") {
+      setPreviewActiveLimit((prev) => prev + SESSIONS_PAGE_SIZE);
+      return;
+    }
+    if (!sessionsNextCursor || sessionsLoadingMore || !p.clientRef.current || !p.hasLiveCredentials) {
+      return;
+    }
+    setSessionsLoadingMore(true);
+    try {
+      const archivedParam =
+        sessionArchiveFilter === "archived"
+          ? "true"
+          : sessionArchiveFilter === "all"
+            ? "all"
+            : "false";
+      const res = await p.clientRef.current.listSessions({
+        q: sessionSearch.trim() || undefined,
+        archived: archivedParam,
+        limit: SESSIONS_PAGE_SIZE,
+        cursor: sessionsNextCursor,
+      });
+      p.setSessions((prev) => mergeUniqueSessions(prev, res.sessions ?? []));
+      setSessionsNextCursor(res.nextCursor ?? null);
+      setGatewaySessionsHasMore(!res.isDone && Boolean(res.nextCursor));
+    } catch (err) {
+      p.setError(err instanceof Error ? err.message : "Failed to load more sessions.");
+    } finally {
+      setSessionsLoadingMore(false);
+    }
+  }, [hasHostList, sessionArchiveFilter, sessionSearch, sessionsLoadingMore, sessionsNextCursor]);
+
+  const archived = useArchivedSessionsList(paramsRef, previewAllSessions, sessionSearch);
+
+  useSessionSyncEffects(
+    params,
+    paramsRef,
+    sessionSearch,
+    archived.archivedSessionsExpanded,
+    {
+      setSessionsNextCursor,
+      setGatewaySessionsHasMore,
+      setPreviewActiveLimit,
+      setArchivedSessions: archived.setArchivedSessions,
+      setArchivedSessionsExpanded: archived.setArchivedSessionsExpanded,
+      setArchivedNextCursor: archived.setArchivedNextCursor,
+      setArchivedSessionsHasMore: archived.setArchivedSessionsHasMore,
+      setPreviewArchivedLimit: archived.setPreviewArchivedLimit,
+      setPreviewAllSessions,
+      setSessionArchiveFilter,
+    },
+    refreshSessions,
+    loadSessionSteps,
+    archived.loadArchivedSessions
+  );
+
+  const refreshActiveSession = useCallback(async () => {
+    const sid = paramsRef.current.activeSessionId;
+    if (!sid) return;
+    await loadSessionSteps(sid, false);
+    void refreshSessions();
+  }, [loadSessionSteps, refreshSessions]);
+
+  const actions = useSessionActions(
+    paramsRef,
+    {
+      sessionArchiveFilter,
+      archivedSessionsExpanded: archived.archivedSessionsExpanded,
+      setPreviewAllSessions,
+      setArchivedSessions: archived.setArchivedSessions,
+      setSessionSearch,
+      setSessionArchiveFilter,
+      setArchivingSessionId,
+      setSwitchingAgent,
+    },
+    loadSessionSteps,
+    refreshSessions
+  );
+
+  return {
+    sessions,
+    hasHostList,
+    sessionsLoading,
+    sessionsHasMore,
+    effectiveSessionsLoadingMore,
+    archivedSessions: archived.archivedSessions,
+    archivedSessionsExpanded: archived.archivedSessionsExpanded,
+    archivedSessionsLoading: archived.archivedSessionsLoading,
+    archivedSessionsLoadingMore: archived.archivedSessionsLoadingMore,
+    archivedSessionsHasMore: archived.archivedSessionsHasMore,
+    showArchivedSessions: archived.showArchivedSessions,
+    hideArchivedSessions: archived.hideArchivedSessions,
+    loadMoreArchivedSessions: archived.loadMoreArchivedSessions,
+    sessionSearch,
+    setSessionSearch,
+    sessionArchiveFilter,
+    setSessionArchiveFilter,
+    archivingSessionId,
+    switchingAgent,
+    loadSessionSteps,
+    refreshSessions,
+    loadMoreSessions,
+    refreshActiveSession,
+    ...actions,
+  };
+}

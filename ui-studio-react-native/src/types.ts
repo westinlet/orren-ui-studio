@@ -34,56 +34,30 @@ export interface OrrenAgentInfo {
   description?: string;
 }
 
-export interface OrrenMcpConnectPayload {
-  type: "orren_mcp_oauth_connect";
-  status?: string;
-  mcpServerId: string;
-  serverName: string;
-  description?: string;
-  reason?: string | null;
-  connectUrl: string;
-  expiresAt?: number;
-}
+import {
+  isSafeExternalUrl as coreIsSafeExternalUrl,
+  isSafeMcpConnectUrl as coreIsSafeMcpConnectUrl,
+  parseMcpConnectToolResult as coreParseMcpConnectToolResult,
+  type OrrenMcpConnectPayload,
+} from "@westinlet/orren-core";
+
+export { coreIsSafeExternalUrl as isSafeExternalUrl, type OrrenMcpConnectPayload };
 
 export function isSafeMcpConnectUrl(rawUrl: string): boolean {
-  const trimmed = rawUrl.trim();
-  if (!trimmed || /[\x00-\x1f\x7f]/.test(trimmed)) return false;
-  try {
-    const parsed = new URL(trimmed);
-    if (parsed.protocol !== "https:" && parsed.protocol !== "http:") {
-      return false;
-    }
-    if (parsed.username || parsed.password) {
-      return false;
-    }
-    return parsed.pathname.startsWith("/api/mcp-oauth/");
-  } catch {
-    return false;
-  }
+  return coreIsSafeMcpConnectUrl(rawUrl, {
+    allowRelativePath: false,
+    allowPreviewHash: false,
+  });
 }
 
 export function parseMcpConnectToolResult(
   raw: string | undefined,
   toolName?: string
 ): OrrenMcpConnectPayload | null {
-  if (!raw) return null;
-  if (toolName && toolName !== "connect_mcp_server") return null;
-  try {
-    const parsed = JSON.parse(raw) as Partial<OrrenMcpConnectPayload>;
-    if (
-      parsed &&
-      parsed.type === "orren_mcp_oauth_connect" &&
-      typeof parsed.mcpServerId === "string" &&
-      typeof parsed.serverName === "string" &&
-      typeof parsed.connectUrl === "string" &&
-      isSafeMcpConnectUrl(parsed.connectUrl)
-    ) {
-      return parsed as OrrenMcpConnectPayload;
-    }
-    return null;
-  } catch {
-    return null;
-  }
+  return coreParseMcpConnectToolResult(raw, toolName, {
+    allowRelativePath: false,
+    allowPreviewHash: false,
+  });
 }
 
 export interface OrrenThemeColors {

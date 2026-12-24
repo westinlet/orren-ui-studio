@@ -3,7 +3,11 @@
 import React, { useEffect, useRef, useState } from "react";
 import { CheckCircle2, ExternalLink, KeyRound, Loader2, Plug } from "lucide-react";
 import { useOrren } from "../../context/orren-provider";
-import { isSafeMcpConnectUrl, type OrrenMcpConnectPayload } from "../../types";
+import {
+  isSafeExternalUrl,
+  isSafeMcpConnectUrl,
+  type OrrenMcpConnectPayload,
+} from "../../types";
 import { cn } from "../../lib/utils";
 
 export interface OrrenMcpConnectCardProps {
@@ -11,6 +15,59 @@ export interface OrrenMcpConnectCardProps {
   isConnected?: boolean;
   onConnected?: (serverName: string) => void;
   className?: string;
+}
+
+function resolveValidatedOAuthUrl(rawUrl: string): {
+  safeUrl: string;
+  origin: string;
+} | null {
+  if (!isSafeMcpConnectUrl(rawUrl)) return null;
+  try {
+    const resolved = new URL(rawUrl, window.location.origin);
+    const href = resolved.toString();
+    if (!isSafeExternalUrl(href)) return null;
+    return { safeUrl: href, origin: resolved.origin };
+  } catch {
+    return null;
+  }
+}
+
+function openOAuthPopup(
+  safeUrl: string,
+  popupRef: React.MutableRefObject<Window | null>,
+  onClosed: () => void
+): void {
+  const width = 560;
+  const height = 720;
+  const left = Math.max(
+    0,
+    Math.round((window.screenX || 0) + (window.outerWidth - width) / 2)
+  );
+  const top = Math.max(
+    0,
+    Math.round((window.screenY || 0) + (window.outerHeight - height) / 2)
+  );
+
+  const popup = window.open(
+    safeUrl,
+    "orren-mcp-oauth",
+    `width=${width},height=${height},left=${left},top=${top},resizable=yes,scrollbars=yes`
+  );
+  popupRef.current = popup;
+
+  if (!popup) {
+    onClosed();
+    window.open(safeUrl, "_blank", "noopener,noreferrer");
+    return;
+  }
+
+  const poll = setInterval(() => {
+    if (popup.closed) {
+      clearInterval(poll);
+      popupRef.current = null;
+      onClosed();
+    }
+  }, 600);
 }
 
 export function OrrenMcpConnectCard({
@@ -44,38 +101,28 @@ export function OrrenMcpConnectCard({
         error?: string;
       } | null;
       if (!data || typeof data !== "object") return;
-      if (
-        data.type === "orren:mcp_oauth_connected" &&
-        (data.mcpServerId === payload.mcpServerId ||
-          data.serverName === payload.serverName)
-      ) {
+      const matchesServer =
+        data.mcpServerId === payload.mcpServerId ||
+        data.serverName === payload.serverName;
+      if (!matchesServer) return;
+
+      if (data.type === "orren:mcp_oauth_connected") {
         setAuthorizing(false);
         setJustConnected(true);
         setErrorMsg(null);
         onConnected?.(payload.serverName);
         void refreshActiveSession();
-      } else if (
-        data.type === "orren:mcp_oauth_error" &&
-        (data.mcpServerId === payload.mcpServerId ||
-          data.serverName === payload.serverName)
-      ) {
+      } else if (data.type === "orren:mcp_oauth_error") {
         setAuthorizing(false);
         setErrorMsg(data.error || "OAuth authorization failed.");
       }
     };
     window.addEventListener("message", onMessage);
     return () => window.removeEventListener("message", onMessage);
-  }, [
-    onConnected,
-    payload.mcpServerId,
-    payload.serverName,
-    refreshActiveSession,
-  ]);
+  }, [onConnected, payload.mcpServerId, payload.serverName, refreshActiveSession]);
 
   const handleConnect = async () => {
     setErrorMsg(null);
-
-    // Interactive preview demo
     if (mode === "preview" || payload.connectUrl === "#sample-oauth-preview") {
       setAuthorizing(true);
       setTimeout(() => {
@@ -95,9 +142,7 @@ export function OrrenMcpConnectCard({
     if (isExpired) {
       try {
         const refreshed = await refreshMcpConnectLink(payload.mcpServerId);
-        if (refreshed?.connectUrl) {
-          targetUrl = refreshed.connectUrl;
-        }
+        if (refreshed?.connectUrl) targetUrl = refreshed.connectUrl;
       } catch (err) {
         setAuthorizing(false);
         setErrorMsg(
@@ -109,49 +154,15 @@ export function OrrenMcpConnectCard({
       }
     }
 
-    if (!isSafeMcpConnectUrl(targetUrl)) {
+    const validated = resolveValidatedOAuthUrl(targetUrl);
+    if (!validated) {
       setAuthorizing(false);
       setErrorMsg("Blocked invalid OAuth connection URL.");
       return;
     }
 
-    try {
-      expectedOriginRef.current = new URL(targetUrl, window.location.origin).origin;
-    } catch {
-      expectedOriginRef.current = window.location.origin;
-    }
-
-    const width = 560;
-    const height = 720;
-    const left = Math.max(
-      0,
-      Math.round((window.screenX || 0) + (window.outerWidth - width) / 2)
-    );
-    const top = Math.max(
-      0,
-      Math.round((window.screenY || 0) + (window.outerHeight - height) / 2)
-    );
-
-    const popup = window.open(
-      targetUrl,
-      "orren-mcp-oauth",
-      `width=${width},height=${height},left=${left},top=${top},resizable=yes,scrollbars=yes`
-    );
-    popupRef.current = popup;
-
-    if (!popup) {
-      setAuthorizing(false);
-      window.open(targetUrl, "_blank", "noopener,noreferrer");
-      return;
-    }
-
-    const poll = setInterval(() => {
-      if (popup.closed) {
-        clearInterval(poll);
-        popupRef.current = null;
-        setAuthorizing(false);
-      }
-    }, 600);
+    expectedOriginRef.current = validated.origin;
+    openOAuthPopup(validated.safeUrl, popupRef, () => setAuthorizing(false));
   };
 
   return (
