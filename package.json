@@ -11,7 +11,7 @@
     "build:core": "pnpm --filter @westinlet/orren-core build",
     "build:web": "pnpm --filter @westinlet/orren-core build && pnpm --filter @westinlet/orren-ui-studio build",
     "build:react-native": "pnpm --filter @westinlet/orren-core build && pnpm --filter @westinlet/orren-ui-studio-react-native build",
-    "typecheck": "pnpm --filter @westinlet/orren-core typecheck && pnpm --filter @westinlet/orren-ui-studio typecheck && pnpm --filter @westinlet/orren-ui-studio-react-native typecheck",
+    "typecheck": "pnpm run build:core && pnpm --filter @westinlet/orren-ui-studio typecheck && pnpm --filter @westinlet/orren-ui-studio-react-native typecheck",
     "lint": "eslint --max-warnings=0 core/src ui-studio/src ui-studio-react-native/src",
     "test": "node --test test/*.test.mjs",
     "check:exports": "publint --strict core && publint --strict ui-studio && publint --strict ui-studio-react-native && attw --pack core && attw --pack ui-studio --exclude-entrypoints ./styles.css && attw --pack ui-studio-react-native"
