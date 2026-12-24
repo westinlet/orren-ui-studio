@@ -108,9 +108,6 @@ function renderRegularToolBatch(
   opts: {
     behavior: OrrenBehaviorConfig;
     shouldGroupTools: boolean;
-    isTrailingBatch: boolean;
-    isStreaming: boolean;
-    hasOutputText: boolean;
     renderToolCall?: (tool: OrrenToolCallDescriptor) => React.ReactNode;
   }
 ): React.ReactNode[] {
@@ -118,14 +115,11 @@ function renderRegularToolBatch(
     return [];
   }
   if (opts.shouldGroupTools) {
-    const groupIsActive =
-      opts.isTrailingBatch && opts.isStreaming && !opts.hasOutputText;
     return [
       <OrrenToolCallGroup
         key={`group:${batch[0]!.toolCallId}`}
         tools={batch}
         display={opts.behavior.toolCallsDisplay}
-        isActive={groupIsActive}
         renderToolCall={opts.renderToolCall}
       />,
     ];
@@ -235,8 +229,6 @@ export interface BuildVisibleToolNodesParams {
   behavior: OrrenBehaviorConfig;
   subagentDisplay: "hidden" | "badge" | "detailed";
   shouldGroupTools: boolean;
-  isStreaming: boolean;
-  hasOutputText: boolean;
   orrenCtx: OrrenContextValue | null;
   renderToolCall?: (tool: OrrenToolCallDescriptor) => React.ReactNode;
   renderToolApprovalCard?: (tool: OrrenToolCallDescriptor) => React.ReactNode;
@@ -456,14 +448,13 @@ function resolveSpecialToolNode(
 export function buildVisibleToolNodes(
   params: BuildVisibleToolNodesParams
 ): React.ReactNode[] {
-  const { allTools, behavior, shouldGroupTools, isStreaming, hasOutputText, renderToolCall } =
-    params;
+  const { allTools, behavior, shouldGroupTools, renderToolCall } = params;
   if (allTools.length === 0) return [];
 
   const nodes: React.ReactNode[] = [];
   let regularBatch: OrrenToolCallDescriptor[] = [];
 
-  const flush = (isTrailingBatch: boolean) => {
+  const flush = () => {
     if (regularBatch.length === 0) return;
     const batch = regularBatch;
     regularBatch = [];
@@ -471,9 +462,6 @@ export function buildVisibleToolNodes(
       ...renderRegularToolBatch(batch, {
         behavior,
         shouldGroupTools,
-        isTrailingBatch,
-        isStreaming,
-        hasOutputText,
         renderToolCall,
       })
     );
@@ -497,7 +485,7 @@ export function buildVisibleToolNodes(
     const resolved = resolveSpecialToolNode(tool, params, genImageState);
     if (resolved.kind === "skip") continue;
     if (resolved.kind === "special") {
-      flush(false);
+      flush();
       nodes.push(resolved.node);
       continue;
     }
@@ -505,6 +493,6 @@ export function buildVisibleToolNodes(
     regularBatch.push(tool);
   }
 
-  flush(true);
+  flush();
   return nodes;
 }

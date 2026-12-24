@@ -23,7 +23,7 @@ import type { OrrenToolCallDescriptor } from "./orren-message-item";
 export interface OrrenToolCallGroupProps {
   tools: OrrenToolCallDescriptor[];
   display: OrrenToolCallsDisplay;
-  /** True while the turn is still working on tools (before assistant text begins streaming). */
+  /** Explicit tool activity override. Omit to follow the individual calls, independent of turn streaming. */
   isActive?: boolean;
   /** Optional custom tool call renderer (applied inside expanded group when display === "detailed"). */
   renderToolCall?: (tool: OrrenToolCallDescriptor) => React.ReactNode;

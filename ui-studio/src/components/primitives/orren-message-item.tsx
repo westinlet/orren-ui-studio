@@ -110,7 +110,6 @@ export function OrrenMessageItem({
   const allTools = mapLiveToolsToDescriptors(tools, liveTools);
   const orrenCtx = useOptionalOrren();
   const subagentDisplay = behavior.subagentDisplay ?? "hidden";
-  const hasOutputText = Boolean(content && content.trim().length > 0);
 
   const visibleToolNodes = isUser
     ? []
@@ -119,8 +118,6 @@ export function OrrenMessageItem({
         behavior,
         subagentDisplay,
         shouldGroupTools: behavior.groupToolCalls !== false,
-        isStreaming,
-        hasOutputText,
         orrenCtx,
         renderToolCall,
         renderToolApprovalCard,
@@ -201,7 +198,7 @@ export function OrrenMessageItem({
               content={reasoning}
               display={behavior.reasoningDisplay}
               streaming={
-                isStreaming && !content && !allTools.some((tool) => !tool.done)
+                isStreaming && !content && !allTools.some((tool) => tool.done === false)
               }
             />
           )}

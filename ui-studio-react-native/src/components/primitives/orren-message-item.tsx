@@ -165,10 +165,6 @@ function MessageToolCallsSection({
       {groupToolCalls ? (
         <OrrenToolCallGroup
           toolCalls={visibleToolCalls}
-          isActive={Boolean(
-            step.isStreaming &&
-              !(step.content && step.content.trim().length > 0)
-          )}
           renderToolCall={renderToolCall}
         />
       ) : (

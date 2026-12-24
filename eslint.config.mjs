@@ -17,6 +17,13 @@ export default tseslint.config(
       reportUnusedDisableDirectives: "error",
     },
     rules: {
+      "no-restricted-syntax": [
+        "error",
+        {
+          selector: "JSXOpeningElement[name.name='OrrenToolCallGroup'] > JSXAttribute[name.name='isActive']",
+          message: "Let the tool group derive activity from its calls. The turn may keep streaming after all calls finish.",
+        },
+      ],
       "react-hooks/rules-of-hooks": "error",
       "react-hooks/exhaustive-deps": "error",
       "@typescript-eslint/no-explicit-any": "error",

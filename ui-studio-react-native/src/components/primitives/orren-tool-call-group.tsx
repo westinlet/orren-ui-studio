@@ -24,7 +24,7 @@ import { OrrenToolCallCard } from "./orren-tool-call-card";
 export interface OrrenToolCallGroupProps {
   toolCalls: OrrenToolCall[];
   display?: OrrenToolCallsDisplay;
-  /** True while this turn is actively streaming and assistant text has not started yet. */
+  /** Explicit tool activity override. Omit to follow the individual calls, independent of turn streaming. */
   isActive?: boolean;
   renderToolCall?: (toolCall: OrrenToolCall) => React.ReactNode;
   formatToolCall?: OrrenToolCallFormatter;
