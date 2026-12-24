@@ -1,0 +1,617 @@
+import React, { useCallback, useEffect, useState } from "react";
+import { Database, Plus, RefreshCw, RotateCcw, Table2, Trash2, X } from "lucide-react";
+import type { OrrenRestClient } from "../../client/orren-client";
+import type {
+  OrrenDatabaseQueryResult,
+  OrrenDatabaseSnapshot,
+  OrrenDatabaseSummary,
+  OrrenDatabaseTable,
+} from "../../types";
+
+export interface OrrenDatabaseCardProps {
+  databaseId: string;
+  databaseName: string;
+  tableId?: string;
+  tableName?: string;
+  action?: string;
+  rowsReturned?: number;
+  onOpen?: (databaseId: string, tableId?: string) => void;
+  className?: string;
+}
+
+export function OrrenDatabaseCard({
+  databaseId,
+  databaseName,
+  tableId,
+  tableName,
+  action,
+  rowsReturned,
+  onOpen,
+  className,
+}: OrrenDatabaseCardProps) {
+  const actionLabel =
+    action === "table_created"
+      ? "Created table"
+      : action === "table_altered"
+        ? "Updated schema"
+        : action === "rows_changed"
+          ? "Updated rows"
+          : action === "sql_query"
+            ? `SQL query${rowsReturned !== undefined ? ` · ${rowsReturned} rows` : ""}`
+            : action === "query"
+              ? `Queried${rowsReturned !== undefined ? ` · ${rowsReturned} rows` : ""}`
+              : "Database";
+
+  return (
+    <button
+      type="button"
+      onClick={() => onOpen?.(databaseId, tableId)}
+      className={
+        className ??
+        "flex w-full items-center justify-between gap-3 rounded-xl border px-3 py-2.5 text-left transition hover:opacity-90"
+      }
+      style={{
+        borderColor: "var(--orren-border)",
+        backgroundColor: "var(--orren-surface)",
+        color: "var(--orren-text)",
+      }}
+    >
+      <span className="flex min-w-0 items-center gap-2.5">
+        <Database className="size-4 shrink-0" style={{ color: "var(--orren-accent)" }} />
+        <span className="min-w-0">
+          <span className="block truncate text-xs font-semibold">
+            {databaseName}
+            {tableName ? ` / ${tableName}` : ""}
+          </span>
+          <span
+            className="block truncate text-[11px]"
+            style={{ color: "var(--orren-muted-text)" }}
+          >
+            {actionLabel}
+          </span>
+        </span>
+      </span>
+      <span
+        className="shrink-0 rounded-md border px-2 py-0.5 text-[11px] font-medium"
+        style={{ borderColor: "var(--orren-border)" }}
+      >
+        Open
+      </span>
+    </button>
+  );
+}
+
+export interface OrrenDatabaseTableGridProps {
+  client: OrrenRestClient;
+  databaseId: string;
+  table: OrrenDatabaseTable;
+  refreshSignal?: number;
+}
+
+export function OrrenDatabaseTableGrid({
+  client,
+  databaseId,
+  table,
+  refreshSignal = 0,
+}: OrrenDatabaseTableGridProps) {
+  const [result, setResult] = useState<OrrenDatabaseQueryResult | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [searchText, setSearchText] = useState("");
+  const [searchCol, setSearchCol] = useState<string>(
+    table.columns[0]?.name ?? "_id"
+  );
+  const [addingRow, setAddingRow] = useState(false);
+  const [draftRow, setDraftRow] = useState<Record<string, string>>({});
+
+  const load = useCallback(
+    async (cursor?: string) => {
+      setLoading(true);
+      setError(null);
+      try {
+        const where =
+          searchText.trim().length > 0
+            ? { column: searchCol, op: "icontains", value: searchText.trim() }
+            : undefined;
+        const res = await client.queryDatabaseTable(databaseId, table._id, {
+          where,
+          limit: 50,
+          cursor,
+          includeTotalCount: true,
+        });
+        setResult(res);
+      } catch (err) {
+        setError(err instanceof Error ? err.message : "Failed to load rows.");
+      } finally {
+        setLoading(false);
+      }
+    },
+    [client, databaseId, table._id, searchCol, searchText]
+  );
+
+  useEffect(() => {
+    void load(undefined);
+  }, [load, refreshSignal]);
+
+  const handleInsert = async (e: React.FormEvent) => {
+    e.preventDefault();
+    try {
+      const data: Record<string, unknown> = {};
+      for (const col of table.columns) {
+        if (draftRow[col.name]) data[col.name] = draftRow[col.name];
+      }
+      await client.insertDatabaseRow(databaseId, table._id, data);
+      setAddingRow(false);
+      setDraftRow({});
+      await load(undefined);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to insert row.");
+    }
+  };
+
+  return (
+    <div className="flex h-full min-h-0 flex-col text-xs">
+      <div
+        className="flex flex-wrap items-center justify-between gap-2 border-b px-3 py-2"
+        style={{ borderColor: "var(--orren-border)" }}
+      >
+        <div className="flex items-center gap-1.5">
+          <select
+            className="h-7 rounded border bg-transparent px-1.5 font-mono text-[11px]"
+            style={{ borderColor: "var(--orren-border)" }}
+            value={searchCol}
+            onChange={(e) => setSearchCol(e.target.value)}
+          >
+            {table.columns.map((c) => (
+              <option key={c.columnId} value={c.name}>
+                {c.name}
+              </option>
+            ))}
+          </select>
+          <input
+            className="h-7 w-36 rounded border bg-transparent px-2 text-xs"
+            style={{ borderColor: "var(--orren-border)" }}
+            placeholder="Filter…"
+            value={searchText}
+            onChange={(e) => setSearchText(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter") void load(undefined);
+            }}
+          />
+          <button
+            type="button"
+            onClick={() => void load(undefined)}
+            className="inline-flex h-7 items-center rounded border px-2"
+            style={{ borderColor: "var(--orren-border)" }}
+          >
+            <RefreshCw className="size-3" />
+          </button>
+        </div>
+
+        {table.permissions?.insert && (
+          <button
+            type="button"
+            onClick={() => setAddingRow((v) => !v)}
+            className="inline-flex h-7 items-center gap-1 rounded border px-2 font-medium"
+            style={{ borderColor: "var(--orren-border)" }}
+          >
+            <Plus className="size-3" /> Row
+          </button>
+        )}
+      </div>
+
+      {addingRow && (
+        <form
+          onSubmit={handleInsert}
+          className="flex flex-wrap items-end gap-2 border-b p-2.5"
+          style={{ borderColor: "var(--orren-border)" }}
+        >
+          {table.columns.slice(0, 6).map((c) => (
+            <label key={c.columnId} className="flex flex-col gap-0.5">
+              <span className="font-mono text-[10px] opacity-70">{c.name}</span>
+              <input
+                className="h-7 w-28 rounded border bg-transparent px-1.5 text-xs"
+                style={{ borderColor: "var(--orren-border)" }}
+                value={draftRow[c.name] ?? ""}
+                onChange={(e) =>
+                  setDraftRow((prev) => ({ ...prev, [c.name]: e.target.value }))
+                }
+              />
+            </label>
+          ))}
+          <button
+            type="submit"
+            className="h-7 rounded px-2.5 font-medium text-white"
+            style={{ backgroundColor: "var(--orren-accent)" }}
+          >
+            Add
+          </button>
+        </form>
+      )}
+
+      {error && (
+        <div className="px-3 py-2 text-xs text-red-500">{error}</div>
+      )}
+
+      <div className="min-h-0 flex-1 overflow-auto">
+        <table className="w-full border-collapse text-left text-xs">
+          <thead>
+            <tr
+              className="border-b"
+              style={{ borderColor: "var(--orren-border)" }}
+            >
+              <th className="px-2.5 py-1.5 font-mono text-[10px] opacity-60">
+                _id
+              </th>
+              {table.columns.map((col) => (
+                <th key={col.columnId} className="whitespace-nowrap px-2.5 py-1.5 font-medium">
+                  {col.displayName}
+                </th>
+              ))}
+              {table.permissions?.delete && <th className="w-8" />}
+            </tr>
+          </thead>
+          <tbody>
+            {loading ? (
+              <tr>
+                <td colSpan={table.columns.length + 2} className="p-6 text-center opacity-60">
+                  Loading…
+                </td>
+              </tr>
+            ) : (result?.rows ?? []).length === 0 ? (
+              <tr>
+                <td colSpan={table.columns.length + 2} className="p-6 text-center opacity-60">
+                  No rows
+                </td>
+              </tr>
+            ) : (
+              (result?.rows ?? []).map((row) => {
+                const id = String(row._id);
+                return (
+                  <tr
+                    key={id}
+                    className="border-b"
+                    style={{ borderColor: "var(--orren-border)" }}
+                  >
+                    <td className="whitespace-nowrap px-2.5 py-1.5 font-mono text-[10px] opacity-60">
+                      {id.slice(0, 12)}…
+                    </td>
+                    {table.columns.map((col) => {
+                      const val = row[col.name];
+                      return (
+                        <td
+                          key={col.columnId}
+                          className="max-w-[200px] truncate px-2.5 py-1.5"
+                        >
+                          {val === null || val === undefined
+                            ? "—"
+                            : typeof val === "object"
+                              ? JSON.stringify(val)
+                              : String(val)}
+                        </td>
+                      );
+                    })}
+                    {table.permissions?.delete && (
+                      <td className="px-2 py-1 text-right">
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            await client.deleteDatabaseRow(
+                              databaseId,
+                              table._id,
+                              id
+                            );
+                            await load(undefined);
+                          }}
+                          className="opacity-60 hover:opacity-100"
+                        >
+                          <Trash2 className="size-3" />
+                        </button>
+                      </td>
+                    )}
+                  </tr>
+                );
+              })
+            )}
+          </tbody>
+        </table>
+      </div>
+
+      <div
+        className="flex items-center justify-between border-t px-3 py-1.5 text-[11px] opacity-70"
+        style={{ borderColor: "var(--orren-border)" }}
+      >
+        <span>
+          {result?.rowsReturned ?? 0}
+          {result?.totalCount !== undefined ? ` / ${result.totalCount}` : ""} rows
+        </span>
+        {result?.hasMore && result.nextCursor && (
+          <button
+            type="button"
+            onClick={() => void load(result.nextCursor ?? undefined)}
+            className="underline"
+          >
+            Next page
+          </button>
+        )}
+      </div>
+    </div>
+  );
+}
+
+export interface OrrenDatabasePanelProps {
+  client: OrrenRestClient;
+  databaseId: string;
+  initialTableId?: string | null;
+  refreshSignal?: number;
+  onClose?: () => void;
+  className?: string;
+}
+
+export function OrrenDatabasePanel({
+  client,
+  databaseId,
+  initialTableId,
+  refreshSignal = 0,
+  onClose,
+  className,
+}: OrrenDatabasePanelProps) {
+  const [database, setDatabase] = useState<OrrenDatabaseSummary | null>(null);
+  const [tables, setTables] = useState<OrrenDatabaseTable[]>([]);
+  const [selectedTableId, setSelectedTableId] = useState<string | null>(
+    initialTableId ?? null
+  );
+  const [tab, setTab] = useState<"data" | "schema" | "snapshots">("data");
+  const [snapshots, setSnapshots] = useState<OrrenDatabaseSnapshot[]>([]);
+  const [liveTick, setLiveTick] = useState(0);
+
+  const loadDb = useCallback(async () => {
+    const res = await client.getDatabase(databaseId);
+    setDatabase(res.database);
+    setTables(res.tables);
+    setSelectedTableId((curr) =>
+      curr && res.tables.some((t) => t._id === curr)
+        ? curr
+        : (res.tables[0]?._id ?? null)
+    );
+  }, [client, databaseId]);
+
+  useEffect(() => {
+    void loadDb();
+  }, [loadDb, refreshSignal, liveTick]);
+
+  useEffect(() => {
+    if (initialTableId) setSelectedTableId(initialTableId);
+  }, [initialTableId]);
+
+  useEffect(() => {
+    const ac = new AbortController();
+    void client.subscribeDatabaseStream(
+      databaseId,
+      () => setLiveTick((n) => n + 1),
+      ac.signal
+    );
+    return () => ac.abort();
+  }, [client, databaseId]);
+
+  useEffect(() => {
+    if (tab !== "snapshots") return;
+    void client
+      .listDatabaseSnapshots(databaseId, selectedTableId ?? undefined)
+      .then((res) => setSnapshots(res.snapshots))
+      .catch(() => {});
+  }, [client, databaseId, selectedTableId, tab, liveTick]);
+
+  const activeTable =
+    tables.find((t) => t._id === selectedTableId) ?? tables[0] ?? null;
+
+  return (
+    <div
+      className={
+        className ??
+        "flex h-full min-h-0 flex-col border-l"
+      }
+      style={{
+        borderColor: "var(--orren-border)",
+        backgroundColor: "var(--orren-bg)",
+        color: "var(--orren-text)",
+      }}
+    >
+      <div
+        className="flex items-center justify-between gap-2 border-b px-3 py-2.5"
+        style={{ borderColor: "var(--orren-border)" }}
+      >
+        <div className="flex min-w-0 items-center gap-2">
+          <Database className="size-4 shrink-0" style={{ color: "var(--orren-accent)" }} />
+          <span className="truncate text-xs font-semibold">
+            {database?.name ?? "Database"}
+          </span>
+        </div>
+        <div className="flex items-center gap-1">
+          {(["data", "schema", "snapshots"] as const).map((t) => (
+            <button
+              key={t}
+              type="button"
+              onClick={() => setTab(t)}
+              className="rounded px-2 py-1 text-[11px] capitalize"
+              style={{
+                backgroundColor:
+                  tab === t ? "var(--orren-surface)" : "transparent",
+                fontWeight: tab === t ? 600 : 400,
+              }}
+            >
+              {t}
+            </button>
+          ))}
+          {onClose && (
+            <button
+              type="button"
+              onClick={onClose}
+              className="ml-1 rounded p-1 opacity-70 hover:opacity-100"
+            >
+              <X className="size-3.5" />
+            </button>
+          )}
+        </div>
+      </div>
+
+      {tables.length > 1 && (
+        <div
+          className="flex gap-1 overflow-x-auto border-b px-3 py-1.5"
+          style={{ borderColor: "var(--orren-border)" }}
+        >
+          {tables.map((t) => (
+            <button
+              key={t._id}
+              type="button"
+              onClick={() => setSelectedTableId(t._id)}
+              className="inline-flex shrink-0 items-center gap-1 rounded-md border px-2 py-0.5 text-[11px]"
+              style={{
+                borderColor:
+                  t._id === activeTable?._id
+                    ? "var(--orren-accent)"
+                    : "var(--orren-border)",
+              }}
+            >
+              <Table2 className="size-3" /> {t.name}
+            </button>
+          ))}
+        </div>
+      )}
+
+      <div className="min-h-0 flex-1 overflow-hidden">
+        {!activeTable ? (
+          <div className="p-6 text-center text-xs opacity-60">
+            No tables in this database.
+          </div>
+        ) : tab === "data" ? (
+          <OrrenDatabaseTableGrid
+            client={client}
+            databaseId={databaseId}
+            table={activeTable}
+            refreshSignal={refreshSignal + liveTick}
+          />
+        ) : tab === "schema" ? (
+          <div className="h-full overflow-auto p-3 text-xs">
+            {activeTable.columns.map((c) => (
+              <div
+                key={c.columnId}
+                className="flex items-center justify-between border-b py-1.5"
+                style={{ borderColor: "var(--orren-border)" }}
+              >
+                <span className="font-mono">{c.name}</span>
+                <span className="font-mono opacity-70">{c.type}</span>
+              </div>
+            ))}
+          </div>
+        ) : (
+          <div className="h-full space-y-2 overflow-auto p-3 text-xs">
+            {snapshots.length === 0 ? (
+              <div className="opacity-60">No snapshots yet.</div>
+            ) : (
+              snapshots.map((s) => (
+                <div
+                  key={s.snapshotId}
+                  className="flex items-center justify-between rounded-lg border p-2"
+                  style={{ borderColor: "var(--orren-border)" }}
+                >
+                  <div>
+                    <div className="font-mono text-[11px] font-medium">
+                      {s.snapshotId}
+                    </div>
+                    <div className="text-[11px] opacity-70">
+                      {s.rowCount} rows · {s.reason}
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      await client.restoreDatabaseSnapshot(
+                        databaseId,
+                        s.snapshotId
+                      );
+                      setLiveTick((n) => n + 1);
+                    }}
+                    className="inline-flex items-center gap-1 rounded border px-2 py-1 text-[11px]"
+                    style={{ borderColor: "var(--orren-border)" }}
+                  >
+                    <RotateCcw className="size-3" /> Restore
+                  </button>
+                </div>
+              ))
+            )}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+export interface OrrenDatabaseCollectionProps {
+  client: OrrenRestClient;
+  scope?: "all" | "personal" | "organization";
+  className?: string;
+}
+
+export function OrrenDatabaseCollection({
+  client,
+  scope = "all",
+  className,
+}: OrrenDatabaseCollectionProps) {
+  const [databases, setDatabases] = useState<OrrenDatabaseSummary[]>([]);
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+
+  useEffect(() => {
+    void client
+      .listDatabases({ scope })
+      .then((res) => {
+        setDatabases(res.databases);
+        if (!selectedId && res.databases[0]) {
+          setSelectedId(res.databases[0]._id);
+        }
+      })
+      .catch(() => {});
+  }, [client, scope, selectedId]);
+
+  return (
+    <div
+      className={
+        className ??
+        "grid h-full min-h-[480px] grid-cols-[220px_1fr] overflow-hidden rounded-xl border"
+      }
+      style={{
+        borderColor: "var(--orren-border)",
+        backgroundColor: "var(--orren-bg)",
+      }}
+    >
+      <div
+        className="space-y-1 overflow-auto border-r p-2"
+        style={{ borderColor: "var(--orren-border)" }}
+      >
+        {databases.map((db) => (
+          <button
+            key={db._id}
+            type="button"
+            onClick={() => setSelectedId(db._id)}
+            className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs"
+            style={{
+              backgroundColor:
+                selectedId === db._id ? "var(--orren-surface)" : "transparent",
+              fontWeight: selectedId === db._id ? 600 : 400,
+            }}
+          >
+            <Database className="size-3.5 shrink-0" />
+            <span className="truncate">{db.name}</span>
+          </button>
+        ))}
+      </div>
+      {selectedId ? (
+        <OrrenDatabasePanel client={client} databaseId={selectedId} />
+      ) : (
+        <div className="flex items-center justify-center text-xs opacity-60">
+          Select a database
+        </div>
+      )}
+    </div>
+  );
+}

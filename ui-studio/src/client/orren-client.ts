@@ -827,6 +827,8 @@ export class OrrenRestClient {
       turnContext?: OrrenCustomContext | null;
       clientContext?: OrrenCustomContext | null;
       activeArtifactId?: string | null;
+      activeDatabaseId?: string | null;
+      activeTableId?: string | null;
     },
     onEvent: (event: OrrenStreamEvent) => void,
     signal?: AbortSignal
@@ -865,6 +867,12 @@ export class OrrenRestClient {
               : {}),
             ...(payload.activeArtifactId
               ? { activeArtifactId: payload.activeArtifactId }
+              : {}),
+            ...(payload.activeDatabaseId
+              ? { activeDatabaseId: payload.activeDatabaseId }
+              : {}),
+            ...(payload.activeTableId
+              ? { activeTableId: payload.activeTableId }
               : {}),
             stream: true,
           }),
@@ -2126,6 +2134,205 @@ export class OrrenRestClient {
               if (!raw) continue;
               try {
                 onEvent(JSON.parse(raw) as Record<string, unknown>);
+              } catch {
+                // ignore malformed SSE chunk
+              }
+            }
+          }
+        }
+      }
+    } finally {
+      reader.releaseLock();
+    }
+  }
+
+  // ---------------------------------------------------------------------------
+  // Structured Databases (/v1/databases/*)
+  // ---------------------------------------------------------------------------
+
+  async listDatabases(opts?: {
+    scope?: "all" | "personal" | "organization";
+  }): Promise<{ databases: import("../types").OrrenDatabaseSummary[] }> {
+    const qs = opts?.scope ? `?scope=${encodeURIComponent(opts.scope)}` : "";
+    return this.requestJson(`/databases${qs}`, { method: "GET" });
+  }
+
+  async createDatabase(payload: {
+    name: string;
+    description?: string;
+    scope?: "personal" | "organization";
+  }): Promise<{ databaseId: string; name: string; slug: string; scope: string }> {
+    return this.requestJson(`/databases`, {
+      method: "POST",
+      body: JSON.stringify(payload),
+    });
+  }
+
+  async getDatabase(databaseId: string): Promise<{
+    database: import("../types").OrrenDatabaseSummary;
+    tables: import("../types").OrrenDatabaseTable[];
+  }> {
+    return this.requestJson(`/databases/${encodeURIComponent(databaseId)}`, {
+      method: "GET",
+    });
+  }
+
+  async deleteDatabase(databaseId: string): Promise<{ deleted: boolean }> {
+    return this.requestJson(`/databases/${encodeURIComponent(databaseId)}`, {
+      method: "DELETE",
+    });
+  }
+
+  async createDatabaseTable(
+    databaseId: string,
+    payload: {
+      name: string;
+      description?: string;
+      columns: Array<Record<string, unknown>>;
+    }
+  ): Promise<{ tableId: string; name: string; slug: string }> {
+    return this.requestJson(
+      `/databases/${encodeURIComponent(databaseId)}/tables`,
+      { method: "POST", body: JSON.stringify(payload) }
+    );
+  }
+
+  async queryDatabaseTable(
+    databaseId: string,
+    tableId: string,
+    query: Record<string, unknown>
+  ): Promise<import("../types").OrrenDatabaseQueryResult> {
+    return this.requestJson(
+      `/databases/${encodeURIComponent(databaseId)}/tables/${encodeURIComponent(tableId)}/query`,
+      { method: "POST", body: JSON.stringify(query) }
+    );
+  }
+
+  async runDatabaseSql(
+    databaseId: string,
+    sql: string,
+    opts?: { params?: unknown[]; limit?: number }
+  ): Promise<{
+    columns: string[];
+    rows: Record<string, unknown>[];
+    hasMore: boolean;
+    execMs: number;
+  }> {
+    return this.requestJson(
+      `/databases/${encodeURIComponent(databaseId)}/sql`,
+      { method: "POST", body: JSON.stringify({ sql, ...(opts ?? {}) }) }
+    );
+  }
+
+  async insertDatabaseRow(
+    databaseId: string,
+    tableId: string,
+    data: Record<string, unknown>
+  ): Promise<{ row: Record<string, unknown> }> {
+    return this.requestJson(
+      `/databases/${encodeURIComponent(databaseId)}/tables/${encodeURIComponent(tableId)}/rows`,
+      { method: "POST", body: JSON.stringify({ data }) }
+    );
+  }
+
+  async updateDatabaseRow(
+    databaseId: string,
+    tableId: string,
+    rowId: string,
+    data: Record<string, unknown>
+  ): Promise<{ row: Record<string, unknown> }> {
+    return this.requestJson(
+      `/databases/${encodeURIComponent(databaseId)}/tables/${encodeURIComponent(tableId)}/rows/${encodeURIComponent(rowId)}`,
+      { method: "PATCH", body: JSON.stringify({ data }) }
+    );
+  }
+
+  async deleteDatabaseRow(
+    databaseId: string,
+    tableId: string,
+    rowId: string
+  ): Promise<{ deleted: boolean }> {
+    return this.requestJson(
+      `/databases/${encodeURIComponent(databaseId)}/tables/${encodeURIComponent(tableId)}/rows/${encodeURIComponent(rowId)}`,
+      { method: "DELETE" }
+    );
+  }
+
+  async alterDatabaseTableSchema(
+    databaseId: string,
+    tableId: string,
+    operations: Array<Record<string, unknown>>,
+    dryRun = false
+  ): Promise<Record<string, unknown>> {
+    return this.requestJson(
+      `/databases/${encodeURIComponent(databaseId)}/tables/${encodeURIComponent(tableId)}/schema`,
+      { method: "POST", body: JSON.stringify({ operations, dryRun }) }
+    );
+  }
+
+  async listDatabaseSnapshots(
+    databaseId: string,
+    tableId?: string
+  ): Promise<{ snapshots: import("../types").OrrenDatabaseSnapshot[] }> {
+    const qs = tableId ? `?tableId=${encodeURIComponent(tableId)}` : "";
+    return this.requestJson(
+      `/databases/${encodeURIComponent(databaseId)}/snapshots${qs}`,
+      { method: "GET" }
+    );
+  }
+
+  async restoreDatabaseSnapshot(
+    databaseId: string,
+    snapshotId: string
+  ): Promise<{ restored: boolean; restoredRowCount: number }> {
+    return this.requestJson(
+      `/databases/${encodeURIComponent(databaseId)}/snapshots/${encodeURIComponent(snapshotId)}/restore`,
+      { method: "POST", body: JSON.stringify({}) }
+    );
+  }
+
+  async deleteDatabaseSnapshot(
+    databaseId: string,
+    snapshotId: string
+  ): Promise<{ deleted: boolean }> {
+    return this.requestJson(
+      `/databases/${encodeURIComponent(databaseId)}/snapshots/${encodeURIComponent(snapshotId)}`,
+      { method: "DELETE" }
+    );
+  }
+
+  async subscribeDatabaseStream(
+    databaseId: string,
+    onEvent: (event: import("../types").OrrenDatabaseEvent) => void,
+    signal?: AbortSignal
+  ): Promise<void> {
+    const headers = await this.buildHeaders({ Accept: "text/event-stream" });
+    const res = await fetch(
+      `${this.getBaseUrl()}/databases/${encodeURIComponent(databaseId)}/stream`,
+      { method: "GET", headers, signal }
+    );
+    if (!res.ok || !res.body) return;
+    const reader = res.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = "";
+    try {
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+        let sepIdx: number;
+        while ((sepIdx = buffer.indexOf("\n\n")) !== -1) {
+          const chunk = buffer.slice(0, sepIdx);
+          buffer = buffer.slice(sepIdx + 2);
+          for (const line of chunk.split("\n")) {
+            if (line.startsWith("data:")) {
+              const raw = line.slice(5).trim();
+              if (!raw) continue;
+              try {
+                const parsed = JSON.parse(raw) as import("../types").OrrenDatabaseEvent;
+                if (parsed && typeof parsed.type === "string") {
+                  onEvent(parsed);
+                }
               } catch {
                 // ignore malformed SSE chunk
               }

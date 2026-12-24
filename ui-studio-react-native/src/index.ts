@@ -91,6 +91,14 @@ export {
   type OrrenArtifactCollectionProps,
 } from "./components/primitives/orren-artifacts";
 export {
+  OrrenDatabaseCard,
+  OrrenDatabaseTableViewer,
+  OrrenDatabaseCollection,
+  type OrrenDatabaseCardProps,
+  type OrrenDatabaseTableViewerProps,
+  type OrrenDatabaseCollectionProps,
+} from "./components/primitives/orren-databases";
+export {
   OrrenPersistentAgentList,
   OrrenPersistentHeader,
   type OrrenPersistentAgentListProps,

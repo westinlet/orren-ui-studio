@@ -9,6 +9,7 @@ import {
   Brain,
   ChevronDown,
   ChevronRight,
+  Database,
   ExternalLink,
   FilePenLine,
   FileText,
@@ -217,6 +218,8 @@ function renderCategoryIcon(icon: OrrenToolCallIconKind) {
       return <Trash2 {...props} />;
     case "chart":
       return <BarChart3 {...props} />;
+    case "database":
+      return <Database {...props} />;
     case "message":
       return <MessageSquare {...props} />;
     case "sparkles":

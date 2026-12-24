@@ -7,6 +7,7 @@ import { artifactWidth } from "../../lib/artifact-layout";
 import { cn } from "../../lib/utils";
 import type { OrrenArtifactDetail } from "../../types";
 import { OrrenArtifactPanel } from "../primitives/orren-artifact-panel";
+import { OrrenDatabasePanel } from "../primitives/orren-databases";
 
 type Layout = "split" | "expanded" | "minimized";
 type Summary = Pick<OrrenArtifactDetail, "_id" | "type" | "title" | "revision">;
@@ -65,7 +66,8 @@ export function OrrenArtifactLayout({ children, className, composer, footer }: {
   footer?: React.ReactNode;
 }) {
   const { activeArtifactId, artifactOpenSignal, artifactRefreshSignal, client, config,
-    closeArtifact, sendArtifactCommentsToAgent } = useOrren();
+    closeArtifact, sendArtifactCommentsToAgent, activeDatabaseId, activeTableId,
+    databaseRefreshSignal, closeDatabase } = useOrren();
   const [width, setWidth] = useState(54);
   const [summary, setSummary] = useState<Summary>();
   const [layout, setLayout] = useState<Layout>("split");
@@ -74,8 +76,11 @@ export function OrrenArtifactLayout({ children, className, composer, footer }: {
   const minimize = useRef<HTMLButtonElement>(null);
   const dock = useRef<HTMLElement>(null);
   const enabled = client && config.behavior.allowArtifacts !== false;
+  const dbEnabled = client && config.behavior.allowDatabases !== false;
   const id = enabled ? activeArtifactId : null;
+  const dbId = !id && dbEnabled ? activeDatabaseId : null;
   const mountedId = id ?? leaving;
+  const hasAnyPanel = Boolean(id || dbId);
 
   // Preserve editor and composer state across all layouts. Explicit opens, including
   // another click on the same message card, should bring the artifact back.
@@ -111,8 +116,8 @@ export function OrrenArtifactLayout({ children, className, composer, footer }: {
 
   return (
     <div
-      className={cn("orren-chat-panel-shell", id && "has-artifact-panel", className)}
-      data-panel={id ? layout : "closed"}
+      className={cn("orren-chat-panel-shell", hasAnyPanel && "has-artifact-panel", className)}
+      data-panel={hasAnyPanel ? layout : "closed"}
       style={{ "--orren-panel-width": width + "%" } as React.CSSProperties}
       onKeyDown={(e) => {
         if (e.key !== "Escape" || !id || e.defaultPrevented || layout === "minimized") return;
@@ -165,6 +170,19 @@ export function OrrenArtifactLayout({ children, className, composer, footer }: {
                 </button>
               </>
             }
+          />
+        </aside>
+      )}
+      {dbEnabled && dbId && !mountedId && (
+        <aside className="orren-chat-artifact-dock" aria-label="Database" ref={dock}>
+          <ResizeHandle width={width} change={setWidth} />
+          <OrrenDatabasePanel
+            key={dbId}
+            client={client}
+            databaseId={dbId}
+            initialTableId={activeTableId}
+            refreshSignal={databaseRefreshSignal}
+            onClose={closeDatabase}
           />
         </aside>
       )}

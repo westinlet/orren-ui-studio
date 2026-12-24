@@ -24,6 +24,7 @@ export type OrrenToolCallIconKind =
   | "sliders"
   | "trash"
   | "chart"
+  | "database"
   | "message"
   | "sparkles"
   | "wrench";
@@ -2749,6 +2750,133 @@ function formatBuiltinTool(
         past: "Saved image artifact",
         detail: typeof args?.title === "string" ? args.title : undefined,
         icon: "image",
+        kind: "builtin",
+      };
+    case "db_list_databases":
+      return {
+        present: "Listing databases",
+        past: "Listed databases",
+        icon: "database",
+        kind: "builtin",
+      };
+    case "db_create_database":
+      return {
+        present: "Creating database",
+        past: "Created database",
+        detail: typeof args?.name === "string" ? args.name : undefined,
+        icon: "database",
+        kind: "builtin",
+      };
+    case "db_delete_database":
+      return {
+        present: "Deleting database",
+        past: "Deleted database",
+        icon: "database",
+        kind: "builtin",
+      };
+    case "db_describe_database":
+      return {
+        present: "Inspecting database schema",
+        past: "Inspected database schema",
+        icon: "database",
+        kind: "builtin",
+      };
+    case "db_create_table":
+      return {
+        present: "Creating table",
+        past: "Created table",
+        detail: typeof args?.name === "string" ? args.name : undefined,
+        icon: "database",
+        kind: "builtin",
+      };
+    case "db_alter_table":
+      return {
+        present: args?.dryRun ? "Previewing schema change" : "Updating table schema",
+        past: args?.dryRun ? "Previewed schema change" : "Updated table schema",
+        icon: "database",
+        kind: "builtin",
+      };
+    case "db_delete_table":
+      return {
+        present: "Deleting table",
+        past: "Deleted table",
+        icon: "database",
+        kind: "builtin",
+      };
+    case "db_list_snapshots":
+      return {
+        present: "Listing table snapshots",
+        past: "Listed table snapshots",
+        icon: "database",
+        kind: "builtin",
+      };
+    case "db_restore_snapshot":
+      return {
+        present: "Restoring table snapshot",
+        past: "Restored table snapshot",
+        icon: "database",
+        kind: "builtin",
+      };
+    case "db_query":
+      return {
+        present: "Querying table",
+        past: "Queried table",
+        icon: "database",
+        kind: "builtin",
+      };
+    case "db_sql_query":
+      return {
+        present: "Running read-only SQL",
+        past: "Ran read-only SQL",
+        icon: "database",
+        kind: "builtin",
+      };
+    case "db_get_row":
+      return {
+        present: "Reading row",
+        past: "Read row",
+        icon: "database",
+        kind: "builtin",
+      };
+    case "db_insert_row":
+      return {
+        present: "Inserting row",
+        past: "Inserted row",
+        icon: "database",
+        kind: "builtin",
+      };
+    case "db_update_row":
+      return {
+        present: "Updating row",
+        past: "Updated row",
+        icon: "database",
+        kind: "builtin",
+      };
+    case "db_delete_row":
+      return {
+        present: "Deleting row",
+        past: "Deleted row",
+        icon: "database",
+        kind: "builtin",
+      };
+    case "db_bulk_upsert":
+    case "db_bulk_update":
+    case "db_bulk_delete":
+    case "db_import_file":
+      return {
+        present:
+          toolName === "db_bulk_delete"
+            ? "Bulk deleting rows"
+            : toolName === "db_import_file"
+              ? "Importing rows"
+              : "Updating rows",
+        past:
+          toolName === "db_bulk_delete"
+            ? "Bulk deleted rows"
+            : toolName === "db_import_file"
+              ? "Imported rows"
+              : "Updated rows",
+        icon: "database",
         kind: "builtin",
       };
     case "request_feedback":

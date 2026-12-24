@@ -33,6 +33,7 @@ import {
   parseGeneratedImagesToolResult,
 } from "./orren-generated-image-card";
 import { OrrenArtifactCard } from "./orren-artifact-card";
+import { OrrenDatabaseCard } from "./orren-databases";
 import { OrrenMessageFeedbackBar } from "./orren-message-feedback-bar";
 import { OrrenMessageAttachments } from "./orren-image-gallery";
 
@@ -680,6 +681,80 @@ export function OrrenMessageItem({
           />
         );
         continue;
+      }
+      const isDatabaseCardTool =
+        tool.toolName === "db_create_database" ||
+        tool.toolName === "db_create_table" ||
+        tool.toolName === "db_alter_table" ||
+        tool.toolName === "db_query" ||
+        tool.toolName === "db_sql_query" ||
+        tool.toolName === "db_insert_row" ||
+        tool.toolName === "db_bulk_upsert";
+      if (isDatabaseCardTool && !tool.isError && tool.result) {
+        const parsedDb = (() => {
+          try {
+            const raw =
+              typeof tool.result === "string"
+                ? JSON.parse(tool.result)
+                : tool.result;
+            return raw && typeof raw === "object"
+              ? (raw as Record<string, unknown>)
+              : null;
+          } catch {
+            return null;
+          }
+        })();
+        const rawArgs = (() => {
+          if (!tool.args) return {} as Record<string, unknown>;
+          if (typeof tool.args === "object")
+            return tool.args as Record<string, unknown>;
+          try {
+            return JSON.parse(tool.args) as Record<string, unknown>;
+          } catch {
+            return {} as Record<string, unknown>;
+          }
+        })();
+        const dbId =
+          (typeof parsedDb?.databaseId === "string" && parsedDb.databaseId) ||
+          (typeof rawArgs.databaseId === "string" && rawArgs.databaseId) ||
+          null;
+        if (dbId) {
+          const tblId =
+            (typeof parsedDb?.tableId === "string" && parsedDb.tableId) ||
+            (typeof rawArgs.tableId === "string" && rawArgs.tableId) ||
+            undefined;
+          const dbName =
+            (typeof parsedDb?.name === "string" &&
+              tool.toolName === "db_create_database" &&
+              parsedDb.name) ||
+            "Database";
+          const tblName =
+            (typeof parsedDb?.name === "string" &&
+              tool.toolName === "db_create_table" &&
+              parsedDb.name) ||
+            (typeof parsedDb?.slug === "string" ? parsedDb.slug : undefined);
+          flushRegularBatch(false);
+          nodes.push(
+            <OrrenDatabaseCard
+              key={tool.toolCallId}
+              databaseId={dbId}
+              databaseName={dbName}
+              tableId={tblId}
+              tableName={tblName}
+              action={tool.toolName.replace(/^db_/, "")}
+              rowsReturned={
+                typeof parsedDb?.rowsReturned === "number"
+                  ? parsedDb.rowsReturned
+                  : undefined
+              }
+              onOpen={(dId, tId) => {
+                orrenCtx?.closeArtifact();
+                orrenCtx?.openDatabase(dId, tId ?? null);
+              }}
+            />
+          );
+          continue;
+        }
       }
       if (behavior.toolCallsDisplay === "hidden") continue;
       regularBatch.push(tool);

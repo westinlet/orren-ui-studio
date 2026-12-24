@@ -409,6 +409,13 @@ export interface OrrenContextValue {
   artifactOpenSignal?: number;
   openArtifact: (artifactId: string) => void;
   closeArtifact: () => void;
+  /** Active database & table currently open in the right-side Database panel. */
+  activeDatabaseId: string | null;
+  activeTableId: string | null;
+  databaseRefreshSignal: number;
+  databaseOpenSignal: number;
+  openDatabase: (databaseId: string, tableId?: string | null) => void;
+  closeDatabase: () => void;
   sendArtifactCommentsToAgent: (payload: {
     artifact: import("../types").OrrenArtifactDetail;
     comments: import("../types").OrrenArtifactComment[];
@@ -604,6 +611,29 @@ export function OrrenProvider({
   const [artifactRefreshSignal, setArtifactRefreshSignal] = useState(0);
   const activeArtifactIdRef = useRef<string | null>(activeArtifactId);
   activeArtifactIdRef.current = activeArtifactId;
+
+  const [activeDatabaseId, setActiveDatabaseId] = useState<string | null>(null);
+  const [activeTableId, setActiveTableId] = useState<string | null>(null);
+  const [databaseOpenSignal, setDatabaseOpenSignal] = useState(0);
+  const [databaseRefreshSignal, setDatabaseRefreshSignal] = useState(0);
+  const activeDatabaseIdRef = useRef<string | null>(activeDatabaseId);
+  activeDatabaseIdRef.current = activeDatabaseId;
+  const activeTableIdRef = useRef<string | null>(activeTableId);
+  activeTableIdRef.current = activeTableId;
+
+  const openDatabase = useCallback(
+    (databaseId: string, tableId?: string | null) => {
+      setDatabaseOpenSignal((n) => n + 1);
+      setActiveDatabaseId(databaseId);
+      setActiveTableId(tableId ?? null);
+    },
+    []
+  );
+
+  const closeDatabase = useCallback(() => {
+    setActiveDatabaseId(null);
+    setActiveTableId(null);
+  }, []);
 
   useEffect(() => {
     if (initialArtifactId) {
@@ -1239,6 +1269,22 @@ export function OrrenProvider({
         ev.artifactType === "page"
       ) {
         setActiveArtifactId((curr) => curr ?? ev.artifactId ?? null);
+      }
+    } else if ((ev as { type?: string }).type === "database_event") {
+      setDatabaseRefreshSignal((n) => n + 1);
+      const dbEvt = (ev as {
+        databaseEvent?: { databaseId?: string; tableId?: string; type?: string };
+      }).databaseEvent;
+      if (
+        dbEvt?.databaseId &&
+        (dbEvt.type === "table_created" ||
+          dbEvt.type === "table_altered" ||
+          dbEvt.type === "rows_changed")
+      ) {
+        setActiveDatabaseId((curr) => curr ?? dbEvt.databaseId ?? null);
+        if (dbEvt.tableId) {
+          setActiveTableId((curr) => curr ?? dbEvt.tableId ?? null);
+        }
       }
     } else if (ev.type === "queue_updated" && ev.queue) {
       const nextQueue = ev.queue;
@@ -2966,6 +3012,8 @@ export function OrrenProvider({
             fileIds,
             ...turnCtxs,
             activeArtifactId: activeArtifactIdRef.current,
+            activeDatabaseId: activeDatabaseIdRef.current,
+            activeTableId: activeTableIdRef.current,
           },
           handleStreamEvent,
           controller.signal
@@ -4891,6 +4939,12 @@ export function OrrenProvider({
       artifactOpenSignal,
       openArtifact,
       closeArtifact,
+      activeDatabaseId,
+      activeTableId,
+      databaseRefreshSignal,
+      databaseOpenSignal,
+      openDatabase,
+      closeDatabase,
       sendArtifactCommentsToAgent: async ({ artifact, comments, instruction }) => {
         const lines: string[] = [
           `Please address the following ${comments.length} review comment${comments.length === 1 ? "" : "s"} on the Page **${artifact.title}** (\`artifactId: ${artifact._id}\`, current revision \`v${artifact.revision}\`):`,
@@ -5054,6 +5108,12 @@ export function OrrenProvider({
       artifactOpenSignal,
       openArtifact,
       closeArtifact,
+      activeDatabaseId,
+      activeTableId,
+      databaseRefreshSignal,
+      databaseOpenSignal,
+      openDatabase,
+      closeDatabase,
       endUserStatus,
       limitError,
       refreshEndUserStatus,

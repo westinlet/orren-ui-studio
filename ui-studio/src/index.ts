@@ -176,6 +176,16 @@ export {
   type OrrenArtifactCollectionProps,
 } from "./components/primitives/orren-artifact-collection";
 export {
+  OrrenDatabaseCard,
+  OrrenDatabaseTableGrid,
+  OrrenDatabasePanel,
+  OrrenDatabaseCollection,
+  type OrrenDatabaseCardProps,
+  type OrrenDatabaseTableGridProps,
+  type OrrenDatabasePanelProps,
+  type OrrenDatabaseCollectionProps,
+} from "./components/primitives/orren-databases";
+export {
   artifactMarkdownToHtml,
   artifactHtmlToMarkdown,
 } from "./lib/artifact-markdown";

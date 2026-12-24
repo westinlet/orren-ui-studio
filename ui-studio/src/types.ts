@@ -275,6 +275,108 @@ export interface OrrenBehaviorConfig {
   showTaskPlan?: boolean;
   /** Enable the Artifacts side panel, inline artifact cards, and Artifacts picker for authenticated users (defaults to true). */
   allowArtifacts?: boolean;
+  /** Enable the Databases side panel, inline database cards, and table browser for authenticated users (defaults to true). */
+  allowDatabases?: boolean;
+}
+
+export type OrrenDatabaseScope = "personal" | "organization";
+
+export interface OrrenDatabasePermissions {
+  read: boolean;
+  insert: boolean;
+  update: boolean;
+  delete: boolean;
+  schemaManage: boolean;
+  allowSqlQuery: boolean;
+}
+
+export interface OrrenDatabaseSummary {
+  _id: string;
+  name: string;
+  slug: string;
+  scope: OrrenDatabaseScope;
+  description?: string;
+  tableCount: number;
+  totalStorageBytes: number;
+  permissions?: OrrenDatabasePermissions;
+  createdAt?: number;
+  updatedAt?: number;
+}
+
+export interface OrrenDatabaseColumn {
+  columnId: string;
+  name: string;
+  displayName: string;
+  description?: string;
+  type:
+    | "text"
+    | "integer"
+    | "number"
+    | "boolean"
+    | "date"
+    | "datetime"
+    | "select"
+    | "multi_select"
+    | "json"
+    | "url"
+    | "email"
+    | "reference";
+  nullable: boolean;
+  unique: boolean;
+  options?: string[];
+  indexed: boolean;
+}
+
+export interface OrrenDatabaseTable {
+  _id: string;
+  databaseId: string;
+  name: string;
+  slug: string;
+  description?: string;
+  schemaVersion: number;
+  columns: OrrenDatabaseColumn[];
+  rowCountEstimate: number;
+  storageBytes: number;
+  permissions?: OrrenDatabasePermissions;
+}
+
+export interface OrrenDatabaseQueryResult {
+  rows: Record<string, unknown>[];
+  nextCursor: string | null;
+  hasMore: boolean;
+  totalCount?: number;
+  execMs: number;
+  rowsReturned: number;
+}
+
+export interface OrrenDatabaseSnapshot {
+  snapshotId: string;
+  tableId: string;
+  tableName: string;
+  reason: string;
+  rowCount: number;
+  storageBytes: number;
+  createdAt: number;
+  expiresAt: number;
+  restoredAt?: number | null;
+}
+
+export interface OrrenDatabaseEvent {
+  type:
+    | "database_created"
+    | "database_updated"
+    | "database_deleted"
+    | "table_created"
+    | "table_altered"
+    | "table_deleted"
+    | "rows_changed"
+    | "snapshot_restored"
+    | "policy_updated";
+  databaseId: string;
+  databaseName?: string;
+  tableId?: string;
+  tableName?: string;
+  updatedAt: number;
 }
 
 export type OrrenArtifactType = "page" | "image";
@@ -858,6 +960,7 @@ export const DEFAULT_ORREN_EMBED_CONFIG: OrrenEmbedConfig = {
     allowClientContext: true,
     showTaskPlan: true,
     allowArtifacts: true,
+    allowDatabases: true,
   },
   identity: {
     agentName: "Orren Assistant",
