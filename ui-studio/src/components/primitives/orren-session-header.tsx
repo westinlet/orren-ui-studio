@@ -530,7 +530,6 @@ export function OrrenSessionHeader({
         )}
         <div className="orren-avatar orren-avatar-agent orren-avatar-sm">
           {resolvedAgent.avatarUrl ? (
-            // eslint-disable-next-line @next/next/no-img-element
             <img
               src={resolvedAgent.avatarUrl}
               alt={resolvedAgent.name}

@@ -91,7 +91,6 @@ export function OrrenAgentList({
               >
                 <div className="orren-avatar orren-avatar-agent orren-avatar-sm">
                   {agent.avatarUrl ? (
-                    // eslint-disable-next-line @next/next/no-img-element
                     <img
                       src={agent.avatarUrl}
                       alt={agent.name}

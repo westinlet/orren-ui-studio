@@ -2,15 +2,6 @@ import js from "@eslint/js";
 import tseslint from "typescript-eslint";
 import reactHooks from "eslint-plugin-react-hooks";
 
-const nextRuleStubPlugin = {
-  rules: {
-    "no-img-element": {
-      meta: { type: "suggestion", schema: [] },
-      create: () => ({}),
-    },
-  },
-};
-
 export default tseslint.config(
   {
     ignores: ["**/dist/**", "**/node_modules/**", "demos/**/.next/**", "demos/**/.expo/**"],
@@ -21,18 +12,22 @@ export default tseslint.config(
     files: ["**/*.{ts,tsx}"],
     plugins: {
       "react-hooks": reactHooks,
-      "@next/next": nextRuleStubPlugin,
+    },
+    linterOptions: {
+      reportUnusedDisableDirectives: "error",
     },
     rules: {
       "react-hooks/rules-of-hooks": "error",
-      "react-hooks/exhaustive-deps": "warn",
-      "@typescript-eslint/no-explicit-any": "off",
+      "react-hooks/exhaustive-deps": "error",
+      "@typescript-eslint/no-explicit-any": "error",
       "@typescript-eslint/no-unused-vars": [
-        "warn",
+        "error",
         {
           argsIgnorePattern: "^_",
           varsIgnorePattern: "^_",
           caughtErrorsIgnorePattern: "^_",
+          destructuredArrayIgnorePattern: "^_",
+          ignoreRestSiblings: true,
         },
       ],
       "no-control-regex": "off",

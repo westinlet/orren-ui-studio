@@ -23,7 +23,6 @@ export interface OrrenChatStartProps {
 
 function Portrait({ src }: { src?: string }) {
   return <span className="orren-start-face" aria-hidden="true">
-    {/* eslint-disable-next-line @next/next/no-img-element */}
     {src ? <img src={src} alt="" /> : <Bot />}
   </span>;
 }

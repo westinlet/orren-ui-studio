@@ -60,7 +60,6 @@ export function ChatInputAgentPopover({
                 {showAvatars ? (
                   <span className="orren-composer-agent-face" aria-hidden="true">
                     {agent.avatarUrl ? (
-                      /* eslint-disable-next-line @next/next/no-img-element */
                       <img src={agent.avatarUrl} alt="" />
                     ) : (
                       <Bot size={13} />
@@ -122,7 +121,6 @@ export function ChatInputAgentTrigger({
           {switchingAgent ? (
             <Loader2 size={13} className="orren-spin" />
           ) : selectedAgent?.avatarUrl ? (
-            /* eslint-disable-next-line @next/next/no-img-element */
             <img src={selectedAgent.avatarUrl} alt="" />
           ) : (
             <Bot size={13} />

@@ -400,7 +400,6 @@ function ComputerViewerStage({
           </div>
         </div>
       ) : frameSrc && liveStatus === "running" ? (
-        // eslint-disable-next-line @next/next/no-img-element
         <img
           src={frameSrc}
           alt={`${agentName || "Agent"} virtual display`}

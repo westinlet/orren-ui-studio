@@ -123,7 +123,6 @@ export function PersistentAgentRail({
               <div className="orren-persistent-avatar-wrap">
                 <div className="orren-avatar orren-avatar-agent orren-avatar-sm">
                   {thread.agentAvatarUrl ? (
-                    // eslint-disable-next-line @next/next/no-img-element
                     <img
                       src={thread.agentAvatarUrl}
                       alt={thread.agentName}
@@ -254,7 +253,6 @@ export function PersistentAgentPicker({
               >
                 <div className="orren-avatar orren-avatar-agent orren-avatar-sm">
                   {agent.avatarUrl ? (
-                    // eslint-disable-next-line @next/next/no-img-element
                     <img
                       src={agent.avatarUrl}
                       alt={agent.name}
@@ -328,7 +326,6 @@ export function PersistentAgentRow({
         <div className="orren-persistent-avatar-wrap">
           <div className="orren-avatar orren-avatar-agent orren-avatar-sm">
             {thread.agentAvatarUrl ? (
-              // eslint-disable-next-line @next/next/no-img-element
               <img
                 src={thread.agentAvatarUrl}
                 alt={thread.agentName}

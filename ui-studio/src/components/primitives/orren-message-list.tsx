@@ -399,7 +399,6 @@ function WelcomeEmptyState({
     <div className="orren-welcome">
       <div className="orren-welcome-icon">
         {agentAvatarUrl ? (
-          // eslint-disable-next-line @next/next/no-img-element
           <img
             src={agentAvatarUrl}
             alt={agentName}

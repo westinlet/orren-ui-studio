@@ -140,7 +140,6 @@ function renderInline(text: string, depth = 0): React.ReactNode[] {
       }
     } else if (match[4] !== undefined && match[5]) {
       tokens.push(
-        // eslint-disable-next-line @next/next/no-img-element
         <img
           key={key++}
           src={match[5]}

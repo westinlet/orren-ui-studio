@@ -144,7 +144,6 @@ export function OrrenImageAttachmentThumb({
         title={image.filename}
       >
         {resolvedUrl ? (
-          /* eslint-disable-next-line @next/next/no-img-element */
           <img
             src={resolvedUrl}
             alt={image.filename}
@@ -263,7 +262,6 @@ function GalleryThumbStrip({
             aria-label={`View ${img.filename}`}
           >
             {thumbUrl ? (
-              /* eslint-disable-next-line @next/next/no-img-element */
               <img src={thumbUrl} alt="" />
             ) : (
               <ImageIcon size={14} />
@@ -404,7 +402,6 @@ export function OrrenImageGallery({ inDialog = false }: { inDialog?: boolean } =
 
         <div className="orren-gallery-frame">
           {activeUrl ? (
-            /* eslint-disable-next-line @next/next/no-img-element */
             <img
               src={activeUrl}
               alt={active.filename}

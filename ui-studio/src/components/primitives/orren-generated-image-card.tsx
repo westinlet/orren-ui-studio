@@ -588,7 +588,6 @@ function GeneratedImageTile({
           </div>
         )}
         {resolvedUrl ? (
-          /* eslint-disable-next-line @next/next/no-img-element */
           <img
             ref={imgRef}
             src={resolvedUrl}
