@@ -1,6 +1,6 @@
 import React from "react";
 import { Pressable, Text, View, type StyleProp, type ViewStyle } from "react-native";
-import { useOrren } from "../../context/orren-provider";
+import { useOrren } from "../../context/orren-context";
 import type {
   OrrenEndUserStatus,
   OrrenLimitEventInfo,

@@ -1,11 +1,10 @@
 import React, {
-  createContext,
-  useContext,
   useMemo,
   useRef,
   useState,
 } from "react";
 import { OrrenLimitBanner } from "../components/primitives/orren-limit-banner";
+import { OrrenContext, useOrren } from "./orren-context";
 import type {
   OrrenAgentInfo,
   OrrenEmbedConfig,
@@ -35,13 +34,7 @@ export type {
   OrrenProviderProps,
 } from "./provider-types";
 
-const OrrenContext = createContext<OrrenContextValue | null>(null);
-
-export function useOrren(): OrrenContextValue {
-  const ctx = useContext(OrrenContext);
-  if (!ctx) throw new Error("useOrren must be used inside <OrrenProvider>.");
-  return ctx;
-}
+export { useOrren };
 
 function buildNativeIdentities(
   agents: OrrenAgentInfo[],
