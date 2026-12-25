@@ -72,6 +72,7 @@ export function buildProviderContextValue(
 
   return {
     mode,
+    hasLiveCredentials: env.hasLiveCredentials,
     readOnly,
     config: env.config,
     agents: env.agents,

@@ -3,6 +3,7 @@
 import React, { useEffect, useRef, useState } from "react";
 import { Sparkles, X } from "lucide-react";
 import { useOrren } from "../../context/orren-provider";
+import { shouldRunPersistentAutoSelect } from "../../lib/session-lifecycle-guards";
 import { cn } from "../../lib/utils";
 import { OrrenChatInput } from "../primitives/orren-chat-input";
 import { OrrenComputerViewer } from "../primitives/orren-computer-viewer";
@@ -30,6 +31,8 @@ export function OrrenPersistentWorkspace({
   activeAgentId,
 }: OrrenPersistentWorkspaceProps) {
   const {
+    mode,
+    hasLiveCredentials,
     persistentThreads,
     activePersistentThread,
     activeSessionId,
@@ -44,6 +47,7 @@ export function OrrenPersistentWorkspace({
   const lastOpenedAgentRef = useRef<string | null>(null);
 
   useEffect(() => {
+    if (!shouldRunPersistentAutoSelect({ mode, hasLiveCredentials })) return;
     if (activeAgentId) {
       const existingThread = persistentThreads.find(
         (t) => t.agentId === activeAgentId
@@ -76,6 +80,8 @@ export function OrrenPersistentWorkspace({
       }
     }
   }, [
+    mode,
+    hasLiveCredentials,
     activeAgentId,
     activePersistentThread,
     activeSessionId,

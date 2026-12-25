@@ -41,6 +41,7 @@ const EMPTY_COMPUTER: OrrenUserComputerStatus = {
 
 function useComputerControls(
   mode: "live" | "preview",
+  hasLiveCredentials: boolean,
   clientRef: React.MutableRefObject<OrrenRestClient | null>,
   livePersistentPayload: OrrenPersistentListPayload | null | undefined,
   effectiveSandboxStatus: OrrenUserComputerStatus["sandboxStatus"],
@@ -67,7 +68,7 @@ function useComputerControls(
         return;
       }
       const client = clientRef.current;
-      if (!client) return;
+      if (!client || !hasLiveCredentials) return;
       setComputerActionBusy(true);
       setError(null);
       try {
@@ -79,7 +80,7 @@ function useComputerControls(
         setComputerActionBusy(false);
       }
     },
-    [clientRef, livePersistentPayload, mode, refreshPersistentAgents, setError, setPreviewPersistentPayload]
+    [clientRef, hasLiveCredentials, livePersistentPayload, mode, refreshPersistentAgents, setError, setPreviewPersistentPayload]
   );
 
   const pauseComputer = useCallback(async () => {
@@ -91,7 +92,7 @@ function useComputerControls(
       return;
     }
     const client = clientRef.current;
-    if (!client) return;
+    if (!client || !hasLiveCredentials) return;
     setComputerActionBusy(true);
     setError(null);
     try {
@@ -102,7 +103,7 @@ function useComputerControls(
     } finally {
       setComputerActionBusy(false);
     }
-  }, [clientRef, livePersistentPayload, mode, refreshPersistentAgents, setError, setPreviewPersistentPayload]);
+  }, [clientRef, hasLiveCredentials, livePersistentPayload, mode, refreshPersistentAgents, setError, setPreviewPersistentPayload]);
 
   const resetComputer = useCallback(async () => {
     if (mode === "preview") {
@@ -118,7 +119,7 @@ function useComputerControls(
       return;
     }
     const client = clientRef.current;
-    if (!client) return;
+    if (!client || !hasLiveCredentials) return;
     setComputerActionBusy(true);
     setError(null);
     try {
@@ -129,7 +130,7 @@ function useComputerControls(
     } finally {
       setComputerActionBusy(false);
     }
-  }, [clientRef, livePersistentPayload, mode, refreshPersistentAgents, setError, setPreviewPersistentPayload]);
+  }, [clientRef, hasLiveCredentials, livePersistentPayload, mode, refreshPersistentAgents, setError, setPreviewPersistentPayload]);
 
   const createDisplayTicket = useCallback(
     async (
@@ -150,12 +151,12 @@ function useComputerControls(
         };
       }
       const client = clientRef.current;
-      if (!client) return null;
+      if (!client || !hasLiveCredentials) return null;
       const ticket = await client.createDisplayStreamTicket(targetAgentId);
       const wsUrl = client.getDisplayStreamWsUrl(ticket.ticket);
       return { ticket, wsUrl };
     },
-    [clientRef, effectiveSandboxStatus, mode]
+    [clientRef, effectiveSandboxStatus, hasLiveCredentials, mode]
   );
 
   return {
@@ -232,6 +233,7 @@ function usePersistentThreadMutations(
 ) {
   const {
     mode,
+    hasLiveCredentials,
     livePersistentPayload,
     clientRef,
     sessions,
@@ -283,7 +285,7 @@ function usePersistentThreadMutations(
       }
 
       const client = clientRef.current;
-      if (!client) return null;
+      if (!client || !hasLiveCredentials) return null;
       setOpeningPersistentAgentId(targetAgentId);
       setError(null);
       try {
@@ -307,6 +309,7 @@ function usePersistentThreadMutations(
     },
     [
       clientRef,
+      hasLiveCredentials,
       livePersistentPayload,
       mode,
       onSelectPersistentAgent,
@@ -340,7 +343,7 @@ function usePersistentThreadMutations(
         return;
       }
       const client = clientRef.current;
-      if (!client) return;
+      if (!client || !hasLiveCredentials) return;
       setError(null);
       try {
         await client.switchPersistentEnvironment(targetAgentId, targetEnvironment);
@@ -352,7 +355,7 @@ function usePersistentThreadMutations(
         );
       }
     },
-    [clientRef, livePersistentPayload, mode, refreshActiveSession, refreshPersistentAgents, setError, setPreviewPersistentPayload]
+    [clientRef, hasLiveCredentials, livePersistentPayload, mode, refreshActiveSession, refreshPersistentAgents, setError, setPreviewPersistentPayload]
   );
 
   const hidePersistentAgent = useCallback(
@@ -364,7 +367,7 @@ function usePersistentThreadMutations(
         return;
       }
       const client = clientRef.current;
-      if (!client) return;
+      if (!client || !hasLiveCredentials) return;
       setError(null);
       try {
         await client.hidePersistentAgent(targetAgentId);
@@ -375,14 +378,14 @@ function usePersistentThreadMutations(
         );
       }
     },
-    [clientRef, livePersistentPayload, mode, refreshPersistentAgents, setError, setPreviewPersistentPayload]
+    [clientRef, hasLiveCredentials, livePersistentPayload, mode, refreshPersistentAgents, setError, setPreviewPersistentPayload]
   );
 
   const resetPersistentAgent = useCallback(
     async (targetAgentId: string): Promise<OrrenSession | null> => {
       if (mode === "preview") return null;
       const client = clientRef.current;
-      if (!client) return null;
+      if (!client || !hasLiveCredentials) return null;
       setOpeningPersistentAgentId(targetAgentId);
       setError(null);
       try {
@@ -400,7 +403,7 @@ function usePersistentThreadMutations(
         setOpeningPersistentAgentId(null);
       }
     },
-    [clientRef, livePersistentPayload, mode, onSelectPersistentAgent, refreshPersistentAgents, selectSession, setError]
+    [clientRef, hasLiveCredentials, livePersistentPayload, mode, onSelectPersistentAgent, refreshPersistentAgents, selectSession, setError]
   );
 
   return {
@@ -496,6 +499,7 @@ export function usePersistentWorkspace(params: UsePersistentWorkspaceParams) {
 
   const computer = useComputerControls(
     mode,
+    hasLiveCredentials,
     clientRef,
     livePersistentPayload,
     effectivePersistentPayload.computer.sandboxStatus,

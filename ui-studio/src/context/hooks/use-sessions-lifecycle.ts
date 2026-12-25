@@ -18,6 +18,7 @@ import {
   type OrrenUserQuestionRecord,
 } from "../../types";
 import { EMPTY_MESSAGE_QUEUE, SESSIONS_PAGE_SIZE } from "../provider-types";
+import { shouldFetchGatewaySessionList } from "../../lib/session-lifecycle-guards";
 import { useSessionActions } from "./use-session-actions";
 
 export interface UseSessionsLifecycleParams {
@@ -195,6 +196,7 @@ function useSessionSyncEffects(
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [
     params.mode,
+    params.hasLiveCredentials,
     params.environment,
     params.environmentId,
     params.branchId,
@@ -272,7 +274,17 @@ function useArchivedSessionsList(
         setArchivedSessionsHasMore(filtered.length > nextLimit);
         return;
       }
-      if (!p.clientRef.current || !p.hasLiveCredentials) return;
+      const client = p.clientRef.current;
+      if (
+        !client ||
+        !shouldFetchGatewaySessionList({
+          persistentMode: p.persistentMode,
+          hasClient: true,
+          hasLiveCredentials: p.hasLiveCredentials,
+        })
+      ) {
+        return;
+      }
       if (append) {
         if (!archivedNextCursor || archivedSessionsLoadingMore) return;
         setArchivedSessionsLoadingMore(true);
@@ -280,7 +292,7 @@ function useArchivedSessionsList(
         setArchivedSessionsLoading(true);
       }
       try {
-        const res = await p.clientRef.current.listSessions({
+        const res = await client.listSessions({
           q: sessionSearch.trim() || undefined,
           archived: "true",
           limit: SESSIONS_PAGE_SIZE,
@@ -426,6 +438,26 @@ function useLoadSessionSteps(
   return loadSessionSteps;
 }
 
+function toArchivedQueryParam(
+  filter: OrrenSessionArchiveFilter
+): "true" | "all" | "false" {
+  return filter === "archived" ? "true" : filter === "all" ? "all" : "false";
+}
+
+function filterPreviewSessions(
+  all: OrrenSession[],
+  filter: OrrenSessionArchiveFilter,
+  search: string
+): OrrenSession[] {
+  const q = search.trim().toLowerCase();
+  return all.filter((s) => {
+    const isArchived = Boolean(s.archivedAt);
+    if (filter === "active" && isArchived) return false;
+    if (filter === "archived" && !isArchived) return false;
+    return !q || (s.title || "").toLowerCase().includes(q);
+  });
+}
+
 export function useSessionsLifecycle(params: UseSessionsLifecycleParams) {
   const paramsRef = useRef(params);
   paramsRef.current = params;
@@ -468,30 +500,29 @@ export function useSessionsLifecycle(params: UseSessionsLifecycleParams) {
   const refreshSessions = useCallback(async () => {
     const p = paramsRef.current;
     if (p.mode === "preview") {
-      const q = sessionSearch.trim().toLowerCase();
-      const filtered = previewAllSessions.filter((s) => {
-        const isArchived = Boolean(s.archivedAt);
-        if (sessionArchiveFilter === "active" && isArchived) return false;
-        if (sessionArchiveFilter === "archived" && !isArchived) return false;
-        return !q || (s.title || "").toLowerCase().includes(q);
-      });
+      const filtered = filterPreviewSessions(previewAllSessions, sessionArchiveFilter, sessionSearch);
       p.setSessions(filtered.slice(0, previewActiveLimit));
       setSessionsNextCursor(null);
       setGatewaySessionsHasMore(filtered.length > previewActiveLimit);
       return;
     }
-    if (hasHostList || !p.clientRef.current || !p.hasLiveCredentials) return;
+    const client = p.clientRef.current;
+    if (
+      !client ||
+      !shouldFetchGatewaySessionList({
+        persistentMode: p.persistentMode,
+        hasHostList,
+        hasClient: true,
+        hasLiveCredentials: p.hasLiveCredentials,
+      })
+    ) {
+      return;
+    }
     setSessionsLoading(true);
     try {
-      const archivedParam =
-        sessionArchiveFilter === "archived"
-          ? "true"
-          : sessionArchiveFilter === "all"
-            ? "all"
-            : "false";
-      const res = await p.clientRef.current.listSessions({
+      const res = await client.listSessions({
         q: sessionSearch.trim() || undefined,
-        archived: archivedParam,
+        archived: toArchivedQueryParam(sessionArchiveFilter),
         limit: SESSIONS_PAGE_SIZE,
       });
       p.setSessions(res.sessions ?? []);
@@ -518,20 +549,24 @@ export function useSessionsLifecycle(params: UseSessionsLifecycleParams) {
       setPreviewActiveLimit((prev) => prev + SESSIONS_PAGE_SIZE);
       return;
     }
-    if (!sessionsNextCursor || sessionsLoadingMore || !p.clientRef.current || !p.hasLiveCredentials) {
+    const client = p.clientRef.current;
+    if (
+      !client ||
+      !sessionsNextCursor ||
+      sessionsLoadingMore ||
+      !shouldFetchGatewaySessionList({
+        persistentMode: p.persistentMode,
+        hasClient: true,
+        hasLiveCredentials: p.hasLiveCredentials,
+      })
+    ) {
       return;
     }
     setSessionsLoadingMore(true);
     try {
-      const archivedParam =
-        sessionArchiveFilter === "archived"
-          ? "true"
-          : sessionArchiveFilter === "all"
-            ? "all"
-            : "false";
-      const res = await p.clientRef.current.listSessions({
+      const res = await client.listSessions({
         q: sessionSearch.trim() || undefined,
-        archived: archivedParam,
+        archived: toArchivedQueryParam(sessionArchiveFilter),
         limit: SESSIONS_PAGE_SIZE,
         cursor: sessionsNextCursor,
       });

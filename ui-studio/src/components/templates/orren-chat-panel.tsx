@@ -2,6 +2,7 @@
 
 import React, { useEffect, useRef } from "react";
 import { useOrren } from "../../context/orren-provider";
+import { shouldRunPersistentAutoSelect } from "../../lib/session-lifecycle-guards";
 import { OrrenSessionHeader } from "../primitives/orren-session-header";
 import { OrrenMessageList } from "../primitives/orren-message-list";
 import { OrrenChatInput } from "../primitives/orren-chat-input";
@@ -34,6 +35,8 @@ export function OrrenChatPanel({
   autoFocus,
 }: OrrenChatPanelProps) {
   const {
+    mode,
+    hasLiveCredentials,
     config,
     persistentMode,
     persistentThreads,
@@ -49,6 +52,15 @@ export function OrrenChatPanel({
       lastAutoSelectedPersistentRef.current = null;
       return;
     }
+    if (
+      !shouldRunPersistentAutoSelect({
+        mode,
+        persistentMode,
+        hasLiveCredentials,
+      })
+    ) {
+      return;
+    }
     const targetThread =
       (selectedAgentId
         ? persistentThreads.find((t) => t.agentId === selectedAgentId)
@@ -62,6 +74,8 @@ export function OrrenChatPanel({
       void selectSession(targetThread.sessionId);
     }
   }, [
+    mode,
+    hasLiveCredentials,
     activeSessionId,
     persistentMode,
     persistentThreads,

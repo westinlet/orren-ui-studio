@@ -115,6 +115,7 @@ export interface OrrenProviderProps {
 
 export interface OrrenContextValue {
   mode: "live" | "preview";
+  hasLiveCredentials: boolean;
   readOnly: boolean;
   config: OrrenEmbedConfig;
   agents: OrrenAgentInfo[];
