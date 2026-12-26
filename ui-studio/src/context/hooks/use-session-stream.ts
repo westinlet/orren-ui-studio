@@ -191,27 +191,15 @@ async function handlePreviewSendMessage(
   p.runPreviewSimulationRef.current?.(content);
 }
 
-async function executeLiveSendMessage(
+async function handleMidRunLiveSend(
   p: UseSessionStreamParams,
+  client: OrrenRestClient,
+  sessionId: string,
   content: string,
-  handleStreamEvent: (ev: OrrenStreamEvent) => void,
-  attachToRunStream: (sessionId: string, runId: string) => Promise<void>,
+  epoch: number,
+  isWaitingForInput: boolean,
   options?: { midRunAction?: OrrenDefaultMidRunBehavior }
-): Promise<void> {
-  const client = p.clientRef.current;
-  if (!client || !p.hasLiveCredentials) {
-    p.setError(
-      "Not connected to Orren Gateway. Provide an auth token or embed config."
-    );
-    return;
-  }
-  p.setError(null);
-  const sessionId = await resolveOrOpenLiveSessionId(p);
-  if (!sessionId) return;
-
-  const isWaitingForInput =
-    p.pendingQuestionsCount > 0 ||
-    p.activeSessionDoc?.status === "waiting_for_input";
+): Promise<boolean> {
   if (isWaitingForInput && p.isRunning) {
     p.setPendingQuestions([]);
     p.setSteps((prev) => [
@@ -230,11 +218,16 @@ async function executeLiveSendMessage(
     ]);
     try {
       const turnCtxs = await p.resolveOutgoingContexts();
+      if (p.sessionEpoch.current !== epoch) return true;
       await client.sendMessageAsync(sessionId, content, undefined, turnCtxs);
     } catch (err) {
-      p.setError(err instanceof Error ? err.message : "Failed to submit message.");
+      if (p.sessionEpoch.current === epoch) {
+        p.setError(
+          err instanceof Error ? err.message : "Failed to submit message."
+        );
+      }
     }
-    return;
+    return true;
   }
 
   if (p.isRunning) {
@@ -243,20 +236,22 @@ async function executeLiveSendMessage(
       p.midRunDefaultOverride,
       options?.midRunAction
     );
-    if (!action) return;
+    if (!action) return true;
     if (action === "queue") {
       await p.enqueueMessageRef.current?.(content);
-      return;
+      return true;
     }
     if (p.pendingAttachments.length > 0) {
       p.setError(
         "File attachments can only be queued — queue this message or remove attachments to steer."
       );
-      return;
+      return true;
     }
     try {
       const turnCtxs = await p.resolveOutgoingContexts();
+      if (p.sessionEpoch.current !== epoch) return true;
       await client.steerSession(sessionId, content, turnCtxs);
+      if (p.sessionEpoch.current !== epoch) return true;
       p.setSteps((prev) => [
         ...prev,
         {
@@ -268,9 +263,11 @@ async function executeLiveSendMessage(
         },
       ]);
     } catch (err) {
-      p.setError(err instanceof Error ? err.message : "Failed to steer agent.");
+      if (p.sessionEpoch.current === epoch) {
+        p.setError(err instanceof Error ? err.message : "Failed to steer agent.");
+      }
     }
-    return;
+    return true;
   }
 
   const midRun = resolveOrrenMidRunConfig(p.config.behavior);
@@ -281,6 +278,45 @@ async function executeLiveSendMessage(
     midRun.allowMessageQueue
   ) {
     await p.enqueueMessageRef.current?.(content);
+    return true;
+  }
+
+  return false;
+}
+
+async function executeLiveSendMessage(
+  p: UseSessionStreamParams,
+  content: string,
+  handleStreamEvent: (ev: OrrenStreamEvent) => void,
+  attachToRunStream: (sessionId: string, runId: string) => Promise<void>,
+  options?: { midRunAction?: OrrenDefaultMidRunBehavior }
+): Promise<void> {
+  const client = p.clientRef.current;
+  if (!client || !p.hasLiveCredentials) {
+    p.setError(
+      "Not connected to Orren Gateway. Provide an auth token or embed config."
+    );
+    return;
+  }
+  const epoch = p.sessionEpoch.current;
+  p.setError(null);
+  const sessionId = await resolveOrOpenLiveSessionId(p);
+  if (!sessionId || p.sessionEpoch.current !== epoch) return;
+
+  const isWaitingForInput =
+    p.pendingQuestionsCount > 0 ||
+    p.activeSessionDoc?.status === "waiting_for_input";
+  if (
+    await handleMidRunLiveSend(
+      p,
+      client,
+      sessionId,
+      content,
+      epoch,
+      isWaitingForInput,
+      options
+    )
+  ) {
     return;
   }
 
@@ -312,12 +348,20 @@ async function executeLiveSendMessage(
   p.setLiveTools([]);
   p.pendingNextRunIdRef.current = null;
 
+  p.abortRef.current?.abort();
   const controller = new AbortController();
   p.abortRef.current = controller;
   let handoffToQueuedRunId: string | null = null;
 
   try {
     const turnCtxs = await p.resolveOutgoingContexts();
+    if (
+      p.sessionEpoch.current !== epoch ||
+      p.abortRef.current !== controller ||
+      controller.signal.aborted
+    ) {
+      return;
+    }
     await client.sendMessageStream(
       sessionId,
       {
@@ -328,13 +372,29 @@ async function executeLiveSendMessage(
         activeDatabaseId: p.activeDatabaseIdRef.current,
         activeTableId: p.activeTableIdRef.current,
       },
-      handleStreamEvent,
+      (ev) => {
+        if (
+          p.sessionEpoch.current !== epoch ||
+          p.abortRef.current !== controller ||
+          controller.signal.aborted
+        ) {
+          return;
+        }
+        handleStreamEvent(ev);
+      },
       controller.signal
     );
-    if (p.abortRef.current !== controller || controller.signal.aborted) return;
+    if (
+      p.sessionEpoch.current !== epoch ||
+      p.abortRef.current !== controller ||
+      controller.signal.aborted
+    ) {
+      return;
+    }
     handoffToQueuedRunId = p.pendingNextRunIdRef.current;
     p.pendingNextRunIdRef.current = null;
     await p.loadSessionStepsRef.current?.(sessionId, false);
+    if (p.sessionEpoch.current !== epoch) return;
     void p.refreshSessionsRef.current?.();
     void p.refreshEndUserStatus();
     if (handoffToQueuedRunId) {
@@ -342,7 +402,11 @@ async function executeLiveSendMessage(
       return;
     }
   } catch (err) {
-    if (p.abortRef.current === controller && !controller.signal.aborted) {
+    if (
+      p.sessionEpoch.current === epoch &&
+      p.abortRef.current === controller &&
+      !controller.signal.aborted
+    ) {
       if (isOrrenLimitError(err)) {
         p.emitLimitEvent(err.limitInfo);
         void p.refreshEndUserStatus();
@@ -547,6 +611,7 @@ export function useSessionStream(params: UseSessionStreamParams) {
       let lastController: AbortController | null = null;
       try {
         while (currentRunId && p.sessionEpoch.current === epoch) {
+          p.abortRef.current?.abort();
           const controller = new AbortController();
           p.abortRef.current = controller;
           lastController = controller;
@@ -560,14 +625,30 @@ export function useSessionStream(params: UseSessionStreamParams) {
             .attachRunEventsStream(
               sessionId,
               currentRunId,
-              handleStreamEvent,
+              (ev) => {
+                if (
+                  p.sessionEpoch.current !== epoch ||
+                  p.abortRef.current !== controller ||
+                  controller.signal.aborted
+                ) {
+                  return;
+                }
+                handleStreamEvent(ev);
+              },
               controller.signal
             )
             .catch(() => {});
-          if (controller.signal.aborted || p.sessionEpoch.current !== epoch) return;
+          if (
+            controller.signal.aborted ||
+            p.abortRef.current !== controller ||
+            p.sessionEpoch.current !== epoch
+          ) {
+            return;
+          }
           const nextRunId = p.pendingNextRunIdRef.current;
           p.pendingNextRunIdRef.current = null;
           await p.loadSessionStepsRef.current?.(sessionId, false);
+          if (p.sessionEpoch.current !== epoch) return;
           void p.refreshSessionsRef.current?.();
           currentRunId = nextRunId && nextRunId !== currentRunId ? nextRunId : null;
         }

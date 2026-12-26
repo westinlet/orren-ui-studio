@@ -170,6 +170,7 @@ declare module "react-native" {
     style?: StyleProp<ImageStyle>;
     resizeMode?: "cover" | "contain" | "stretch" | "repeat" | "center";
     accessibilityLabel?: string;
+    onError?: () => void;
   }>;
 
   export const Modal: React.ComponentType<{

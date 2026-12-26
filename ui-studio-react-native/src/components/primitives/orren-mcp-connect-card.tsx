@@ -12,7 +12,8 @@ export interface OrrenMcpConnectCardProps {
 }
 
 export function OrrenMcpConnectCard({ payload }: OrrenMcpConnectCardProps) {
-  const { theme, adapters } = useOrren();
+  const { client, theme, adapters } = useOrren();
+  const allowedOrigins = client.getTrustedOrigins();
 
   return (
     <View
@@ -51,7 +52,7 @@ export function OrrenMcpConnectCard({ payload }: OrrenMcpConnectCardProps) {
         onPress={() => {
           if (
             !isSafeExternalUrl(payload.connectUrl) ||
-            !isSafeMcpConnectUrl(payload.connectUrl)
+            !isSafeMcpConnectUrl(payload.connectUrl, { allowedOrigins })
           ) {
             return;
           }

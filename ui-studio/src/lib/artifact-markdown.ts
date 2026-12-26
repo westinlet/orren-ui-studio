@@ -79,7 +79,10 @@ const DANGEROUS_CONTENT_TAGS = [
   "frameset",
 ];
 
-const GLOBAL_ALLOWED_ATTRS = new Set(["class", "title", "id", "dir", "lang"]);
+const GLOBAL_ALLOWED_ATTRS = new Set(["class", "title", "dir", "lang"]);
+
+const ALLOWED_CLASS_TOKEN_RE =
+  /^(?:orren-review-mark(?:-(?:open|addressed|active))?|language-[a-z0-9_+-]{1,32})$/i;
 
 const TAG_ALLOWED_ATTRS: Record<string, ReadonlySet<string>> = {
   a: new Set(["href", "target", "rel"]),
@@ -141,11 +144,11 @@ function escapeHtmlAttrValue(val: string): string {
 
 function isSafeMarkdownHref(rawValue: string): boolean {
   const decoded = decodeHtmlEntitiesForValidation(rawValue).trim();
-  if (!decoded) return false;
+  if (!decoded || decoded.includes("\\")) return false;
   // Strip ASCII control characters and whitespace before scheme inspection
   const normalized = decoded.replace(/[\u0000-\u0020\u007f]+/g, "");
-  if (!normalized) return false;
-  if (normalized.startsWith("//") || normalized.startsWith("\\\\")) {
+  if (!normalized || normalized.includes("\\")) return false;
+  if (normalized.startsWith("//")) {
     return false;
   }
   if (
@@ -168,9 +171,9 @@ function isSafeMarkdownHref(rawValue: string): boolean {
 
 function isSafeMarkdownImageSrc(rawValue: string): boolean {
   const decoded = decodeHtmlEntitiesForValidation(rawValue).trim();
-  if (!decoded) return false;
+  if (!decoded || decoded.includes("\\")) return false;
   const normalized = decoded.replace(/[\u0000-\u0020\u007f]+/g, "");
-  if (!normalized || normalized.startsWith("//") || normalized.startsWith("\\\\")) {
+  if (!normalized || normalized.includes("\\") || normalized.startsWith("//")) {
     return false;
   }
   if (
@@ -235,8 +238,10 @@ function sanitizeAttribute(
     return isSafeMarkdownImageSrc(rawVal) ? ["src", decoded] : null;
   }
   if (name === "class") {
-    const cleanClass = decoded.replace(/[^a-zA-Z0-9_\-\s]/g, "").trim();
-    return cleanClass ? ["class", cleanClass] : null;
+    const allowedTokens = decoded
+      .split(/\s+/)
+      .filter((token) => ALLOWED_CLASS_TOKEN_RE.test(token));
+    return allowedTokens.length > 0 ? ["class", allowedTokens.join(" ")] : null;
   }
   if (name === "data-type") {
     if (tagName === "ul" && decoded === "taskList") return [name, "taskList"];

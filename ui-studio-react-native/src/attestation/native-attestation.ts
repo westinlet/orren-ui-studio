@@ -255,13 +255,20 @@ export function createNativeAttestationProvider(
       }
     },
 
-    async ensureDeviceKey(embedId: string) {
+    async ensureDeviceKey(
+      embedId: string,
+      options?: { forceRegenerate?: boolean }
+    ) {
       const bridge = requireBridge();
       if (platform === "ios") {
         const storageKey = `orren_ios_attest_key_${embedId}`;
-        const existing = await storage.getItem(storageKey);
-        if (existing) {
-          return { keyId: existing };
+        if (options?.forceRegenerate) {
+          await storage.removeItem?.(storageKey);
+        } else {
+          const existing = await storage.getItem(storageKey);
+          if (existing) {
+            return { keyId: existing };
+          }
         }
         if (!bridge.iosGenerateKey) {
           throw new Error("iOS App Attest key generation is unavailable.");
@@ -280,6 +287,12 @@ export function createNativeAttestationProvider(
         jkt: res.jkt,
         publicKeyJwk: res.publicKeyJwk,
       };
+    },
+
+    async resetDeviceKey(embedId: string) {
+      if (platform === "ios") {
+        await storage.removeItem?.(`orren_ios_attest_key_${embedId}`);
+      }
     },
 
     async attest({ embedId, keyId, challenge, jkt, androidCloudProjectNumber }) {

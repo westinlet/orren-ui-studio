@@ -43,20 +43,26 @@ import {
 
 export { coreIsSafeExternalUrl as isSafeExternalUrl, type OrrenMcpConnectPayload };
 
-export function isSafeMcpConnectUrl(rawUrl: string): boolean {
+export function isSafeMcpConnectUrl(
+  rawUrl: string,
+  options?: { allowedOrigins?: string[] }
+): boolean {
   return coreIsSafeMcpConnectUrl(rawUrl, {
     allowRelativePath: false,
     allowPreviewHash: false,
+    allowedOrigins: options?.allowedOrigins,
   });
 }
 
 export function parseMcpConnectToolResult(
   raw: string | undefined,
-  toolName?: string
+  toolName?: string,
+  options?: { allowedOrigins?: string[] }
 ): OrrenMcpConnectPayload | null {
   return coreParseMcpConnectToolResult(raw, toolName, {
     allowRelativePath: false,
     allowPreviewHash: false,
+    allowedOrigins: options?.allowedOrigins,
   });
 }
 
@@ -512,7 +518,11 @@ export interface OrrenUserQuestionRecord {
   _id: string;
   questionId?: string;
   sessionId: string;
+  kind?: "question" | "feedback_request";
   title?: string;
+  prompt?: string;
+  question?: string;
+  description?: string;
   questionsJson?: string;
   questions?: OrrenUserQuestionItem[];
   status: OrrenUserQuestionStatus;
@@ -643,11 +653,16 @@ export interface OrrenAttestationProvider {
   platform: "ios" | "android";
   isSupported: () => Promise<boolean>;
   /** Returns or creates a hardware-backed device keyId (and JWK on Android). */
-  ensureDeviceKey: (embedId: string) => Promise<{
+  ensureDeviceKey: (
+    embedId: string,
+    options?: { forceRegenerate?: boolean }
+  ) => Promise<{
     keyId: string;
     jkt?: string;
     publicKeyJwk?: OrrenEcP256PublicJwk;
   }>;
+  /** Removes any cached device key for `embedId` so the next attestation generates a fresh key. */
+  resetDeviceKey?: (embedId: string) => Promise<void>;
   /** Performs initial hardware attestation bound to a server challenge. */
   attest: (params: {
     embedId: string;

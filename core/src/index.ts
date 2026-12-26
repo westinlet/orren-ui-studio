@@ -1,6 +1,8 @@
 // URL safety & MCP connect validation
 export {
+  deriveTrustedOrigins,
   isSafeExternalUrl,
+  isSafeImageDownloadUrl,
   isSafeMcpConnectUrl,
   parseMcpConnectToolResult,
   type OrrenMcpConnectPayload,
@@ -27,6 +29,7 @@ export {
   parseSseJsonChunk,
   flushSseJsonBuffer,
   parseWsFrame,
+  decodeJwtPayload,
   decodeJwtExpiryMs,
   type OrrenSseParser,
 } from "./sse";

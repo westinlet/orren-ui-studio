@@ -66,6 +66,7 @@ function useSessionCreateAndDraft(
         );
         return null;
       }
+      const epoch = p.sessionEpoch.current;
       try {
         const { session } = await p.clientRef.current.createSession({
           ...overrides,
@@ -76,6 +77,7 @@ function useSessionCreateAndDraft(
             : {}),
           agentId: targetAgentId,
         });
+        if (p.sessionEpoch.current !== epoch) return null;
         if (stateRef.current.sessionArchiveFilter === "archived") {
           stateRef.current.setSessionArchiveFilter("active");
         } else {
@@ -92,7 +94,9 @@ function useSessionCreateAndDraft(
         p.onSessionChange?.(session._id);
         return session;
       } catch (err) {
-        p.setError(err instanceof Error ? err.message : "Failed to create session.");
+        if (p.sessionEpoch.current === epoch) {
+          p.setError(err instanceof Error ? err.message : "Failed to create session.");
+        }
         return null;
       }
     },
@@ -268,11 +272,14 @@ export function useSessionActions(
         return;
       }
       if (!p.clientRef.current || !p.hasLiveCredentials) return;
+      const epoch = p.sessionEpoch.current;
+      const targetSessionId = p.activeSessionId;
       stateRef.current.setSwitchingAgent(true);
       try {
-        const res = await p.clientRef.current.switchSessionAgent(p.activeSessionId, {
+        const res = await p.clientRef.current.switchSessionAgent(targetSessionId, {
           agentId: targetAgentId,
         });
+        if (p.sessionEpoch.current !== epoch) return;
         p.setSelectedAgentId(targetAgentId);
         p.onAgentChange?.(targetAgentId);
         if (res.session) {
@@ -280,13 +287,17 @@ export function useSessionActions(
             prev.map((s) => (s._id === res.session!._id ? res.session! : s))
           );
         }
-        await loadSessionSteps(p.activeSessionId, false);
+        await loadSessionSteps(targetSessionId, false);
       } catch (err) {
-        p.setError(
-          err instanceof Error ? err.message : "Failed to switch active agent."
-        );
+        if (p.sessionEpoch.current === epoch) {
+          p.setError(
+            err instanceof Error ? err.message : "Failed to switch active agent."
+          );
+        }
       } finally {
-        stateRef.current.setSwitchingAgent(false);
+        if (p.sessionEpoch.current === epoch) {
+          stateRef.current.setSwitchingAgent(false);
+        }
       }
     },
     [loadSessionSteps, paramsRef]

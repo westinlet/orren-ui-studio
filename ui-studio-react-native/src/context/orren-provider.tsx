@@ -133,13 +133,15 @@ export function OrrenProvider(props: OrrenProviderProps) {
 
   const queueApi = useNativeQueue({
     client: env.client, activeSessionId, queue, setQueue, setEditingQueuedItem,
-    sendMessage: stream.sendMessage, resolveClientContext: stream.resolveClientContext,
+    sendMessage: stream.sendMessage, attachToRunStream: stream.attachToRunStream,
+    resolveClientContext: stream.resolveClientContext,
     reportError: env.reportError,
   });
 
   const interactions = useNativeInteractions({
     client: env.client, activeSessionId, designPreview,
     setPendingApprovals, setPendingQuestions,
+    streamResumedTurn: stream.streamResumedTurn,
     loadSessionDetail: sess.loadSessionDetail,
     reportError: env.reportError,
   });

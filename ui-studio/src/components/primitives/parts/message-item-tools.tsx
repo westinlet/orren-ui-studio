@@ -19,7 +19,6 @@ import { OrrenUserQuestionCard } from "../orren-user-question-card";
 import { OrrenFeedbackCard } from "../orren-feedback-card";
 import {
   OrrenGeneratedImageCard,
-  parseGeneratedImagesToolResult,
   type OrrenGeneratedImageCall,
 } from "../orren-generated-image-card";
 import { OrrenArtifactCard } from "../orren-artifact-card";
@@ -97,10 +96,19 @@ function parseJsonRecord(value?: string | Record<string, unknown>): Record<strin
 }
 
 function isGenImageDescriptor(t: OrrenToolCallDescriptor): boolean {
-  return (
-    t.toolName === "generate_image" ||
-    Boolean(parseGeneratedImagesToolResult(t.result))
-  );
+  return t.toolName === "generate_image";
+}
+
+function getMcpConnectAllowedOrigins(
+  orrenCtx: OrrenContextValue | null
+): string[] {
+  if (orrenCtx?.client) {
+    return orrenCtx.client.getTrustedOrigins();
+  }
+  if (typeof window !== "undefined" && window.location?.origin) {
+    return [window.location.origin];
+  }
+  return [];
 }
 
 function renderRegularToolBatch(
@@ -404,6 +412,7 @@ function resolveSpecialToolNode(
         : [
             {
               toolCallId: tool.toolCallId,
+              toolName: tool.toolName,
               args: tool.args,
               result: tool.result,
               isError: tool.isError,
@@ -422,7 +431,9 @@ function resolveSpecialToolNode(
     };
   }
 
-  const mcpPayload = parseMcpConnectToolResult(tool.result, tool.toolName);
+  const mcpPayload = parseMcpConnectToolResult(tool.result, tool.toolName, {
+    allowedOrigins: getMcpConnectAllowedOrigins(params.orrenCtx),
+  });
   if (mcpPayload) {
     return {
       kind: "special",
@@ -471,6 +482,7 @@ export function buildVisibleToolNodes(
     turnCalls: !params.renderGeneratedImages
       ? allTools.filter(isGenImageDescriptor).map((t) => ({
           toolCallId: t.toolCallId,
+          toolName: t.toolName,
           args: t.args,
           result: t.result,
           isError: t.isError,

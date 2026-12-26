@@ -19,7 +19,16 @@ export interface OrrenSafeMcpUrlOptions {
 }
 
 const ALLOWED_EXTERNAL_PROTOCOLS = new Set(["https:", "http:", "mailto:"]);
-const ENCODED_TRAVERSAL_SEGMENT_RE = /\/(?:\.|%2e){2}(?:\/|$)/i;
+const ENCODED_TRAVERSAL_RE = /%(?:2e|2f|5c)/i;
+const SAFE_IMAGE_DOWNLOAD_DATA_URI_RE =
+  /^data:image\/(?:png|jpeg|jpg|gif|webp);base64,[a-z0-9+/=]+$/i;
+
+function hasUnsafePathSegment(rawPath: string): boolean {
+  if (ENCODED_TRAVERSAL_RE.test(rawPath) || rawPath.includes("\\")) {
+    return true;
+  }
+  return rawPath.split("/").some((segment) => segment === "..");
+}
 
 function normalizeAllowedOrigins(origins?: string[]): Set<string> | null {
   if (!origins || origins.length === 0) return null;
@@ -32,7 +41,51 @@ function normalizeAllowedOrigins(origins?: string[]): Set<string> | null {
       // Ignore malformed origin entries
     }
   }
-  return set;
+  return set.size > 0 ? set : null;
+}
+
+/**
+ * Validates that a URL is safe to use in `<a href download>` or image download triggers.
+ * Strictly allows only `blob:` URLs or base64-encoded raster image data URIs
+ * (`png`, `jpeg`, `jpg`, `gif`, `webp`).
+ */
+export function isSafeImageDownloadUrl(rawUrl: unknown): rawUrl is string {
+  if (typeof rawUrl !== "string") return false;
+  const trimmed = rawUrl.trim();
+  if (!trimmed || /[\x00-\x1f\x7f]/.test(trimmed)) return false;
+  if (trimmed.startsWith("blob:")) return true;
+  return SAFE_IMAGE_DOWNLOAD_DATA_URI_RE.test(trimmed);
+}
+
+/**
+ * Derives a deduplicated list of trusted origins from configured URLs
+ * (such as `gatewayUrl`, `proxyUrl`, and optional current browser origin).
+ */
+export function deriveTrustedOrigins(
+  urls: Array<string | null | undefined>,
+  baseOrigin?: string | null
+): string[] {
+  const origins = new Set<string>();
+  if (baseOrigin && baseOrigin.trim()) {
+    try {
+      origins.add(new URL(baseOrigin.trim()).origin);
+    } catch {
+      // ignore invalid base origin
+    }
+  }
+  for (const raw of urls) {
+    if (typeof raw !== "string" || !raw.trim()) continue;
+    const trimmed = raw.trim();
+    try {
+      const parsed = baseOrigin ? new URL(trimmed, baseOrigin) : new URL(trimmed);
+      if (parsed.protocol === "https:" || parsed.protocol === "http:") {
+        origins.add(parsed.origin);
+      }
+    } catch {
+      // ignore invalid or relative URLs when no baseOrigin is available
+    }
+  }
+  return Array.from(origins);
 }
 
 /**
@@ -70,8 +123,11 @@ export function isSafeExternalUrl(rawUrl: string): boolean {
 /**
  * Validates an MCP OAuth connection URL.
  * Requires either an allowed `https:`/`http:` URL targeting `/api/mcp-oauth/...`
- * (with no embedded credentials, no path traversal, and matching `allowedOrigins` when specified)
- * or, when enabled, a normalized relative `/api/mcp-oauth/...` path.
+ * (with no embedded credentials, no path traversal or encoded separators, and matching
+ * an explicit `allowedOrigins` allowlist) or, when enabled, a normalized relative
+ * `/api/mcp-oauth/...` path.
+ *
+ * Absolute URLs are rejected when `allowedOrigins` is omitted or empty.
  */
 export function isSafeMcpConnectUrl(
   rawUrl: string,
@@ -79,7 +135,9 @@ export function isSafeMcpConnectUrl(
 ): boolean {
   if (typeof rawUrl !== "string") return false;
   const trimmed = rawUrl.trim();
-  if (!trimmed || /[\x00-\x1f\x7f]/.test(trimmed)) return false;
+  if (!trimmed || /[\x00-\x1f\x7f]/.test(trimmed) || trimmed.includes("\\")) {
+    return false;
+  }
 
   const allowPreviewHash = options?.allowPreviewHash ?? true;
   const allowRelativePath = options?.allowRelativePath ?? true;
@@ -90,13 +148,14 @@ export function isSafeMcpConnectUrl(
   if (
     allowRelativePath &&
     trimmed.startsWith("/") &&
-    !trimmed.startsWith("//") &&
-    !trimmed.includes("\\")
+    !trimmed.startsWith("//")
   ) {
+    const rawPathOnly = trimmed.split(/[?#]/, 1)[0] ?? "";
+    if (hasUnsafePathSegment(rawPathOnly)) return false;
     try {
       const normalized = new URL(trimmed, "https://orren.invalid");
       if (normalized.origin !== "https://orren.invalid") return false;
-      if (ENCODED_TRAVERSAL_SEGMENT_RE.test(normalized.pathname)) return false;
+      if (hasUnsafePathSegment(normalized.pathname)) return false;
       return normalized.pathname.startsWith("/api/mcp-oauth/");
     } catch {
       return false;
@@ -110,17 +169,23 @@ export function isSafeMcpConnectUrl(
     if (protocol !== "https:" && protocol !== "http:") {
       return false;
     }
-    if (ENCODED_TRAVERSAL_SEGMENT_RE.test(parsed.pathname)) {
+    const rawPathOnly = trimmed
+      .slice(parsed.origin.length)
+      .split(/[?#]/, 1)[0] ?? "";
+    if (
+      hasUnsafePathSegment(rawPathOnly) ||
+      hasUnsafePathSegment(parsed.pathname)
+    ) {
       return false;
     }
     if (!parsed.pathname.startsWith("/api/mcp-oauth/")) {
       return false;
     }
     const allowedOrigins = normalizeAllowedOrigins(options?.allowedOrigins);
-    if (allowedOrigins !== null) {
-      return allowedOrigins.has(parsed.origin.toLowerCase());
+    if (allowedOrigins === null) {
+      return false;
     }
-    return true;
+    return allowedOrigins.has(parsed.origin.toLowerCase());
   } catch {
     return false;
   }

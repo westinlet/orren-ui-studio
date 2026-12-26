@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Brain, X } from "lucide-react";
 import { useOrren } from "../../context/orren-provider";
@@ -44,6 +44,7 @@ function useMemoryDrawerData(open: boolean) {
   const [draft, setDraft] = useState("");
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const loadEpochRef = useRef(0);
 
   const loadOverview = useCallback(async () => {
     setLoading(true);
@@ -62,9 +63,11 @@ function useMemoryDrawerData(open: boolean) {
 
   const loadFiles = useCallback(
     async (nextScope: OrrenMemoryScope, nextAgentId?: string) => {
+      const epoch = ++loadEpochRef.current;
       setError(null);
       try {
         const list = await listMemoryFiles(nextScope, nextAgentId);
+        if (loadEpochRef.current !== epoch) return;
         setFileList(list);
         if (list.files.length === 0) {
           setSelectedPath(null);
@@ -77,10 +80,12 @@ function useMemoryDrawerData(open: boolean) {
               : list.files[0].path;
           setSelectedPath(keep);
           const contentRes = await readMemoryFile(nextScope, keep, nextAgentId);
+          if (loadEpochRef.current !== epoch) return;
           setActiveFile(contentRes.file);
           setDraft(contentRes.file.content);
         }
       } catch (err) {
+        if (loadEpochRef.current !== epoch) return;
         setError(err instanceof Error ? err.message : "Failed to load files.");
       }
     },
@@ -90,9 +95,10 @@ function useMemoryDrawerData(open: boolean) {
   useEffect(() => {
     if (!open) return;
     let cancelled = false;
+    const epoch = ++loadEpochRef.current;
     void (async () => {
       const ov = await loadOverview();
-      if (cancelled || !ov) return;
+      if (cancelled || loadEpochRef.current !== epoch || !ov) return;
       const currentAgentId =
         activeSession?.agentId ?? selectedAgentId ?? undefined;
       const hasCurrentAgent =
@@ -103,7 +109,7 @@ function useMemoryDrawerData(open: boolean) {
       setScope(initialScope);
       setAgentId(initialAgentId);
       const list = await listMemoryFiles(initialScope, initialAgentId);
-      if (cancelled) return;
+      if (cancelled || loadEpochRef.current !== epoch) return;
       setFileList(list);
       if (list.files.length > 0) {
         const first = list.files[0].path;
@@ -113,7 +119,7 @@ function useMemoryDrawerData(open: boolean) {
           first,
           initialAgentId
         );
-        if (!cancelled) {
+        if (!cancelled && loadEpochRef.current === epoch) {
           setActiveFile(contentRes.file);
           setDraft(contentRes.file.content);
         }
@@ -125,6 +131,7 @@ function useMemoryDrawerData(open: boolean) {
     })();
     return () => {
       cancelled = true;
+      loadEpochRef.current += 1;
     };
   }, [
     open,
@@ -175,6 +182,7 @@ function useMemoryDrawerData(open: boolean) {
     loadOverview,
     loadFiles,
     displayedAgentMemories,
+    loadEpochRef,
   };
 }
 
@@ -184,6 +192,7 @@ interface MemoryDrawerActionsParams {
   selectedPath: string | null;
   draft: string;
   newPath: string;
+  loadEpochRef: React.MutableRefObject<number>;
   setScope: (scope: OrrenMemoryScope) => void;
   setAgentId: (agentId: string | undefined) => void;
   setFileList: (list: OrrenMemoryFileList | null) => void;
@@ -220,13 +229,16 @@ function useMemoryDrawerActions(params: MemoryDrawerActionsParams) {
   };
 
   const selectFile = async (path: string) => {
+    const epoch = ++params.loadEpochRef.current;
     params.setSelectedPath(path);
     params.setError(null);
     try {
       const res = await readMemoryFile(params.scope, path, params.agentId);
+      if (params.loadEpochRef.current !== epoch) return;
       params.setActiveFile(res.file);
       params.setDraft(res.file.content);
     } catch (err) {
+      if (params.loadEpochRef.current !== epoch) return;
       params.setError(
         err instanceof Error ? err.message : "Failed to read file."
       );
@@ -367,6 +379,7 @@ export function OrrenMemoryDrawer({
     selectedPath: data.selectedPath,
     draft: data.draft,
     newPath,
+    loadEpochRef: data.loadEpochRef,
     setScope: data.setScope,
     setAgentId: data.setAgentId,
     setFileList: data.setFileList,

@@ -47,6 +47,12 @@ test("@westinlet/orren-ui-studio build outputs, exports, and security helpers", 
   // isSafeMcpConnectUrl checks
   assert.equal(
     webMod.isSafeMcpConnectUrl("https://orren.so/api/mcp-oauth/connect?token=abc"),
+    false
+  );
+  assert.equal(
+    webMod.isSafeMcpConnectUrl("https://orren.so/api/mcp-oauth/connect?token=abc", {
+      allowedOrigins: ["https://orren.so"],
+    }),
     true
   );
   assert.equal(
@@ -62,11 +68,15 @@ test("@westinlet/orren-ui-studio build outputs, exports, and security helpers", 
     false
   );
   assert.equal(
-    webMod.isSafeMcpConnectUrl("https://user:pass@orren.so/api/mcp-oauth/connect"),
+    webMod.isSafeMcpConnectUrl("https://user:pass@orren.so/api/mcp-oauth/connect", {
+      allowedOrigins: ["https://orren.so"],
+    }),
     false
   );
   assert.equal(
-    webMod.isSafeMcpConnectUrl("https://orren.so/not-oauth"),
+    webMod.isSafeMcpConnectUrl("https://orren.so/not-oauth", {
+      allowedOrigins: ["https://orren.so"],
+    }),
     false
   );
 
@@ -77,9 +87,19 @@ test("@westinlet/orren-ui-studio build outputs, exports, and security helpers", 
     serverName: "Linear",
     connectUrl: "https://orren.so/api/mcp-oauth/connect?token=xyz",
   });
-  assert.ok(webMod.parseMcpConnectToolResult(validPayload, "connect_mcp_server"));
   assert.equal(
-    webMod.parseMcpConnectToolResult(validPayload, "web_fetch"),
+    webMod.parseMcpConnectToolResult(validPayload, "connect_mcp_server"),
+    null
+  );
+  assert.ok(
+    webMod.parseMcpConnectToolResult(validPayload, "connect_mcp_server", {
+      allowedOrigins: ["https://orren.so"],
+    })
+  );
+  assert.equal(
+    webMod.parseMcpConnectToolResult(validPayload, "web_fetch", {
+      allowedOrigins: ["https://orren.so"],
+    }),
     null
   );
 

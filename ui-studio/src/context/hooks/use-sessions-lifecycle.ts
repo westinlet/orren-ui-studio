@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { decodeJwtPayload } from "@westinlet/orren-core";
 import type { OrrenRestClient } from "../../client/orren-client";
 import {
   ORREN_SAMPLE_QUEUED_MESSAGES,
@@ -87,6 +88,26 @@ export interface UseSessionsLifecycleParams {
   onAgentChange?: (agentId: string) => void;
 }
 
+function deriveAuthIdentityKey(authToken?: string): string {
+  if (!authToken) return "none";
+  const payload = decodeJwtPayload(authToken);
+  if (!payload) return "opaque";
+  const sub = typeof payload.sub === "string" ? payload.sub : "";
+  const orgId =
+    typeof payload.orgId === "string"
+      ? payload.orgId
+      : typeof payload.organizationId === "string"
+        ? payload.organizationId
+        : "";
+  const embedId =
+    typeof payload.embedId === "string"
+      ? payload.embedId
+      : typeof payload.publicEmbedId === "string"
+        ? payload.publicEmbedId
+        : "";
+  return `jwt:${sub}:${orgId}:${embedId}`;
+}
+
 function mergeUniqueSessions(
   existing: OrrenSession[],
   incoming: OrrenSession[]
@@ -130,6 +151,11 @@ function useSessionSyncEffects(
   ) => Promise<void>,
   loadArchivedSessions: (opts?: { append?: boolean }) => Promise<void>
 ) {
+  const authIdentityKey = useMemo(
+    () => deriveAuthIdentityKey(params.authToken),
+    [params.authToken]
+  );
+
   useEffect(() => {
     const p = paramsRef.current;
     p.resetStreamingState();
@@ -202,7 +228,7 @@ function useSessionSyncEffects(
     params.branchId,
     params.versionId,
     params.publicEmbedId,
-    params.authToken,
+    authIdentityKey,
     params.proxyUrl,
     params.organizationId,
   ]);

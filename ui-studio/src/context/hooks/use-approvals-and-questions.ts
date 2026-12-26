@@ -28,6 +28,7 @@ export interface UseApprovalsAndQuestionsParams {
   sessionFeedbackList: OrrenFeedbackRecord[];
   clientRef: React.MutableRefObject<OrrenRestClient | null>;
   abortRef: React.MutableRefObject<AbortController | null>;
+  sessionEpoch: React.MutableRefObject<number>;
   setSteps: React.Dispatch<React.SetStateAction<OrrenStep[]>>;
   setPreviewStepsMap: React.Dispatch<React.SetStateAction<Record<string, OrrenStep[]>>>;
   setPendingApprovals: React.Dispatch<React.SetStateAction<OrrenToolApprovalRecord[]>>;
@@ -49,17 +50,36 @@ export interface UseApprovalsAndQuestionsParams {
 async function runResumedStream(
   p: UseApprovalsAndQuestionsParams,
   sessionId: string,
-  streamFn: (signal: AbortSignal) => Promise<void>
+  streamFn: (
+    onEvent: (ev: OrrenStreamEvent) => void,
+    signal: AbortSignal
+  ) => Promise<void>
 ): Promise<boolean> {
+  const epoch = p.sessionEpoch.current;
+  p.abortRef.current?.abort();
   p.setIsRunning(true);
   const controller = new AbortController();
   p.abortRef.current = controller;
   try {
-    await streamFn(controller.signal);
-    if (p.abortRef.current !== controller || controller.signal.aborted) {
+    await streamFn((ev) => {
+      if (
+        p.sessionEpoch.current !== epoch ||
+        p.abortRef.current !== controller ||
+        controller.signal.aborted
+      ) {
+        return;
+      }
+      p.handleStreamEvent(ev);
+    }, controller.signal);
+    if (
+      p.sessionEpoch.current !== epoch ||
+      p.abortRef.current !== controller ||
+      controller.signal.aborted
+    ) {
       return false;
     }
     await p.loadSessionSteps(sessionId, false);
+    if (p.sessionEpoch.current !== epoch) return false;
     void p.refreshSessions();
     return true;
   } finally {
@@ -225,7 +245,7 @@ function useFeedbackActions(
           p.setPendingQuestions((prev) =>
             prev.filter((q) => q.questionId !== payload.questionId)
           );
-          await runResumedStream(p, p.activeSessionId, (signal) =>
+          await runResumedStream(p, p.activeSessionId, (onEvent, signal) =>
             client.submitBlockingFeedbackStream(
               p.activeSessionId!,
               {
@@ -237,7 +257,7 @@ function useFeedbackActions(
                 requestId: payload.requestId,
                 questionId: payload.questionId!,
               },
-              p.handleStreamEvent,
+              onEvent,
               signal
             )
           );
@@ -493,12 +513,12 @@ export function useApprovalsAndQuestions(params: UseApprovalsAndQuestionsParams)
           return;
         }
 
-        const finished = await runResumedStream(p, p.activeSessionId, (signal) =>
+        const finished = await runResumedStream(p, p.activeSessionId, (onEvent, signal) =>
           client.resolveApprovalStream(
             p.activeSessionId!,
             approvalId,
             { decision: payload.decision, scope, reason: payload.reason },
-            p.handleStreamEvent,
+            onEvent,
             signal
           )
         );
@@ -562,12 +582,12 @@ export function useApprovalsAndQuestions(params: UseApprovalsAndQuestionsParams)
           });
           return;
         }
-        await runResumedStream(p, p.activeSessionId, (signal) =>
+        await runResumedStream(p, p.activeSessionId, (onEvent, signal) =>
           client.resolveQuestionStream(
             p.activeSessionId!,
             questionId,
             payload,
-            p.handleStreamEvent,
+            onEvent,
             signal
           )
         );

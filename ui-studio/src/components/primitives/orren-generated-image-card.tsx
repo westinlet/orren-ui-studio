@@ -10,6 +10,7 @@ import {
   Maximize2,
   Sparkles,
 } from "lucide-react";
+import { isSafeImageDownloadUrl } from "@westinlet/orren-core";
 import { useGalleryContext } from "../../context/orren-image-gallery";
 import { useOptionalOrren } from "../../context/orren-provider";
 import type { OrrenGalleryImage } from "./orren-image-gallery";
@@ -38,12 +39,35 @@ export interface OrrenGeneratedImagesPayload {
   images: OrrenGeneratedImageItem[];
 }
 
+function isSafeOfflinePreviewSvgUrl(url: unknown): url is string {
+  if (typeof url !== "string") return false;
+  const trimmed = url.trim();
+  if (!trimmed.startsWith("data:image/svg+xml;utf8,")) return false;
+  try {
+    const decoded = decodeURIComponent(
+      trimmed.slice("data:image/svg+xml;utf8,".length)
+    );
+    if (/<script\b|javascript:|on[a-z]+\s*=/i.test(decoded)) return false;
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function isSafePreviewModeImageUrl(url: unknown): url is string {
+  return isSafeImageDownloadUrl(url) || isSafeOfflinePreviewSvgUrl(url);
+}
+
 export function parseGeneratedImagesToolResult(
-  result?: string
+  result?: string,
+  toolName?: string,
+  options?: { allowPreviewUrl?: boolean }
 ): OrrenGeneratedImagesPayload | null {
+  if (toolName !== "generate_image") return null;
   if (!result || typeof result !== "string") return null;
   const trimmed = result.trim();
   if (!trimmed.startsWith("{")) return null;
+  const allowPreviewUrl = options?.allowPreviewUrl === true;
   try {
     const parsed = JSON.parse(trimmed) as Partial<OrrenGeneratedImagesPayload>;
     if (
@@ -53,10 +77,20 @@ export function parseGeneratedImagesToolResult(
     ) {
       return null;
     }
-    const validImages = parsed.images.filter(
-      (img): img is OrrenGeneratedImageItem =>
-        Boolean(img && typeof img.fileId === "string" && img.fileId.length > 0)
-    );
+    const validImages: OrrenGeneratedImageItem[] = [];
+    for (const img of parsed.images) {
+      if (!img || typeof img.fileId !== "string" || img.fileId.length === 0) {
+        continue;
+      }
+      const { previewUrl: rawPreviewUrl, ...rest } = img;
+      const safePreviewUrl =
+        allowPreviewUrl && isSafePreviewModeImageUrl(rawPreviewUrl)
+          ? rawPreviewUrl.trim()
+          : undefined;
+      validImages.push(
+        safePreviewUrl ? { ...rest, previewUrl: safePreviewUrl } : rest
+      );
+    }
     if (validImages.length === 0) return null;
     return {
       type: "orren_generated_images",
@@ -473,8 +507,14 @@ function GeneratedImageTile({
   const [imgLoaded, setImgLoaded] = useState(false);
   const [underlayMounted, setUnderlayMounted] = useState(true);
 
-  const resolvedUrl = image.previewUrl || filePreviewUrls[image.fileId];
-  const hasError = !image.previewUrl && Boolean(filePreviewErrors[image.fileId]);
+  const orrenCtx = useOptionalOrren();
+  const isPreviewMode = orrenCtx?.mode === "preview";
+  const safePreviewUrl =
+    isPreviewMode && isSafePreviewModeImageUrl(image.previewUrl)
+      ? image.previewUrl
+      : undefined;
+  const resolvedUrl = safePreviewUrl || filePreviewUrls[image.fileId];
+  const hasError = !safePreviewUrl && Boolean(filePreviewErrors[image.fileId]);
 
   useEffect(() => {
     const alreadyReady = Boolean(
@@ -511,7 +551,6 @@ function GeneratedImageTile({
     return () => observer.disconnect();
   }, [image.fileId, resolvedUrl, hasError, requestFilePreviewUrl]);
 
-  const orrenCtx = useOptionalOrren();
   const [savedArtifactId, setSavedArtifactId] = useState<string | null>(
     image.artifactId ?? null
   );
@@ -548,7 +587,7 @@ function GeneratedImageTile({
 
   const handleDownload = (e: React.MouseEvent) => {
     e.stopPropagation();
-    if (!resolvedUrl) return;
+    if (!isSafeImageDownloadUrl(resolvedUrl)) return;
     const a = document.createElement("a");
     a.href = resolvedUrl;
     a.download = image.filename || "generated-image.png";
@@ -633,6 +672,7 @@ function GeneratedImageTile({
 
 export interface OrrenGeneratedImageCall {
   toolCallId?: string;
+  toolName?: string;
   args?: string | Record<string, unknown>;
   result?: string;
   isError?: boolean;
@@ -642,6 +682,7 @@ export interface OrrenGeneratedImageCall {
 
 export interface OrrenGeneratedImageCardProps {
   toolCallId?: string;
+  toolName?: string;
   args?: string | Record<string, unknown>;
   result?: string;
   isError?: boolean;
@@ -652,7 +693,10 @@ export interface OrrenGeneratedImageCardProps {
   className?: string;
 }
 
-function aggregateGeneratedImageCalls(effectiveCalls: OrrenGeneratedImageCall[]) {
+function aggregateGeneratedImageCalls(
+  effectiveCalls: OrrenGeneratedImageCall[],
+  allowPreviewUrl: boolean
+) {
   const completed: Array<{
     key: string;
     image: OrrenGeneratedImageItem;
@@ -671,7 +715,11 @@ function aggregateGeneratedImageCalls(effectiveCalls: OrrenGeneratedImageCall[])
 
   for (let callIdx = 0; callIdx < effectiveCalls.length; callIdx++) {
     const call = effectiveCalls[callIdx];
-    const payload = parseGeneratedImagesToolResult(call.result);
+    const payload = parseGeneratedImagesToolResult(
+      call.result,
+      call.toolName ?? "generate_image",
+      { allowPreviewUrl }
+    );
     const callDone = call.done ?? call.result !== undefined;
 
     if (payload && !call.isError) {
@@ -715,6 +763,7 @@ function aggregateGeneratedImageCalls(effectiveCalls: OrrenGeneratedImageCall[])
 
 export function OrrenGeneratedImageCard({
   toolCallId,
+  toolName,
   args,
   result,
   isError = false,
@@ -724,15 +773,17 @@ export function OrrenGeneratedImageCard({
   className,
 }: OrrenGeneratedImageCardProps) {
   const { openImageGallery } = useGalleryContext();
+  const orrenCtx = useOptionalOrren();
+  const isPreviewMode = orrenCtx?.mode === "preview";
   const fallbackStartMapRef = useRef<Map<string, number>>(new Map());
 
   const aggregated = useMemo(() => {
     const effectiveCalls: OrrenGeneratedImageCall[] =
       calls && calls.length > 0
         ? calls
-        : [{ toolCallId, args, result, isError, done, startedAt }];
-    return aggregateGeneratedImageCalls(effectiveCalls);
-  }, [calls, toolCallId, args, result, isError, done, startedAt]);
+        : [{ toolCallId, toolName, args, result, isError, done, startedAt }];
+    return aggregateGeneratedImageCalls(effectiveCalls, isPreviewMode);
+  }, [calls, toolCallId, toolName, args, result, isError, done, startedAt, isPreviewMode]);
 
   const isGenerating = aggregated.pending.length > 0;
   const [nowMs, setNowMs] = useState<number>(() => Date.now());

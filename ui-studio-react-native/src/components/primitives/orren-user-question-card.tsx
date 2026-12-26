@@ -2,6 +2,7 @@ import React, { useMemo, useState } from "react";
 import { Pressable, Text, TextInput, View } from "react-native";
 import { useOrren } from "../../context/orren-provider";
 import type {
+  OrrenFeedbackRating,
   OrrenUserQuestionAnswerItem,
   OrrenUserQuestionItem,
   OrrenUserQuestionRecord,
@@ -68,6 +69,155 @@ export function parseNativeUserQuestions(
   return normalized;
 }
 
+function FeedbackRequestCard({ record }: OrrenUserQuestionCardProps) {
+  const { theme, answerUserQuestion } = useOrren();
+  const [rating, setRating] = useState<OrrenFeedbackRating | null>(null);
+  const [comment, setComment] = useState("");
+  const [busy, setBusy] = useState(false);
+
+  const promptText =
+    record.prompt ||
+    record.question ||
+    record.description ||
+    record.title ||
+    "How helpful was this response?";
+
+  const handleSubmit = async () => {
+    if (!rating || busy) return;
+    setBusy(true);
+    try {
+      await answerUserQuestion(record.questionId || record._id, [], {
+        action: "answer",
+        feedback: {
+          rating,
+          ...(comment.trim() ? { comment: comment.trim() } : {}),
+        },
+      });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleDismiss = async () => {
+    if (busy) return;
+    setBusy(true);
+    try {
+      await answerUserQuestion(record.questionId || record._id, [], {
+        action: "dismiss",
+      });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <View
+      style={{
+        borderRadius: theme.radius,
+        borderWidth: 1,
+        borderColor: theme.colors.border,
+        backgroundColor: theme.colors.surface,
+        padding: 12,
+        gap: 10,
+      }}
+    >
+      <Text style={{ fontSize: 14, fontWeight: "700", color: theme.colors.text }}>
+        {promptText}
+      </Text>
+      <View style={{ flexDirection: "row", gap: 8 }}>
+        {(["positive", "negative"] as const).map((option) => {
+          const isSelected = rating === option;
+          return (
+            <Pressable
+              key={option}
+              disabled={busy}
+              onPress={() => setRating(option)}
+              style={{
+                borderRadius: theme.radiusSm,
+                borderWidth: 1,
+                borderColor: isSelected
+                  ? theme.colors.primary
+                  : theme.colors.border,
+                backgroundColor: isSelected
+                  ? theme.colors.primary
+                  : theme.colors.background,
+                paddingHorizontal: 12,
+                paddingVertical: 7,
+              }}
+            >
+              <Text
+                style={{
+                  fontSize: 12.5,
+                  fontWeight: isSelected ? "600" : "400",
+                  color: isSelected
+                    ? theme.colors.primaryForeground
+                    : theme.colors.text,
+                }}
+              >
+                {option === "positive" ? "Helpful" : "Needs improvement"}
+              </Text>
+            </Pressable>
+          );
+        })}
+      </View>
+      <TextInput
+        value={comment}
+        onChangeText={setComment}
+        placeholder="Optional comment..."
+        placeholderTextColor={theme.colors.mutedText}
+        style={{
+          borderRadius: theme.radiusSm,
+          borderWidth: 1,
+          borderColor: theme.colors.border,
+          backgroundColor: theme.colors.background,
+          color: theme.colors.text,
+          paddingHorizontal: 10,
+          paddingVertical: 8,
+          fontSize: 13.5,
+        }}
+      />
+      <View style={{ flexDirection: "row", gap: 8 }}>
+        <Pressable
+          disabled={busy || !rating}
+          onPress={() => void handleSubmit()}
+          style={{
+            backgroundColor: theme.colors.primary,
+            opacity: busy || !rating ? 0.5 : 1,
+            borderRadius: theme.radiusSm,
+            paddingHorizontal: 14,
+            paddingVertical: 8,
+          }}
+        >
+          <Text
+            style={{
+              fontSize: 13,
+              fontWeight: "600",
+              color: theme.colors.primaryForeground,
+            }}
+          >
+            Submit feedback
+          </Text>
+        </Pressable>
+        <Pressable
+          disabled={busy}
+          onPress={() => void handleDismiss()}
+          style={{
+            borderRadius: theme.radiusSm,
+            borderWidth: 1,
+            borderColor: theme.colors.border,
+            paddingHorizontal: 12,
+            paddingVertical: 8,
+          }}
+        >
+          <Text style={{ fontSize: 13, color: theme.colors.mutedText }}>
+            Dismiss
+          </Text>
+        </Pressable>
+      </View>
+    </View>
+  );
+}
+
 export function OrrenUserQuestionCard({ record }: OrrenUserQuestionCardProps) {
   const { theme, answerUserQuestion } = useOrren();
   const [selected, setSelected] = useState<Record<string, string[]>>({});
@@ -75,6 +225,10 @@ export function OrrenUserQuestionCard({ record }: OrrenUserQuestionCardProps) {
   const [busy, setBusy] = useState(false);
 
   const questions = useMemo(() => parseNativeUserQuestions(record), [record]);
+
+  if (record.kind === "feedback_request") {
+    return <FeedbackRequestCard record={record} />;
+  }
 
   const toggleOption = (qId: string, option: string, multi?: boolean) => {
     setSelected((prev) => {

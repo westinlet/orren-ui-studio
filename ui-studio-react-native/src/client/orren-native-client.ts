@@ -1,6 +1,7 @@
 import {
   ORREN_LIMIT_ERROR_CODES,
   decodeJwtExpiryMs,
+  deriveTrustedOrigins,
   flushSseJsonBuffer,
   mapLimitCodeToStatus,
   parseSseJsonChunk,
@@ -213,11 +214,16 @@ export class OrrenNativeClient {
   private attestationProvider: OrrenAttestationProvider;
   private remoteConfigCache: OrrenRemoteEmbedConfigResponse | null = null;
   private pendingTokenPromise: Promise<string | null> | null = null;
+  private authEpoch = 0;
 
   constructor(opts: OrrenNativeClientOptions) {
     this.opts = opts;
     this.attestationProvider =
       opts.attestationProvider ?? createNativeAttestationProvider(opts.storage);
+  }
+
+  public getTrustedOrigins(): string[] {
+    return deriveTrustedOrigins([this.opts.gatewayUrl, this.opts.proxyUrl]);
   }
 
   public updateOptions(next: OrrenNativeClientOptions): void {
@@ -228,7 +234,9 @@ export class OrrenNativeClient {
       prev.authToken !== next.authToken ||
       prev.embedId !== next.embedId ||
       prev.mobileEmbedId !== next.mobileEmbedId ||
-      prev.useMobileAttestation !== next.useMobileAttestation;
+      prev.useMobileAttestation !== next.useMobileAttestation ||
+      prev.userId !== next.userId ||
+      prev.getClientToken !== next.getClientToken;
     this.opts = next;
     if (next.attestationProvider && next.attestationProvider !== prev.attestationProvider) {
       this.attestationProvider = next.attestationProvider;
@@ -236,9 +244,11 @@ export class OrrenNativeClient {
       this.attestationProvider = createNativeAttestationProvider(next.storage);
     }
     if (identityChanged) {
+      this.authEpoch += 1;
       this.cachedToken = null;
       this.cachedTokenExpiresAt = 0;
       this.tokenRequiresPoP = false;
+      this.pendingTokenPromise = null;
       this.remoteConfigCache = null;
       if (prev.embedId !== next.embedId || prev.mobileEmbedId !== next.mobileEmbedId) {
         this.attestedKeyId = null;
@@ -294,7 +304,9 @@ export class OrrenNativeClient {
    * Ensures this device has completed hardware attestation with the Gateway for `embedId`
    * and returns its attested `keyId` (useful when passing `mobileDeviceKeyId` to your backend).
    */
-  public async ensureAttestedDevice(): Promise<{
+  public async ensureAttestedDevice(options?: {
+    forceRegenerate?: boolean;
+  }): Promise<{
     keyId: string;
     token?: string;
     expiresAt?: number;
@@ -308,16 +320,25 @@ export class OrrenNativeClient {
       throw new Error("gatewayUrl is required for Mobile App Attestation.");
     }
 
+    const epoch = this.authEpoch;
     const storageAttestedFlag = `orren_attested_ok_${embedId}`;
-    const keyInfo = await this.attestationProvider.ensureDeviceKey(embedId);
-    this.attestedKeyId = keyInfo.keyId;
+    const forceRegenerate = Boolean(options?.forceRegenerate);
+    const keyInfo = await this.attestationProvider.ensureDeviceKey(embedId, {
+      forceRegenerate,
+    });
+    if (this.authEpoch === epoch) {
+      this.attestedKeyId = keyInfo.keyId;
+    }
 
     const alreadyAttested =
-      this.attestedDone ||
-      (await this.opts.storage?.getItem(storageAttestedFlag)) === keyInfo.keyId;
+      !forceRegenerate &&
+      (this.attestedDone ||
+        (await this.opts.storage?.getItem(storageAttestedFlag)) === keyInfo.keyId);
 
     if (alreadyAttested) {
-      this.attestedDone = true;
+      if (this.authEpoch === epoch) {
+        this.attestedDone = true;
+      }
       return { keyId: keyInfo.keyId };
     }
 
@@ -385,12 +406,14 @@ export class OrrenNativeClient {
       requirePoP?: boolean;
     };
 
-    this.attestedDone = true;
-    await this.opts.storage?.setItem(storageAttestedFlag, keyInfo.keyId);
-    if (this.opts.mobileEmbedId && !this.opts.getClientToken) {
-      this.cachedToken = attData.token;
-      this.cachedTokenExpiresAt = attData.expiresAt;
-      this.tokenRequiresPoP = Boolean(attData.requirePoP ?? true);
+    if (this.authEpoch === epoch) {
+      this.attestedDone = true;
+      await this.opts.storage?.setItem(storageAttestedFlag, keyInfo.keyId);
+      if (this.opts.mobileEmbedId && !this.opts.getClientToken) {
+        this.cachedToken = attData.token;
+        this.cachedTokenExpiresAt = attData.expiresAt;
+        this.tokenRequiresPoP = Boolean(attData.requirePoP ?? true);
+      }
     }
 
     return {
@@ -462,10 +485,16 @@ export class OrrenNativeClient {
         error?: string;
       };
       if (errBody.code === "MOBILE_DEVICE_UNKNOWN") {
-        // Server doesn't recognize key (e.g. rotated or fresh DB); re-attest once
+        // Server doesn't recognize key (e.g. rotated or fresh DB); delete cached hardware key
+        // and re-attest once with a fresh key so iOS App Attest never fails with DCError.invalidKey.
         this.attestedDone = false;
+        this.attestedKeyId = null;
         await this.opts.storage?.removeItem?.(`orren_attested_ok_${embedId}`);
-        const reattested = await this.ensureAttestedDevice();
+        await this.opts.storage?.removeItem?.(`orren_ios_attest_key_${embedId}`);
+        await this.attestationProvider.resetDeviceKey?.(embedId);
+        const reattested = await this.ensureAttestedDevice({
+          forceRegenerate: true,
+        });
         if (reattested.token) return reattested.token;
       }
       throw new Error(errBody.error || "Mobile device token refresh failed.");
@@ -482,9 +511,6 @@ export class OrrenNativeClient {
       expiresAt: number;
       requirePoP?: boolean;
     };
-    this.cachedToken = data.token;
-    this.cachedTokenExpiresAt = data.expiresAt;
-    this.tokenRequiresPoP = Boolean(data.requirePoP ?? true);
     return data.token;
   }
 
@@ -506,14 +532,23 @@ export class OrrenNativeClient {
       return this.pendingTokenPromise;
     }
 
+    const epoch = this.authEpoch;
+    const getClientTokenFn = this.opts.getClientToken;
+    const mobileEmbedId = this.opts.mobileEmbedId;
+    const useMobileAttestation = this.opts.useMobileAttestation;
+    const embedId = this.getEmbedId();
+
     const work = (async () => {
-      if (this.opts.getClientToken) {
+      if (getClientTokenFn) {
         let mobileDeviceKeyId: string | undefined;
-        if (this.opts.useMobileAttestation && this.getEmbedId()) {
+        if (useMobileAttestation && embedId) {
           const attested = await this.ensureAttestedDevice();
           mobileDeviceKeyId = attested.keyId;
         }
-        const res = await this.opts.getClientToken({ mobileDeviceKeyId });
+        const res = await getClientTokenFn({ mobileDeviceKeyId });
+        if (this.authEpoch !== epoch) {
+          return this.resolveAccessToken(forceRefresh);
+        }
         const tok = typeof res === "string" ? res : res.token;
         const jwtExpMs = decodeJwtExpiryMs(tok);
         if (typeof res === "string") {
@@ -534,8 +569,17 @@ export class OrrenNativeClient {
         return this.cachedToken;
       }
 
-      if (this.opts.mobileEmbedId) {
-        return await this.refreshAttestedMobileToken();
+      if (mobileEmbedId) {
+        const tok = await this.refreshAttestedMobileToken();
+        if (this.authEpoch !== epoch) {
+          return this.resolveAccessToken(forceRefresh);
+        }
+        const jwtExpMs = decodeJwtExpiryMs(tok);
+        this.cachedToken = tok;
+        this.cachedTokenExpiresAt =
+          jwtExpMs !== null ? jwtExpMs : Date.now() + 240_000;
+        this.tokenRequiresPoP = true;
+        return tok;
       }
       return null;
     })();
@@ -544,7 +588,9 @@ export class OrrenNativeClient {
     try {
       return await work;
     } finally {
-      this.pendingTokenPromise = null;
+      if (this.pendingTokenPromise === work) {
+        this.pendingTokenPromise = null;
+      }
     }
   }
 
@@ -1061,7 +1107,12 @@ export class OrrenNativeClient {
     content: string,
     fileIds?: string[],
     options?: { clientContext?: OrrenCustomContext | null }
-  ): Promise<{ queue: OrrenMessageQueueState; item: OrrenQueuedMessage }> {
+  ): Promise<{
+    queue: OrrenMessageQueueState;
+    item?: OrrenQueuedMessage;
+    dispatchedRunId?: string;
+    runId?: string;
+  }> {
     return this.requestJson(
       "POST",
       `/sessions/${encodeURIComponent(sessionId)}/queue`,
@@ -1112,7 +1163,11 @@ export class OrrenNativeClient {
   public async setQueuePaused(
     sessionId: string,
     paused: boolean
-  ): Promise<{ queue: OrrenMessageQueueState }> {
+  ): Promise<{
+    queue: OrrenMessageQueueState;
+    dispatchedRunId?: string;
+    runId?: string;
+  }> {
     return this.requestJson(
       "POST",
       `/sessions/${encodeURIComponent(sessionId)}/queue/${paused ? "pause" : "resume"}`
@@ -1131,7 +1186,11 @@ export class OrrenNativeClient {
   public async sendQueuedMessageNow(
     sessionId: string,
     itemId: string
-  ): Promise<{ queue: OrrenMessageQueueState }> {
+  ): Promise<{
+    queue: OrrenMessageQueueState;
+    dispatchedRunId?: string;
+    runId?: string;
+  }> {
     return this.requestJson(
       "POST",
       `/sessions/${encodeURIComponent(sessionId)}/queue/${encodeURIComponent(itemId)}/send-now`
@@ -1153,15 +1212,83 @@ export class OrrenNativeClient {
     );
   }
 
+  public async resolveToolApprovalStream(
+    sessionId: string,
+    approvalId: string,
+    payload: {
+      decision: OrrenToolApprovalDecision;
+      scope?: OrrenToolApprovalScope;
+      reason?: string;
+    },
+    onEvent: (event: OrrenStreamEvent) => void,
+    signal?: AbortSignal
+  ): Promise<void> {
+    await this.streamSse(
+      "POST",
+      `/sessions/${encodeURIComponent(sessionId)}/approvals/${encodeURIComponent(approvalId)}`,
+      {
+        decision: payload.decision,
+        scope: payload.scope ?? "once",
+        ...(payload.reason ? { reason: payload.reason } : {}),
+        stream: true,
+      },
+      onEvent,
+      signal
+    );
+  }
+
   public async answerUserQuestion(
     sessionId: string,
     questionId: string,
-    answers: OrrenUserQuestionAnswerItem[]
+    answers: OrrenUserQuestionAnswerItem[],
+    options?: {
+      action?: "answer" | "dismiss";
+      feedback?: {
+        rating: OrrenFeedbackRating;
+        comment?: string;
+        category?: string;
+      };
+    }
   ): Promise<void> {
     await this.requestJson(
       "POST",
       `/sessions/${encodeURIComponent(sessionId)}/questions/${encodeURIComponent(questionId)}`,
-      { action: "answer", answers }
+      {
+        action: options?.action ?? "answer",
+        ...(options?.feedback ? { feedback: options.feedback } : { answers }),
+      }
+    );
+  }
+
+  public async resolveUserQuestionStream(
+    sessionId: string,
+    questionId: string,
+    payload: {
+      action?: "answer" | "dismiss";
+      answers?: OrrenUserQuestionAnswerItem[];
+      feedback?: {
+        rating: OrrenFeedbackRating;
+        comment?: string;
+        category?: string;
+      };
+    },
+    onEvent: (event: OrrenStreamEvent) => void,
+    signal?: AbortSignal
+  ): Promise<void> {
+    await this.streamSse(
+      "POST",
+      `/sessions/${encodeURIComponent(sessionId)}/questions/${encodeURIComponent(questionId)}`,
+      {
+        action: payload.action ?? "answer",
+        ...(payload.feedback
+          ? { feedback: payload.feedback }
+          : payload.answers
+            ? { answers: payload.answers }
+            : {}),
+        stream: true,
+      },
+      onEvent,
+      signal
     );
   }
 
@@ -1269,11 +1396,85 @@ export class OrrenNativeClient {
 
   // ---- Persistent Agents ----
   public async listPersistentAgents(): Promise<OrrenPersistentAgentSummary[]> {
+    const qs = this.opts.userId
+      ? `?userId=${encodeURIComponent(this.opts.userId)}`
+      : "";
     const res = await this.requestJson<{
+      started?: Array<{
+        agentId: string;
+        agentName?: string;
+        agentAvatarUrl?: string;
+        sessionId?: string;
+        displayNumber?: number | null;
+        status?: string;
+        updatedAt?: number;
+      }>;
+      available?: Array<{
+        _id?: string;
+        agentId?: string;
+        name?: string;
+        agentName?: string;
+        avatarUrl?: string;
+        agentAvatarUrl?: string;
+      }>;
+      computer?: {
+        sandboxStatus?: string;
+      } | null;
       items?: OrrenPersistentAgentSummary[];
       agents?: OrrenPersistentAgentSummary[];
-    }>("GET", "/persistent/agents");
+    }>("GET", `/persistent/agents${qs}`);
+
+    if (Array.isArray(res.started) || Array.isArray(res.available)) {
+      const computerStatus = res.computer?.sandboxStatus;
+      const byAgentId = new Map<string, OrrenPersistentAgentSummary>();
+      for (const thread of res.started ?? []) {
+        if (!thread?.agentId) continue;
+        byAgentId.set(thread.agentId, {
+          agentId: thread.agentId,
+          agentName: thread.agentName || thread.agentId,
+          agentAvatarUrl: thread.agentAvatarUrl,
+          sessionId: thread.sessionId,
+          displayNumber:
+            typeof thread.displayNumber === "number"
+              ? thread.displayNumber
+              : undefined,
+          computerStatus,
+          status: thread.status,
+          updatedAt: thread.updatedAt,
+        });
+      }
+      for (const avail of res.available ?? []) {
+        const id = avail._id || avail.agentId;
+        if (!id || byAgentId.has(id)) continue;
+        byAgentId.set(id, {
+          agentId: id,
+          agentName: avail.name || avail.agentName || id,
+          agentAvatarUrl: avail.avatarUrl || avail.agentAvatarUrl,
+          computerStatus,
+        });
+      }
+      return Array.from(byAgentId.values());
+    }
+
     return res.items ?? res.agents ?? [];
+  }
+
+  public async openPersistentAgent(
+    agentId: string,
+    environment?: string
+  ): Promise<{
+    created: boolean;
+    session: OrrenSession;
+    computer?: { sandboxStatus?: string };
+  }> {
+    return this.requestJson(
+      "POST",
+      `/persistent/agents/${encodeURIComponent(agentId)}/open`,
+      {
+        ...(environment ? { environment } : {}),
+        ...(this.opts.userId ? { userId: this.opts.userId } : {}),
+      }
+    );
   }
 
   // ---- Artifacts ----

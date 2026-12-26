@@ -31,6 +31,7 @@ export function OrrenPersistentWorkspace({
   activeAgentId,
 }: OrrenPersistentWorkspaceProps) {
   const {
+    client,
     mode,
     hasLiveCredentials,
     persistentThreads,
@@ -45,6 +46,18 @@ export function OrrenPersistentWorkspace({
   const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
   const lastRequestedSessionRef = useRef<string | null>(null);
   const lastOpenedAgentRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    if (!activeSessionId) {
+      lastRequestedSessionRef.current = null;
+      lastOpenedAgentRef.current = null;
+    }
+  }, [activeSessionId]);
+
+  useEffect(() => {
+    lastRequestedSessionRef.current = null;
+    lastOpenedAgentRef.current = null;
+  }, [client]);
 
   useEffect(() => {
     if (!shouldRunPersistentAutoSelect({ mode, hasLiveCredentials })) return;

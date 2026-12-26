@@ -434,6 +434,7 @@ function WelcomeEmptyState({
 
 interface AssistantTurnRowProps {
   item: AssistantTimelineItem;
+  allowedMcpOrigins: string[];
   resolvedAgent: { name: string; avatarUrl?: string };
   layout: ReturnType<typeof useOrren>["config"]["layout"];
   behavior: ReturnType<typeof useOrren>["config"]["behavior"];
@@ -446,6 +447,7 @@ interface AssistantTurnRowProps {
 
 function AssistantTurnRow({
   item,
+  allowedMcpOrigins,
   resolvedAgent,
   layout,
   behavior,
@@ -456,7 +458,11 @@ function AssistantTurnRow({
   renderGeneratedImages,
 }: AssistantTurnRowProps) {
   const hasMcpConnect = item.tools.some((t) =>
-    Boolean(parseMcpConnectToolResult(t.result, t.toolName))
+    Boolean(
+      parseMcpConnectToolResult(t.result, t.toolName, {
+        allowedOrigins: allowedMcpOrigins,
+      })
+    )
   );
   const hasHumanApproval = item.tools.some((t) => Boolean(t.approvalId));
   const hasInteractivePlatformCard = item.tools.some(
@@ -467,7 +473,7 @@ function AssistantTurnRow({
       t.toolName === "generate_image" ||
       Boolean(parseFeedbackRequestToolResult(t.result)) ||
       Boolean(parseFeedbackSubmittedToolResult(t.result)) ||
-      Boolean(parseGeneratedImagesToolResult(t.result))
+      Boolean(parseGeneratedImagesToolResult(t.result, t.toolName))
   );
   const subagentDisplay = behavior.subagentDisplay ?? "hidden";
   const visibleToolsCount = item.tools.filter((t) => {
@@ -566,6 +572,7 @@ export function OrrenMessageList({
   renderGeneratedImages,
 }: OrrenMessageListProps) {
   const {
+    client,
     config,
     readOnly,
     resolvedAgent,
@@ -584,6 +591,16 @@ export function OrrenMessageList({
     clearError,
     sendMessage,
   } = useOrren();
+
+  const allowedMcpOrigins = useMemo(
+    () =>
+      client
+        ? client.getTrustedOrigins()
+        : typeof window !== "undefined" && window.location?.origin
+          ? [window.location.origin]
+          : [],
+    [client]
+  );
 
   const grouped = useMemo(() => groupStepsIntoTurns(steps), [steps]);
 
@@ -714,6 +731,7 @@ export function OrrenMessageList({
               <AssistantTurnRow
                 key={`assistant-${index}`}
                 item={item}
+                allowedMcpOrigins={allowedMcpOrigins}
                 resolvedAgent={resolvedAgent}
                 layout={config.layout}
                 behavior={config.behavior}

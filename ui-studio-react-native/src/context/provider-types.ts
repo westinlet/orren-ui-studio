@@ -93,7 +93,15 @@ export interface OrrenContextValue {
   pendingQuestions: OrrenUserQuestionRecord[];
   answerUserQuestion: (
     questionId: string,
-    answers: OrrenUserQuestionAnswerItem[]
+    answers: OrrenUserQuestionAnswerItem[],
+    options?: {
+      action?: "answer" | "dismiss";
+      feedback?: {
+        rating: OrrenFeedbackRating;
+        comment?: string;
+        category?: string;
+      };
+    }
   ) => Promise<void>;
   submitFeedback: (params: {
     rating: OrrenFeedbackRating;

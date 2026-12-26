@@ -70,6 +70,7 @@ export function OrrenPersistentAgentList({
   onSelectAgent,
 }: OrrenPersistentAgentListProps) {
   const {
+    client,
     persistentAgents,
     refreshPersistentAgents,
     selectedAgentId,
@@ -111,9 +112,23 @@ export function OrrenPersistentAgentList({
           return (
             <Pressable
               onPress={() => {
-                void selectAgent(item.agentId);
-                if (item.sessionId) void selectSession(item.sessionId);
-                onSelectAgent?.(item.agentId, item.sessionId);
+                void (async () => {
+                  let targetSessionId = item.sessionId;
+                  if (!targetSessionId) {
+                    try {
+                      const opened = await client.openPersistentAgent(item.agentId);
+                      targetSessionId = opened.session._id;
+                      void refreshPersistentAgents();
+                    } catch {
+                      // fall through to selectAgent
+                    }
+                  }
+                  await selectAgent(item.agentId);
+                  if (targetSessionId) {
+                    await selectSession(targetSessionId);
+                  }
+                  onSelectAgent?.(item.agentId, targetSessionId);
+                })();
               }}
               style={{
                 padding: 12,

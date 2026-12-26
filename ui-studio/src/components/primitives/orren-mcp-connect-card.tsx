@@ -17,15 +17,24 @@ export interface OrrenMcpConnectCardProps {
   className?: string;
 }
 
-function resolveValidatedOAuthUrl(rawUrl: string): {
+function resolveValidatedOAuthUrl(
+  rawUrl: string,
+  allowedOrigins: string[]
+): {
   safeUrl: string;
   origin: string;
 } | null {
-  if (!isSafeMcpConnectUrl(rawUrl)) return null;
+  if (!isSafeMcpConnectUrl(rawUrl, { allowedOrigins })) return null;
   try {
     const resolved = new URL(rawUrl, window.location.origin);
     const href = resolved.toString();
     if (!isSafeExternalUrl(href)) return null;
+    const normalizedAllowed = new Set(
+      allowedOrigins.map((origin) => origin.toLowerCase())
+    );
+    if (!normalizedAllowed.has(resolved.origin.toLowerCase())) {
+      return null;
+    }
     return { safeUrl: href, origin: resolved.origin };
   } catch {
     return null;
@@ -85,7 +94,7 @@ export function OrrenMcpConnectCard({
   onConnected,
   className,
 }: OrrenMcpConnectCardProps) {
-  const { mode, refreshMcpConnectLink, refreshActiveSession } = useOrren();
+  const { mode, client, refreshMcpConnectLink, refreshActiveSession } = useOrren();
   const [authorizing, setAuthorizing] = useState(false);
   const [justConnected, setJustConnected] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -173,7 +182,12 @@ export function OrrenMcpConnectCard({
       }
     }
 
-    const validated = resolveValidatedOAuthUrl(targetUrl);
+    const allowedOrigins = client
+      ? client.getTrustedOrigins()
+      : typeof window !== "undefined" && window.location?.origin
+        ? [window.location.origin]
+        : [];
+    const validated = resolveValidatedOAuthUrl(targetUrl, allowedOrigins);
     if (!validated) {
       setAuthorizing(false);
       setErrorMsg("Blocked invalid OAuth connection URL.");

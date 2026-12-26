@@ -329,7 +329,8 @@ export interface OrrenContextValue {
   pauseComputer: () => Promise<void>;
   resetComputer: () => Promise<void>;
   createDisplayTicket: (
-    agentId: string
+    agentId: string,
+    ticketMode?: "watch" | "control"
   ) => Promise<{ ticket: OrrenDisplayStreamTicket; wsUrl: string } | null>;
   filePreviewUrls: Record<string, string>;
   filePreviewErrors: Record<string, boolean>;

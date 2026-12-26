@@ -45,12 +45,31 @@ function parseRawSseBlock(block: string): OrrenSseFrame | null {
   return { event, id, retry, data: dataLines.join("\n") };
 }
 
+function normalizeSseChunk(
+  chunk: string,
+  state: { pendingCr: boolean }
+): string {
+  let text = chunk;
+  if (state.pendingCr) {
+    state.pendingCr = false;
+    if (text.startsWith("\n")) {
+      text = text.slice(1);
+    }
+  }
+  if (text.endsWith("\r")) {
+    state.pendingCr = true;
+    text = text.slice(0, -1) + "\n";
+  }
+  return text.replace(/\r\n/g, "\n").replace(/\r/g, "\n");
+}
+
 /**
  * Creates a stateful, zero-DOM SSE frame parser suitable for Fetch streams,
  * XMLHttpRequest progressive chunks, and Node streams.
  */
 export function createSseFrameParser(): OrrenSseParser {
   let buffer = "";
+  const crState = { pendingCr: false };
 
   const emitBlocks = (
     blocks: string[],
@@ -65,12 +84,13 @@ export function createSseFrameParser(): OrrenSseParser {
   return {
     feed(chunk: string, onFrame: (frame: OrrenSseFrame) => void) {
       if (!chunk) return;
-      buffer = (buffer + chunk).replace(/\r\n/g, "\n").replace(/\r/g, "\n");
+      buffer += normalizeSseChunk(chunk, crState);
       const blocks = buffer.split("\n\n");
       buffer = blocks.pop() ?? "";
       emitBlocks(blocks, onFrame);
     },
     flush(onFrame: (frame: OrrenSseFrame) => void) {
+      crState.pendingCr = false;
       if (!buffer.trim()) {
         buffer = "";
         return;
@@ -82,22 +102,24 @@ export function createSseFrameParser(): OrrenSseParser {
     },
     reset() {
       buffer = "";
+      crState.pendingCr = false;
     },
   };
 }
 
 /**
  * Convenience helper that parses JSON events from an incremental SSE chunk
- * using a caller-owned `{ value: string }` buffer ref.
+ * using a caller-owned `{ value: string; pendingCr?: boolean }` buffer ref.
  */
 export function parseSseJsonChunk<TEvent = Record<string, unknown>>(
   chunk: string,
-  bufferRef: { value: string },
+  bufferRef: { value: string; pendingCr?: boolean },
   onEvent: (event: TEvent) => void
 ): void {
-  bufferRef.value = (bufferRef.value + chunk)
-    .replace(/\r\n/g, "\n")
-    .replace(/\r/g, "\n");
+  if (!chunk) return;
+  const crState = { pendingCr: Boolean(bufferRef.pendingCr) };
+  bufferRef.value += normalizeSseChunk(chunk, crState);
+  bufferRef.pendingCr = crState.pendingCr;
   const blocks = bufferRef.value.split("\n\n");
   bufferRef.value = blocks.pop() ?? "";
 
@@ -118,11 +140,12 @@ export function parseSseJsonChunk<TEvent = Record<string, unknown>>(
  * Flushes any trailing SSE JSON frame buffered without a terminating `\n\n` at stream EOF.
  */
 export function flushSseJsonBuffer<TEvent = Record<string, unknown>>(
-  bufferRef: { value: string },
+  bufferRef: { value: string; pendingCr?: boolean },
   onEvent: (event: TEvent) => void
 ): void {
   const trailing = bufferRef.value.trim();
   bufferRef.value = "";
+  bufferRef.pendingCr = false;
   if (!trailing) return;
   const frame = parseRawSseBlock(trailing);
   if (!frame) return;
@@ -155,10 +178,10 @@ export function parseWsFrame(raw: string): OrrenWsFrame | null {
 }
 
 /**
- * Decodes a JWT `exp` claim (in epoch ms) without relying on DOM `atob`.
+ * Decodes a JWT payload object without relying on DOM `atob`.
  * Returns `null` for opaque or malformed tokens.
  */
-export function decodeJwtExpiryMs(token: string): number | null {
+export function decodeJwtPayload(token: string): Record<string, unknown> | null {
   const parts = token.split(".");
   if (parts.length !== 3 || !parts[1]) return null;
   try {
@@ -166,12 +189,25 @@ export function decodeJwtExpiryMs(token: string): number | null {
     const padded = normalized.padEnd(Math.ceil(normalized.length / 4) * 4, "=");
     const jsonStr = decodeBase64Utf8(padded);
     if (!jsonStr) return null;
-    const payload = JSON.parse(jsonStr) as { exp?: unknown };
-    if (typeof payload.exp === "number" && Number.isFinite(payload.exp)) {
-      return payload.exp * 1000;
+    const payload = JSON.parse(jsonStr);
+    if (!payload || typeof payload !== "object" || Array.isArray(payload)) {
+      return null;
     }
+    return payload as Record<string, unknown>;
   } catch {
-    // Opaque or malformed token
+    return null;
+  }
+}
+
+/**
+ * Decodes a JWT `exp` claim (in epoch ms) without relying on DOM `atob`.
+ * Returns `null` for opaque or malformed tokens.
+ */
+export function decodeJwtExpiryMs(token: string): number | null {
+  const payload = decodeJwtPayload(token);
+  if (!payload) return null;
+  if (typeof payload.exp === "number" && Number.isFinite(payload.exp)) {
+    return payload.exp * 1000;
   }
   return null;
 }

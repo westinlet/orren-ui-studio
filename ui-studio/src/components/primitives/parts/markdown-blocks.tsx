@@ -104,7 +104,7 @@ function renderInline(text: string, depth = 0): React.ReactNode[] {
   if (!text || depth > 4) return [text];
   const tokens: React.ReactNode[] = [];
   const regex =
-    /(`[^`\n]+`|\\\$|\\\(([^\n]+?)\\\)|(?<!\\)\$(?!\s)([^\n$]+?)(?<!\s)\$(?!\d)|!\[([^\]\n]*)\]\(((?:https?:\/\/|\/(?!\/))[^\s)]+)\)|\[([^\]\n]+)\]\(((?:https?:\/\/|mailto:|\/(?!\/))[^\s)]+)\)|\*\*\*((?:[^*\n]|\*(?!\*\*))+?)\*\*\*|___((?:[^_\n]|_(?!__))+?)___|\*\*((?:[^*\n]|\*(?!\*))+?)\*\*|__((?:[^_\n]|_(?!_))+?)__|~~((?:[^~\n]|~(?!~))+?)~~|\*(?!\s)([^*\n]+?)(?<!\s)\*|(?<![\w])_(?!\s)([^_\n]+?)(?<!\s)_(?![\w])|(https?:\/\/[^\s<>()]+))/g;
+    /(`[^`\n]+`|\\\$|\\\(([^\n]+?)\\\)|(?<!\\)\$(?!\s)([^\n$]+?)(?<!\s)\$(?!\d)|!\[([^\]\n]*)\]\(((?:https?:\/\/|\/(?![/\\]))[^\s)\\]+)\)|\[([^\]\n]+)\]\(((?:https?:\/\/|mailto:|\/(?![/\\]))[^\s)\\]+)\)|\*\*\*((?:[^*\n]|\*(?!\*\*))+?)\*\*\*|___((?:[^_\n]|_(?!__))+?)___|\*\*((?:[^*\n]|\*(?!\*))+?)\*\*|__((?:[^_\n]|_(?!_))+?)__|~~((?:[^~\n]|~(?!~))+?)~~|\*(?!\s)([^*\n]+?)(?<!\s)\*|(?<![\w])_(?!\s)([^_\n]+?)(?<!\s)_(?![\w])|(https?:\/\/[^\s<>()\\]+))/g;
   let lastIndex = 0;
   let match: RegExpExecArray | null;
   let key = 0;
@@ -138,7 +138,7 @@ function renderInline(text: string, depth = 0): React.ReactNode[] {
       } else {
         tokens.push(raw);
       }
-    } else if (match[4] !== undefined && match[5]) {
+    } else if (match[4] !== undefined && match[5] && !match[5].includes("\\")) {
       tokens.push(
         <img
           key={key++}
@@ -148,7 +148,7 @@ function renderInline(text: string, depth = 0): React.ReactNode[] {
           loading="lazy"
         />
       );
-    } else if (match[6] && match[7]) {
+    } else if (match[6] && match[7] && !match[7].includes("\\")) {
       tokens.push(
         <a
           key={key++}

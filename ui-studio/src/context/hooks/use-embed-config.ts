@@ -1,5 +1,6 @@
 import type React from "react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { decodeJwtPayload } from "@westinlet/orren-core";
 import { OrrenRestClient } from "../../client/orren-client";
 import { themeToCssVariables } from "../../lib/utils";
 import {
@@ -63,6 +64,26 @@ export function mergeOrrenConfig(
     },
     ...(partial.limitUi ? { limitUi: { ...partial.limitUi } } : {}),
   };
+}
+
+function deriveAuthIdentityKey(authToken?: string): string {
+  if (!authToken) return "none";
+  const payload = decodeJwtPayload(authToken);
+  if (!payload) return "opaque";
+  const sub = typeof payload.sub === "string" ? payload.sub : "";
+  const orgId =
+    typeof payload.orgId === "string"
+      ? payload.orgId
+      : typeof payload.organizationId === "string"
+        ? payload.organizationId
+        : "";
+  const embedId =
+    typeof payload.embedId === "string"
+      ? payload.embedId
+      : typeof payload.publicEmbedId === "string"
+        ? payload.publicEmbedId
+        : "";
+  return `jwt:${sub}:${orgId}:${embedId}`;
 }
 
 function useEndUserLimitState(
@@ -140,11 +161,18 @@ function useEndUserLimitState(
     }
   }, [clientRef, emitLimitEvent, mode]);
 
+  const hasGetClientToken = Boolean(getClientToken);
+  const authIdentityKey = useMemo(
+    () => deriveAuthIdentityKey(authToken),
+    [authToken]
+  );
+
   useEffect(() => {
     if (mode !== "live") return;
-    if (!authToken && !getClientToken && !proxyUrl && !publicEmbedId) return;
+    if (!authToken && !hasGetClientToken && !proxyUrl && !publicEmbedId) return;
     void refreshEndUserStatus();
-  }, [authToken, getClientToken, mode, proxyUrl, publicEmbedId, refreshEndUserStatus]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [authIdentityKey, hasGetClientToken, mode, proxyUrl, publicEmbedId, refreshEndUserStatus]);
 
   const hardLockoutInfo: OrrenLimitEventInfo | null =
     endUserStatus?.blockReadAccess && endUserStatus.code
@@ -172,17 +200,17 @@ function useEndUserLimitState(
   };
 }
 
-export function useEmbedConfig(props: OrrenProviderProps) {
+function useOrrenRestClientSync(
+  props: OrrenProviderProps,
+  effectiveSelectedAgentId: string | null
+) {
   const {
-    mode = "live",
     gatewayUrl,
     proxyUrl,
     getClientToken,
     authToken,
     publicEmbedId,
     organizationId,
-    agentId,
-    agents: suppliedAgents,
     listSessionsAllAgents = false,
     environment,
     environmentId,
@@ -192,6 +220,87 @@ export function useEmbedConfig(props: OrrenProviderProps) {
     traceparent,
     tracestate,
     getTraceHeaders,
+  } = props;
+
+  const getClientTokenRef = useRef(getClientToken);
+  getClientTokenRef.current = getClientToken;
+  const hasGetClientToken = Boolean(getClientToken);
+  const stableGetClientToken = useMemo(() => {
+    if (!hasGetClientToken) return undefined;
+    return () => {
+      const fn = getClientTokenRef.current;
+      return fn ? fn() : Promise.resolve("");
+    };
+  }, [hasGetClientToken]);
+
+  const getTraceHeadersRef = useRef(getTraceHeaders);
+  getTraceHeadersRef.current = getTraceHeaders;
+  const hasGetTraceHeaders = Boolean(getTraceHeaders);
+  const stableGetTraceHeaders = useMemo(() => {
+    if (!hasGetTraceHeaders) return undefined;
+    return () => getTraceHeadersRef.current?.();
+  }, [hasGetTraceHeaders]);
+
+  const clientRef = useRef<OrrenRestClient | null>(null);
+  const clientOptions = {
+    gatewayUrl,
+    proxyUrl,
+    getClientToken: stableGetClientToken,
+    authToken,
+    publicEmbedId,
+    organizationId,
+    agentId: effectiveSelectedAgentId ?? undefined,
+    listSessionsAllAgents,
+    environment,
+    environmentId,
+    branchId,
+    versionId,
+    userId,
+    traceparent,
+    tracestate,
+    getTraceHeaders: stableGetTraceHeaders,
+  };
+  if (!clientRef.current) {
+    clientRef.current = new OrrenRestClient(clientOptions);
+  }
+  useEffect(() => {
+    clientRef.current?.updateOptions(clientOptions);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [
+    gatewayUrl,
+    proxyUrl,
+    stableGetClientToken,
+    authToken,
+    publicEmbedId,
+    organizationId,
+    effectiveSelectedAgentId,
+    listSessionsAllAgents,
+    environment,
+    environmentId,
+    branchId,
+    versionId,
+    userId,
+    traceparent,
+    tracestate,
+    stableGetTraceHeaders,
+  ]);
+
+  const hasLiveCredentials = Boolean(
+    proxyUrl || hasGetClientToken || authToken || publicEmbedId
+  );
+
+  return { clientRef, hasLiveCredentials };
+}
+
+export function useEmbedConfig(props: OrrenProviderProps) {
+  const {
+    mode = "live",
+    proxyUrl,
+    authToken,
+    publicEmbedId,
+    organizationId,
+    agentId,
+    agents: suppliedAgents,
     config: partialConfig,
     persistentMode = false,
     clientContext,
@@ -287,52 +396,13 @@ export function useEmbedConfig(props: OrrenProviderProps) {
     [agents, effectiveSelectedAgentId]
   );
 
-  const clientRef = useRef<OrrenRestClient | null>(null);
-  const clientOptions = {
-    gatewayUrl,
-    proxyUrl,
-    getClientToken,
-    authToken,
-    publicEmbedId,
-    organizationId,
-    agentId: effectiveSelectedAgentId ?? undefined,
-    listSessionsAllAgents,
-    environment,
-    environmentId,
-    branchId,
-    versionId,
-    userId,
-    traceparent,
-    tracestate,
-    getTraceHeaders,
-  };
-  if (!clientRef.current) {
-    clientRef.current = new OrrenRestClient(clientOptions);
-  }
-  useEffect(() => {
-    clientRef.current?.updateOptions(clientOptions);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [
-    gatewayUrl,
-    proxyUrl,
-    getClientToken,
-    authToken,
-    publicEmbedId,
-    organizationId,
-    effectiveSelectedAgentId,
-    listSessionsAllAgents,
-    environment,
-    environmentId,
-    branchId,
-    versionId,
-    userId,
-    traceparent,
-    tracestate,
-    getTraceHeaders,
-  ]);
-
-  const hasLiveCredentials = Boolean(
-    proxyUrl || getClientToken || authToken || publicEmbedId
+  const { clientRef, hasLiveCredentials } = useOrrenRestClientSync(
+    props,
+    effectiveSelectedAgentId
+  );
+  const authIdentityKey = useMemo(
+    () => deriveAuthIdentityKey(authToken),
+    [authToken]
   );
 
   useEffect(() => {
@@ -348,7 +418,7 @@ export function useEmbedConfig(props: OrrenProviderProps) {
     return () => {
       cancelled = true;
     };
-  }, [hasLiveCredentials, mode, suppliedAgents, authToken, publicEmbedId, proxyUrl, organizationId]);
+  }, [clientRef, hasLiveCredentials, mode, suppliedAgents, authIdentityKey, publicEmbedId, proxyUrl, organizationId]);
 
   const limits = useEndUserLimitState(props, clientRef);
 

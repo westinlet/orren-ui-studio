@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Database, Plus, RefreshCw, RotateCcw, Table2, Trash2, X } from "lucide-react";
 import type { OrrenRestClient } from "../../client/orren-client";
 import type {
@@ -264,20 +264,59 @@ export function OrrenDatabaseTableGrid({
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [searchText, setSearchText] = useState("");
+  const [debouncedSearchText, setDebouncedSearchText] = useState("");
   const [searchCol, setSearchCol] = useState<string>(
     table.columns[0]?.name ?? "_id"
   );
   const [addingRow, setAddingRow] = useState(false);
   const [draftRow, setDraftRow] = useState<Record<string, string>>({});
+  const loadSeqRef = useRef(0);
+
+  const validColumnNames = useMemo(
+    () => new Set(["_id", ...table.columns.map((c) => c.name)]),
+    [table.columns]
+  );
+  const effectiveSearchCol = validColumnNames.has(searchCol)
+    ? searchCol
+    : (table.columns[0]?.name ?? "_id");
+
+  useEffect(() => {
+    loadSeqRef.current += 1;
+    setSearchText("");
+    setDebouncedSearchText("");
+    setSearchCol(table.columns[0]?.name ?? "_id");
+    setAddingRow(false);
+    setDraftRow({});
+    setResult(null);
+    setError(null);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [databaseId, table._id]);
+
+  useEffect(() => {
+    const trimmed = searchText.trim();
+    if (!trimmed) {
+      setDebouncedSearchText("");
+      return;
+    }
+    const timer = setTimeout(() => {
+      setDebouncedSearchText(trimmed);
+    }, 250);
+    return () => clearTimeout(timer);
+  }, [searchText]);
 
   const load = useCallback(
     async (cursor?: string) => {
+      const seq = ++loadSeqRef.current;
       setLoading(true);
       setError(null);
       try {
         const where =
-          searchText.trim().length > 0
-            ? { column: searchCol, op: "icontains", value: searchText.trim() }
+          debouncedSearchText.length > 0
+            ? {
+                column: effectiveSearchCol,
+                op: "icontains",
+                value: debouncedSearchText,
+              }
             : undefined;
         const res = await client.queryDatabaseTable(databaseId, table._id, {
           where,
@@ -285,14 +324,18 @@ export function OrrenDatabaseTableGrid({
           cursor,
           includeTotalCount: true,
         });
+        if (loadSeqRef.current !== seq) return;
         setResult(res);
       } catch (err) {
+        if (loadSeqRef.current !== seq) return;
         setError(err instanceof Error ? err.message : "Failed to load rows.");
       } finally {
-        setLoading(false);
+        if (loadSeqRef.current === seq) {
+          setLoading(false);
+        }
       }
     },
-    [client, databaseId, table._id, searchCol, searchText]
+    [client, databaseId, table._id, effectiveSearchCol, debouncedSearchText]
   );
 
   useEffect(() => {

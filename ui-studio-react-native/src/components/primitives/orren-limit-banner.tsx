@@ -1,5 +1,6 @@
 import React from "react";
 import { Pressable, Text, View, type StyleProp, type ViewStyle } from "react-native";
+import { isSafeExternalUrl } from "@westinlet/orren-core";
 import { useOrren } from "../../context/orren-context";
 import type {
   OrrenEndUserStatus,
@@ -97,7 +98,7 @@ export function OrrenLimitBanner({
 
   const handlePress = () => {
     onCtaClick?.(info);
-    if (ctaUrl) {
+    if (ctaUrl && isSafeExternalUrl(ctaUrl)) {
       void adapters.openUrl?.(ctaUrl);
     }
   };

@@ -10,6 +10,7 @@ import {
   Paperclip,
   X,
 } from "lucide-react";
+import { isSafeImageDownloadUrl } from "@westinlet/orren-core";
 import { useGalleryContext } from "../../context/orren-image-gallery";
 import type { OrrenStepAttachment } from "../../types";
 import { cn } from "../../lib/utils";
@@ -23,6 +24,24 @@ export interface OrrenGalleryImage {
 }
 
 const IMAGE_EXT_RE = /\.(png|jpe?g|webp|gif|avif|svg|bmp)$/i;
+
+function isSafeDisplayPreviewUrl(url: unknown): url is string {
+  if (typeof url !== "string") return false;
+  const safeDownload: boolean = isSafeImageDownloadUrl(url);
+  if (safeDownload) return true;
+  const trimmed = url.trim();
+  if (trimmed.startsWith("data:image/svg+xml;utf8,")) {
+    try {
+      const decoded = decodeURIComponent(
+        trimmed.slice("data:image/svg+xml;utf8,".length)
+      );
+      return !/<script\b|javascript:|on[a-z]+\s*=/i.test(decoded);
+    } catch {
+      return false;
+    }
+  }
+  return false;
+}
 
 export function isImageAttachment(att: {
   mimeType?: string;
@@ -109,8 +128,11 @@ export function OrrenImageAttachmentThumb({
     useGalleryContext();
 
   const thumb = useRef<HTMLButtonElement>(null);
-  const resolvedUrl = image.previewUrl || filePreviewUrls[image.fileId];
-  const hasError = !image.previewUrl && Boolean(filePreviewErrors[image.fileId]);
+  const safePreview = isSafeDisplayPreviewUrl(image.previewUrl)
+    ? image.previewUrl
+    : undefined;
+  const resolvedUrl = safePreview || filePreviewUrls[image.fileId];
+  const hasError = !safePreview && Boolean(filePreviewErrors[image.fileId]);
 
   useEffect(() => {
     if (resolvedUrl || hasError || !thumb.current) return;
@@ -247,7 +269,10 @@ function GalleryThumbStrip({
   return (
     <div className="orren-gallery-strip" role="tablist" aria-label="Message images">
       {images.map((img, i) => {
-        const thumbUrl = img.previewUrl || filePreviewUrls[img.fileId];
+        const safePreview = isSafeDisplayPreviewUrl(img.previewUrl)
+          ? img.previewUrl
+          : undefined;
+        const thumbUrl = safePreview || filePreviewUrls[img.fileId];
         return (
           <button
             key={`${img.fileId}-${i}`}
@@ -325,8 +350,11 @@ export function OrrenImageGallery({ inDialog = false }: { inDialog?: boolean } =
 
   if (!galleryState || !active) return null;
 
-  const activeUrl = active.previewUrl || filePreviewUrls[active.fileId];
-  const activeError = !active.previewUrl && Boolean(filePreviewErrors[active.fileId]);
+  const activePreview = isSafeDisplayPreviewUrl(active.previewUrl)
+    ? active.previewUrl
+    : undefined;
+  const activeUrl = activePreview || filePreviewUrls[active.fileId];
+  const activeError = !activePreview && Boolean(filePreviewErrors[active.fileId]);
   const hasMultiple = images.length > 1;
 
   const goPrev = () => {
@@ -340,13 +368,17 @@ export function OrrenImageGallery({ inDialog = false }: { inDialog?: boolean } =
   };
 
   const handleDownload = () => {
-    if (active.previewUrl || activeUrl) {
+    const candidate = active.previewUrl || activeUrl;
+    if (isSafeImageDownloadUrl(candidate)) {
       const a = document.createElement("a");
-      a.href = active.previewUrl || activeUrl!;
+      a.href = candidate;
       a.download = active.filename || "image";
       document.body.appendChild(a);
       a.click();
       a.remove();
+      return;
+    }
+    if (active.previewUrl) {
       return;
     }
     void downloadSessionFile(active.fileId, active.filename);

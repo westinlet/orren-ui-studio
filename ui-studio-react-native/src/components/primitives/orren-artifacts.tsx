@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
   ActivityIndicator,
   Image,
@@ -47,6 +47,47 @@ export interface OrrenArtifactViewerProps {
   onClose?: () => void;
 }
 
+function ArtifactCommentsSection({
+  comments,
+  commentText,
+  onChangeCommentText,
+  onSubmitComment,
+}: {
+  comments: OrrenArtifactDetail["comments"];
+  commentText: string;
+  onChangeCommentText: (text: string) => void;
+  onSubmitComment: () => void;
+}) {
+  const roots = comments.filter((c) => !c.parentCommentId);
+  return (
+    <View style={styles.commentsSection}>
+      <Text style={styles.sectionTitle}>Comments ({roots.length})</Text>
+      {roots.map((c) => (
+        <View key={c._id} style={styles.commentBox}>
+          <Text style={styles.commentAuthor}>
+            {c.authorName} · {c.status}
+          </Text>
+          {c.anchor?.quotedText ? (
+            <Text style={styles.quote}>“{c.anchor.quotedText}”</Text>
+          ) : null}
+          <Text style={styles.commentBody}>{c.body}</Text>
+        </View>
+      ))}
+      <View style={styles.commentRow}>
+        <TextInput
+          value={commentText}
+          onChangeText={onChangeCommentText}
+          placeholder="Add review comment…"
+          style={styles.input}
+        />
+        <Pressable onPress={onSubmitComment} style={styles.btn}>
+          <Text style={styles.btnText}>Send</Text>
+        </Pressable>
+      </View>
+    </View>
+  );
+}
+
 export function OrrenArtifactViewer({
   artifactId,
   client,
@@ -59,25 +100,49 @@ export function OrrenArtifactViewer({
   const [saving, setSaving] = useState(false);
   const [commentText, setCommentText] = useState("");
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const loadEpochRef = useRef(0);
+  const editingRef = useRef(editing);
+  editingRef.current = editing;
+  const loadedArtifactIdRef = useRef<string | null>(null);
 
-  const load = useCallback(async () => {
-    setLoading(true);
-    setErrorMsg(null);
-    try {
-      const res = await client.getArtifact(artifactId);
-      setArtifact(res.artifact);
-      setDraft(res.artifact.markdown ?? "");
-    } catch (err) {
-      setErrorMsg(
-        err instanceof Error ? err.message : "Failed to load artifact."
-      );
-    } finally {
-      setLoading(false);
-    }
-  }, [artifactId, client]);
+  const load = useCallback(
+    async (options?: { forceResetDraft?: boolean }) => {
+      const epoch = ++loadEpochRef.current;
+      const switchingArtifact = loadedArtifactIdRef.current !== artifactId;
+      if (switchingArtifact) {
+        setArtifact(null);
+        setEditing(false);
+        setDraft("");
+      }
+      setLoading(true);
+      setErrorMsg(null);
+      try {
+        const res = await client.getArtifact(artifactId);
+        if (loadEpochRef.current !== epoch) return;
+        loadedArtifactIdRef.current = artifactId;
+        setArtifact(res.artifact);
+        if (switchingArtifact || options?.forceResetDraft || !editingRef.current) {
+          setDraft(res.artifact.markdown ?? "");
+        }
+      } catch (err) {
+        if (loadEpochRef.current !== epoch) return;
+        setErrorMsg(
+          err instanceof Error ? err.message : "Failed to load artifact."
+        );
+      } finally {
+        if (loadEpochRef.current === epoch) {
+          setLoading(false);
+        }
+      }
+    },
+    [artifactId, client]
+  );
 
   useEffect(() => {
-    void load();
+    void load({ forceResetDraft: true });
+    return () => {
+      loadEpochRef.current += 1;
+    };
   }, [load]);
 
   const canEdit =
@@ -99,7 +164,7 @@ export function OrrenArtifactViewer({
         return;
       }
       setEditing(false);
-      await load();
+      await load({ forceResetDraft: true });
     } catch (err) {
       setErrorMsg(
         err instanceof Error ? err.message : "Failed to save artifact changes."
@@ -192,35 +257,12 @@ export function OrrenArtifactViewer({
           <OrrenMarkdown content={artifact.markdown ?? ""} />
         )}
 
-        <View style={styles.commentsSection}>
-          <Text style={styles.sectionTitle}>
-            Comments ({artifact.comments.filter((c) => !c.parentCommentId).length})
-          </Text>
-          {artifact.comments
-            .filter((c) => !c.parentCommentId)
-            .map((c) => (
-              <View key={c._id} style={styles.commentBox}>
-                <Text style={styles.commentAuthor}>
-                  {c.authorName} · {c.status}
-                </Text>
-                {c.anchor?.quotedText ? (
-                  <Text style={styles.quote}>“{c.anchor.quotedText}”</Text>
-                ) : null}
-                <Text style={styles.commentBody}>{c.body}</Text>
-              </View>
-            ))}
-          <View style={styles.commentRow}>
-            <TextInput
-              value={commentText}
-              onChangeText={setCommentText}
-              placeholder="Add review comment…"
-              style={styles.input}
-            />
-            <Pressable onPress={() => void handleComment()} style={styles.btn}>
-              <Text style={styles.btnText}>Send</Text>
-            </Pressable>
-          </View>
-        </View>
+        <ArtifactCommentsSection
+          comments={artifact.comments}
+          commentText={commentText}
+          onChangeCommentText={setCommentText}
+          onSubmitComment={() => void handleComment()}
+        />
       </ScrollView>
     </View>
   );

@@ -134,7 +134,8 @@ function useComputerControls(
 
   const createDisplayTicket = useCallback(
     async (
-      targetAgentId: string
+      targetAgentId: string,
+      ticketMode: "watch" | "control" = "watch"
     ): Promise<{ ticket: OrrenDisplayStreamTicket; wsUrl: string } | null> => {
       if (mode === "preview") {
         return {
@@ -146,17 +147,24 @@ function useComputerControls(
             width: 1280,
             height: 800,
             sandboxStatus: effectiveSandboxStatus,
+            mode: ticketMode,
           },
           wsUrl: "",
         };
       }
       const client = clientRef.current;
       if (!client || !hasLiveCredentials) return null;
-      const ticket = await client.createDisplayStreamTicket(targetAgentId);
+      const ticket = await client.createDisplayStreamTicket(
+        targetAgentId,
+        ticketMode
+      );
       const wsUrl =
         ticket.wsPath && ticket.wsPath.includes("/persistent/computer/vnc")
           ? client.getVncWsUrlFromPath(ticket.wsPath)
-          : client.getDisplayStreamWsUrl(ticket.ticket, ticket.mode ?? "watch");
+          : client.getDisplayStreamWsUrl(
+              ticket.ticket,
+              ticket.mode ?? ticketMode
+            );
       return { ticket, wsUrl };
     },
     [clientRef, effectiveSandboxStatus, hasLiveCredentials, mode]

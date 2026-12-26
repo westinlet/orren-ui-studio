@@ -376,18 +376,99 @@ async function executeNativeSend(
   ]);
   setIsStreaming(true);
 
+  streamAbortRef.current?.abort();
   const controller = new AbortController();
   streamAbortRef.current = controller;
   const bufferedRef: StreamBuffer = { text: "", reasoning: "", toolCalls: [] };
   const waitMode = config.behavior.streamingMode === "wait";
-  const resolvedClientContext = await resolveClientContext();
-  if (sessionEpochRef.current !== epoch) return;
+  try {
+    const resolvedClientContext = await resolveClientContext();
+    if (sessionEpochRef.current !== epoch || controller.signal.aborted) return;
 
-  await client.sendMessageStream(
-    sid,
-    trimmed,
-    (evt) => {
-      if (sessionEpochRef.current !== epoch) return;
+    await client.sendMessageStream(
+      sid,
+      trimmed,
+      (evt) => {
+        if (sessionEpochRef.current !== epoch || controller.signal.aborted) return;
+        dispatchNativeStreamEvent(
+          evt,
+          assistantStepId,
+          waitMode,
+          bufferedRef,
+          params
+        );
+      },
+      {
+        fileIds,
+        agentId: selectedAgentId ?? undefined,
+        ...(resolvedClientContext !== undefined
+          ? { clientContext: resolvedClientContext }
+          : {}),
+        signal: controller.signal,
+      }
+    );
+
+    if (sessionEpochRef.current !== epoch || controller.signal.aborted) return;
+    await loadSessionDetail(sid);
+    void refreshSessions();
+  } finally {
+    if (streamAbortRef.current === controller) {
+      streamAbortRef.current = null;
+      setIsStreaming(false);
+    }
+  }
+}
+
+async function executeNativeResumedStream(
+  params: UseNativeStreamParams,
+  sessionId: string,
+  runner: (
+    onEvent: (evt: OrrenStreamEvent) => void,
+    signal: AbortSignal
+  ) => Promise<void>
+): Promise<void> {
+  const {
+    config,
+    agents,
+    selectedAgentId,
+    stepsLength,
+    streamAbortRef,
+    sessionEpochRef,
+    setSteps,
+    setIsStreaming,
+    loadSessionDetail,
+    refreshSessions,
+  } = params;
+
+  const epoch = sessionEpochRef.current;
+  streamAbortRef.current?.abort();
+  const controller = new AbortController();
+  streamAbortRef.current = controller;
+
+  const assistantStepId = `optimistic_resume_${Date.now()}`;
+  const activeAgent = agents.find((a) => a._id === selectedAgentId);
+  const bufferedRef: StreamBuffer = { text: "", reasoning: "", toolCalls: [] };
+  const waitMode = config.behavior.streamingMode === "wait";
+
+  setSteps((prev) => [
+    ...prev,
+    {
+      _id: assistantStepId,
+      stepIndex: stepsLength,
+      type: "assistant",
+      content: "",
+      agentId: selectedAgentId ?? undefined,
+      agentName: activeAgent?.name,
+      agentAvatarUrl: activeAgent?.avatarUrl,
+      isStreaming: true,
+      createdAt: Date.now(),
+    },
+  ]);
+  setIsStreaming(true);
+
+  try {
+    await runner((evt) => {
+      if (sessionEpochRef.current !== epoch || controller.signal.aborted) return;
       dispatchNativeStreamEvent(
         evt,
         assistantStepId,
@@ -395,20 +476,17 @@ async function executeNativeSend(
         bufferedRef,
         params
       );
-    },
-    {
-      fileIds,
-      agentId: selectedAgentId ?? undefined,
-      ...(resolvedClientContext !== undefined
-        ? { clientContext: resolvedClientContext }
-        : {}),
-      signal: controller.signal,
-    }
-  );
+    }, controller.signal);
 
-  if (sessionEpochRef.current !== epoch) return;
-  await loadSessionDetail(sid);
-  void refreshSessions();
+    if (sessionEpochRef.current !== epoch || controller.signal.aborted) return;
+    await loadSessionDetail(sessionId);
+    void refreshSessions();
+  } finally {
+    if (streamAbortRef.current === controller) {
+      streamAbortRef.current = null;
+      setIsStreaming(false);
+    }
+  }
 }
 
 export function useNativeStream(params: UseNativeStreamParams) {
@@ -489,13 +567,42 @@ export function useNativeStream(params: UseNativeStreamParams) {
       try {
         await executeNativeSend(paramsRef.current, trimmed, files, resolveClientContext);
       } catch (err) {
-        reportError(err);
-      } finally {
-        setIsStreaming(false);
-        streamAbortRef.current = null;
+        if ((err as { name?: string })?.name !== "AbortError") {
+          reportError(err);
+        }
       }
     },
-    [designPreview, readOnly, reportError, resolveClientContext, setError, setIsStreaming, setSteps, streamAbortRef]
+    [designPreview, readOnly, reportError, resolveClientContext, setError, setSteps]
+  );
+
+  const streamResumedTurn = useCallback(
+    async (
+      sessionId: string,
+      runner: (
+        onEvent: (evt: OrrenStreamEvent) => void,
+        signal: AbortSignal
+      ) => Promise<void>
+    ) => {
+      if (designPreview) return;
+      try {
+        await executeNativeResumedStream(paramsRef.current, sessionId, runner);
+      } catch (err) {
+        if ((err as { name?: string })?.name !== "AbortError") {
+          reportError(err);
+        }
+      }
+    },
+    [designPreview, reportError]
+  );
+
+  const attachToRunStream = useCallback(
+    async (sessionId: string, runId: string) => {
+      if (designPreview || !sessionId || !runId) return;
+      await streamResumedTurn(sessionId, (onEvent, signal) =>
+        client.attachRunEventsStream(sessionId, runId, onEvent, signal)
+      );
+    },
+    [client, designPreview, streamResumedTurn]
   );
 
   const steerRun = useCallback(
@@ -563,6 +670,8 @@ export function useNativeStream(params: UseNativeStreamParams) {
   return {
     resolveClientContext,
     sendMessage,
+    streamResumedTurn,
+    attachToRunStream,
     steerRun,
     cancelRun,
     simulateStream,

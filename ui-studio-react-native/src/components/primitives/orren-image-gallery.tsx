@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import {
   ActivityIndicator,
   Image,
@@ -35,26 +35,48 @@ function AuthenticatedImage({
     uri: string;
     headers?: Record<string, string>;
   } | null>(localUri ? { uri: localUri } : null);
+  const retriedRef = useRef(false);
+  const activeRef = useRef(true);
 
   useEffect(() => {
+    activeRef.current = true;
+    retriedRef.current = false;
     if (localUri) {
       setSource({ uri: localUri });
-      return;
+      return () => {
+        activeRef.current = false;
+      };
     }
-    if (!sessionId) return;
-    let active = true;
+    if (!sessionId) {
+      return () => {
+        activeRef.current = false;
+      };
+    }
     client
       .getAuthenticatedImageSource(sessionId, fileId)
       .then((src) => {
-        if (active) setSource(src);
+        if (activeRef.current) setSource(src);
       })
       .catch(() => {
         // ignore
       });
     return () => {
-      active = false;
+      activeRef.current = false;
     };
   }, [client, fileId, localUri, sessionId]);
+
+  const handleImageError = () => {
+    if (retriedRef.current || localUri || !sessionId) return;
+    retriedRef.current = true;
+    client
+      .getAuthenticatedImageSource(sessionId, fileId)
+      .then((freshSrc) => {
+        if (activeRef.current) setSource(freshSrc);
+      })
+      .catch(() => {
+        // ignore
+      });
+  };
 
   if (!source) {
     return (
@@ -73,7 +95,14 @@ function AuthenticatedImage({
     );
   }
 
-  return <Image source={source} style={style} resizeMode={resizeMode} />;
+  return (
+    <Image
+      source={source}
+      style={style}
+      resizeMode={resizeMode}
+      onError={handleImageError}
+    />
+  );
 }
 
 export function OrrenMessageAttachments({
@@ -199,16 +228,20 @@ export function OrrenImageGallery() {
 
   const handleDownload = async () => {
     if (!current.sessionId || !adapters.onDownloadFile) return;
-    const src = await client.getAuthenticatedImageSource(
-      current.sessionId,
-      current.fileId
-    );
-    await adapters.onDownloadFile({
-      fileId: current.fileId,
-      filename: current.filename,
-      url: src.uri,
-      headers: src.headers,
-    });
+    try {
+      const src = await client.getAuthenticatedImageSource(
+        current.sessionId,
+        current.fileId
+      );
+      await adapters.onDownloadFile({
+        fileId: current.fileId,
+        filename: current.filename,
+        url: src.uri,
+        headers: src.headers,
+      });
+    } catch {
+      // Prevent unhandled promise rejection on failed download/PoP signing
+    }
   };
 
   return (

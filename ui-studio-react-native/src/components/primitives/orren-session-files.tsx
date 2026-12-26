@@ -101,17 +101,23 @@ export function OrrenSessionFiles() {
               <View style={{ flexDirection: "row", gap: 10 }}>
                 {adapters.onDownloadFile && activeSessionId && (
                   <Pressable
-                    onPress={async () => {
-                      const src = await client.getAuthenticatedImageSource(
-                        activeSessionId,
-                        item._id
-                      );
-                      await adapters.onDownloadFile?.({
-                        fileId: item._id,
-                        filename: item.filename,
-                        url: src.uri,
-                        headers: src.headers,
-                      });
+                    onPress={() => {
+                      void (async () => {
+                        try {
+                          const src = await client.getAuthenticatedImageSource(
+                            activeSessionId,
+                            item._id
+                          );
+                          await adapters.onDownloadFile?.({
+                            fileId: item._id,
+                            filename: item.filename,
+                            url: src.uri,
+                            headers: src.headers,
+                          });
+                        } catch {
+                          // Prevent unhandled promise rejection on failed download
+                        }
+                      })();
                     }}
                   >
                     <Text style={{ fontSize: 12.5, fontWeight: "600", color: theme.colors.primary }}>

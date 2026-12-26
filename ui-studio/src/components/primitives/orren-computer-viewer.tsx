@@ -70,6 +70,7 @@ function useComputerStream(
   const [frameSrc, setFrameSrc] = useState<string | null>(null);
   const [warning, setWarning] = useState<string | null>(null);
   const wsRef = useRef<WebSocket | null>(null);
+  const protocolModeRef = useRef<"unknown" | "rfb" | "json">("unknown");
   const connectSeqRef = useRef(0);
   const unmountedRef = useRef(false);
 
@@ -83,108 +84,119 @@ function useComputerStream(
     }
   }, [displayNumber]);
 
-  const connectStream = useCallback(async () => {
-    const seq = ++connectSeqRef.current;
+  const connectStream = useCallback(
+    async (ticketMode: "watch" | "control" = "watch") => {
+      const seq = ++connectSeqRef.current;
+      protocolModeRef.current = "unknown";
 
-    if (mode === "preview") {
-      setLiveStatus(persistentComputer.sandboxStatus);
-      setLiveDisplayNumber(displayNumber ?? 10);
-      return;
-    }
-
-    if (wsRef.current) {
-      wsRef.current.close();
-      wsRef.current = null;
-    }
-
-    setConnecting(true);
-    setWarning(null);
-    try {
-      const issued = await createDisplayTicket(agentId);
-      if (unmountedRef.current || connectSeqRef.current !== seq) {
+      if (mode === "preview") {
+        setLiveStatus(persistentComputer.sandboxStatus);
+        setLiveDisplayNumber(displayNumber ?? 10);
         return;
       }
-      if (!issued || !issued.wsUrl) {
-        setConnecting(false);
-        return;
-      }
-      setLiveDisplayNumber(issued.ticket.displayNumber);
-      setLiveStatus(issued.ticket.sandboxStatus);
 
-      const ws = new WebSocket(issued.wsUrl, ["binary"]);
-      ws.binaryType = "arraybuffer";
-      if (unmountedRef.current || connectSeqRef.current !== seq) {
-        ws.close();
-        return;
+      if (wsRef.current) {
+        wsRef.current.close();
+        wsRef.current = null;
       }
-      wsRef.current = ws;
 
-      ws.onopen = () => {
+      setConnecting(true);
+      setWarning(null);
+      try {
+        const issued = await createDisplayTicket(agentId, ticketMode);
+        if (unmountedRef.current || connectSeqRef.current !== seq) {
+          return;
+        }
+        if (!issued || !issued.wsUrl) {
+          setConnecting(false);
+          return;
+        }
+        setLiveDisplayNumber(issued.ticket.displayNumber);
+        setLiveStatus(issued.ticket.sandboxStatus);
+        setInteractive(ticketMode === "control");
+
+        const ws = new WebSocket(issued.wsUrl, ["binary"]);
+        ws.binaryType = "arraybuffer";
         if (unmountedRef.current || connectSeqRef.current !== seq) {
           ws.close();
           return;
         }
-        setConnecting(false);
-        setLiveStatus("running");
-        setWarning(null);
-      };
-      ws.onmessage = (ev) => {
-        if (unmountedRef.current || connectSeqRef.current !== seq) return;
-        if (typeof ev.data !== "string") {
+        wsRef.current = ws;
+
+        ws.onopen = () => {
+          if (unmountedRef.current || connectSeqRef.current !== seq) {
+            ws.close();
+            return;
+          }
+          setConnecting(false);
           setLiveStatus("running");
           setWarning(null);
-          return;
-        }
-        try {
-          const msg = JSON.parse(ev.data) as StreamMessage;
-          if (msg.type === "frame" && typeof msg.data === "string" && msg.data.length > 0) {
-            const safeMime = sanitizeFrameMimeType(msg.mimeType);
-            if (safeMime && SAFE_BASE64_RE.test(msg.data)) {
-              setFrameSrc(`data:${safeMime};base64,${msg.data}`);
-              setLiveStatus("running");
-              setWarning(null);
-            }
-          } else if (msg.type === "status") {
-            if (msg.sandboxStatus) setLiveStatus(msg.sandboxStatus);
-            if (typeof msg.displayNumber === "number") {
-              setLiveDisplayNumber(msg.displayNumber);
-            }
-          } else if (msg.type === "interactive_state") {
-            setInteractive(Boolean(msg.interactive));
-          } else if (msg.type === "warning" && msg.message) {
-            setWarning(msg.message);
+        };
+        ws.onmessage = (ev) => {
+          if (unmountedRef.current || connectSeqRef.current !== seq) return;
+          if (typeof ev.data !== "string") {
+            protocolModeRef.current = "rfb";
+            setLiveStatus("running");
+            setWarning(null);
+            return;
           }
-        } catch {
-          // Ignore non-JSON VNC control messages
-        }
-      };
-      ws.onerror = () => {
+          try {
+            const msg = JSON.parse(ev.data) as StreamMessage;
+            protocolModeRef.current = "json";
+            if (
+              msg.type === "frame" &&
+              typeof msg.data === "string" &&
+              msg.data.length > 0
+            ) {
+              const safeMime = sanitizeFrameMimeType(msg.mimeType);
+              if (safeMime && SAFE_BASE64_RE.test(msg.data)) {
+                setFrameSrc(`data:${safeMime};base64,${msg.data}`);
+                setLiveStatus("running");
+                setWarning(null);
+              }
+            } else if (msg.type === "status") {
+              if (msg.sandboxStatus) setLiveStatus(msg.sandboxStatus);
+              if (typeof msg.displayNumber === "number") {
+                setLiveDisplayNumber(msg.displayNumber);
+              }
+            } else if (msg.type === "interactive_state") {
+              setInteractive(Boolean(msg.interactive));
+            } else if (msg.type === "warning" && msg.message) {
+              setWarning(msg.message);
+            }
+          } catch {
+            // Ignore non-JSON VNC control messages
+          }
+        };
+        ws.onerror = () => {
+          if (unmountedRef.current || connectSeqRef.current !== seq) return;
+          setConnecting(false);
+          setWarning("Display stream connection interrupted.");
+        };
+        ws.onclose = () => {
+          if (unmountedRef.current || connectSeqRef.current !== seq) return;
+          setConnecting(false);
+        };
+      } catch (err) {
         if (unmountedRef.current || connectSeqRef.current !== seq) return;
         setConnecting(false);
-        setWarning("Display stream connection interrupted.");
-      };
-      ws.onclose = () => {
-        if (unmountedRef.current || connectSeqRef.current !== seq) return;
-        setConnecting(false);
-      };
-    } catch (err) {
-      if (unmountedRef.current || connectSeqRef.current !== seq) return;
-      setConnecting(false);
-      setWarning(
-        err instanceof Error ? err.message : "Failed to connect to display."
-      );
-    }
-  }, [
-    agentId,
-    createDisplayTicket,
-    displayNumber,
-    mode,
-    persistentComputer.sandboxStatus,
-  ]);
+        setWarning(
+          err instanceof Error ? err.message : "Failed to connect to display."
+        );
+      }
+    },
+    [
+      agentId,
+      createDisplayTicket,
+      displayNumber,
+      mode,
+      persistentComputer.sandboxStatus,
+    ]
+  );
 
   useEffect(() => {
     unmountedRef.current = false;
-    void connectStream();
+    void connectStream("watch");
     return () => {
       unmountedRef.current = true;
       connectSeqRef.current += 1;
@@ -198,16 +210,23 @@ function useComputerStream(
   const toggleInteractive = () => {
     if (readOnly) return;
     const next = !interactive;
-    setInteractive(next);
-    if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
-      wsRef.current.send(
-        JSON.stringify({ type: "set_interactive", enabled: next })
-      );
+    if (protocolModeRef.current === "json") {
+      setInteractive(next);
+      if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
+        wsRef.current.send(
+          JSON.stringify({ type: "set_interactive", enabled: next })
+        );
+      }
+      return;
     }
+    // Raw binary RFB/VNC sockets require reconnecting with a fresh watch/control ticket
+    // rather than sending JSON text frames over the binary RFB protocol stream.
+    void connectStream(next ? "control" : "watch");
   };
 
   const sendInput = (event: Record<string, unknown>) => {
     if (!interactive || readOnly) return;
+    if (protocolModeRef.current !== "json") return;
     if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
       wsRef.current.send(JSON.stringify({ type: "input", event }));
     }

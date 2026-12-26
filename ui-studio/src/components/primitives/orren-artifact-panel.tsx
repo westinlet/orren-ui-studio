@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useRef, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import { AlertTriangle, Loader2 } from "lucide-react";
 import { cn } from "../../lib/utils";
 import { OrrenDocumentEditor } from "./orren-document-editor";
@@ -100,6 +100,7 @@ function ArtifactPanelBody({
   doc,
   comments,
   imageObjectUrl,
+  resolveArtifactImageUrl,
   showComments,
   hasSendToAgent,
   onOpenComments,
@@ -110,6 +111,7 @@ function ArtifactPanelBody({
   doc: ReturnType<typeof useArtifactPanelDocument>;
   comments: ReturnType<typeof useArtifactPanelComments>;
   imageObjectUrl: string | null;
+  resolveArtifactImageUrl: (artifactId: string) => string;
   showComments: boolean;
   hasSendToAgent: boolean;
   onOpenComments: () => void;
@@ -126,6 +128,7 @@ function ArtifactPanelBody({
             canComment={doc.canComment}
             comments={artifact.comments}
             activeCommentId={comments.activeCommentId}
+            resolveArtifactImageUrl={resolveArtifactImageUrl}
             onChange={doc.handleMarkdownChange}
             onSelectComment={(cid) => comments.navigateComment(cid)}
             onRequestAddComment={(anchor) => {
@@ -244,6 +247,11 @@ export function OrrenArtifactPanel({
     loadArtifact: doc.loadArtifact,
     onSendCommentsToAgent,
   });
+
+  const resolveArtifactImageUrl = useCallback(
+    (id: string) => client.getArtifactImageUrl(id),
+    [client]
+  );
 
   if (doc.loading && !doc.artifact) {
     return (
@@ -366,6 +374,7 @@ export function OrrenArtifactPanel({
         doc={doc}
         comments={comments}
         imageObjectUrl={imageObjectUrl}
+        resolveArtifactImageUrl={resolveArtifactImageUrl}
         showComments={showComments}
         hasSendToAgent={Boolean(onSendCommentsToAgent)}
         onOpenComments={() => setShowComments(true)}

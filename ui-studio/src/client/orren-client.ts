@@ -1,6 +1,7 @@
 import {
   ORREN_LIMIT_ERROR_CODES,
   decodeJwtExpiryMs,
+  deriveTrustedOrigins,
   flushSseJsonBuffer,
   mapLimitCodeToStatus,
   parseSseJsonChunk,
@@ -311,9 +312,24 @@ export class OrrenRestClient {
   private cachedToken: string | null = null;
   private cachedTokenExpiresAt = 0;
   private inflightTokenPromise: Promise<string | null> | null = null;
+  private authEpoch = 0;
 
   constructor(opts: OrrenRestClientOptions) {
     this.opts = opts;
+  }
+
+  getTrustedOrigins(): string[] {
+    const browserOrigin =
+      typeof window !== "undefined" && window.location?.origin
+        ? window.location.origin
+        : null;
+    return deriveTrustedOrigins(
+      [
+        this.opts.gatewayUrl || "https://gateway.orren.so",
+        this.opts.proxyUrl,
+      ],
+      browserOrigin
+    );
   }
 
   updateOptions(opts: OrrenRestClientOptions) {
@@ -321,9 +337,13 @@ export class OrrenRestClient {
       opts.authToken !== this.opts.authToken ||
       opts.publicEmbedId !== this.opts.publicEmbedId ||
       opts.proxyUrl !== this.opts.proxyUrl ||
-      opts.gatewayUrl !== this.opts.gatewayUrl;
+      opts.gatewayUrl !== this.opts.gatewayUrl ||
+      opts.organizationId !== this.opts.organizationId ||
+      opts.userId !== this.opts.userId ||
+      opts.getClientToken !== this.opts.getClientToken;
     this.opts = opts;
     if (authChanged) {
+      this.authEpoch += 1;
       this.cachedToken = null;
       this.cachedTokenExpiresAt = 0;
       this.inflightTokenPromise = null;
@@ -358,12 +378,20 @@ export class OrrenRestClient {
       return this.inflightTokenPromise;
     }
 
+    const epoch = this.authEpoch;
+    const getClientTokenFn = this.opts.getClientToken;
+    const publicEmbedId = this.opts.publicEmbedId;
+    const gatewayUrl = this.opts.gatewayUrl;
+
     const work = (async (): Promise<string | null> => {
       const fetchNow = Date.now();
-      if (this.opts.getClientToken) {
-        const res = await this.opts.getClientToken();
+      if (getClientTokenFn) {
+        const res = await getClientTokenFn();
         const tok = typeof res === "string" ? res.trim() : res.token?.trim();
         if (!tok) return null;
+        if (this.authEpoch !== epoch) {
+          return this.resolveBearerToken(forceRefresh);
+        }
         const jwtExpMs = decodeJwtExpiryMs(tok);
         const fallbackExpMs =
           typeof res === "string"
@@ -375,14 +403,14 @@ export class OrrenRestClient {
         return tok;
       }
 
-      if (this.opts.publicEmbedId) {
-        const gw = (this.opts.gatewayUrl || "https://gateway.orren.so").replace(
+      if (publicEmbedId) {
+        const gw = (gatewayUrl || "https://gateway.orren.so").replace(
           /\/+$/,
           ""
         );
-        const visitorId = getOrCreateVisitorId(this.opts.publicEmbedId);
+        const visitorId = getOrCreateVisitorId(publicEmbedId);
         const response = await fetch(
-          `${gw}/v1/embed/public/${encodeURIComponent(this.opts.publicEmbedId)}/token`,
+          `${gw}/v1/embed/public/${encodeURIComponent(publicEmbedId)}/token`,
           {
             method: "POST",
             headers: { "Content-Type": "application/json" },
@@ -394,6 +422,9 @@ export class OrrenRestClient {
           throw new Error(
             data.error || `Failed to obtain public widget token (${response.status}).`
           );
+        }
+        if (this.authEpoch !== epoch) {
+          return this.resolveBearerToken(forceRefresh);
         }
         const jwtExpMs = decodeJwtExpiryMs(data.token);
         const fallbackExpMs =
@@ -1438,24 +1469,43 @@ export class OrrenRestClient {
     );
   }
 
+  private toAbsoluteWsUrl(httpBase: string): string {
+    const trimmed = httpBase.trim();
+    const resolved = /^https?:\/\//i.test(trimmed)
+      ? trimmed
+      : typeof window !== "undefined" && window.location?.origin
+        ? new URL(trimmed || "/", window.location.origin)
+            .toString()
+            .replace(/\/+$/, "")
+        : trimmed;
+    return resolved
+      .replace(/^https:\/\//i, "wss://")
+      .replace(/^http:\/\//i, "ws://");
+  }
+
   getDisplayStreamWsUrl(
     ticket: string,
     mode: "watch" | "control" = "watch"
   ): string {
-    const base = this.getBaseUrl();
-    const wsBase = base
-      .replace(/^https:\/\//i, "wss://")
-      .replace(/^http:\/\//i, "ws://");
+    const wsBase = this.toAbsoluteWsUrl(this.getBaseUrl());
     return `${wsBase}/persistent/computer/vnc?ticket=${encodeURIComponent(ticket)}&mode=${encodeURIComponent(mode)}`;
   }
 
   getVncWsUrlFromPath(wsPath: string): string {
+    if (/^wss?:\/\//i.test(wsPath)) {
+      return wsPath;
+    }
     const base = this.getBaseUrl();
-    const origin = base.replace(/\/v1$/i, "");
-    const wsOrigin = origin
-      .replace(/^https:\/\//i, "wss://")
-      .replace(/^http:\/\//i, "ws://");
     const normalizedPath = wsPath.startsWith("/") ? wsPath : `/${wsPath}`;
+    if (this.opts.proxyUrl) {
+      const wsBase = this.toAbsoluteWsUrl(base);
+      const proxyPath = normalizedPath.startsWith("/v1/")
+        ? normalizedPath.slice(3)
+        : normalizedPath;
+      return `${wsBase}${proxyPath}`;
+    }
+    const origin = base.replace(/\/v1$/i, "");
+    const wsOrigin = this.toAbsoluteWsUrl(origin);
     return `${wsOrigin}${normalizedPath}`;
   }
 
@@ -2069,6 +2119,12 @@ export class OrrenRestClient {
         }),
       }
     ).catch(() => {});
+  }
+
+  getArtifactImageUrl(artifactId: string, preview = false): string {
+    return `${this.getBaseUrl()}/artifacts/${encodeURIComponent(artifactId)}/image${this.artifactUserQuery({
+      preview: preview ? "1" : undefined,
+    })}`;
   }
 
   async downloadArtifactImageBlob(

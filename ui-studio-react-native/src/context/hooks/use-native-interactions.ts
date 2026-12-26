@@ -1,5 +1,8 @@
 import { useCallback, useState } from "react";
-import type { OrrenNativeClient } from "../../client/orren-native-client";
+import type {
+  OrrenNativeClient,
+  OrrenStreamEvent,
+} from "../../client/orren-native-client";
 import type {
   OrrenFeedbackRating,
   OrrenToolApprovalDecision,
@@ -16,6 +19,13 @@ export interface UseNativeInteractionsParams {
   designPreview: boolean;
   setPendingApprovals: React.Dispatch<React.SetStateAction<OrrenToolApprovalRecord[]>>;
   setPendingQuestions: React.Dispatch<React.SetStateAction<OrrenUserQuestionRecord[]>>;
+  streamResumedTurn?: (
+    sessionId: string,
+    runner: (
+      onEvent: (evt: OrrenStreamEvent) => void,
+      signal: AbortSignal
+    ) => Promise<void>
+  ) => Promise<void>;
   loadSessionDetail?: (sessionId: string) => Promise<void>;
   reportError: (err: unknown) => void;
 }
@@ -26,6 +36,7 @@ export function useNativeInteractions({
   designPreview,
   setPendingApprovals,
   setPendingQuestions,
+  streamResumedTurn,
   loadSessionDetail,
   reportError,
 }: UseNativeInteractionsParams) {
@@ -40,17 +51,29 @@ export function useNativeInteractions({
     ) => {
       if (!activeSessionId) return;
       try {
+        setPendingApprovals((prev) =>
+          prev.filter(
+            (a) => a._id !== approvalId && a.approvalId !== approvalId
+          )
+        );
+        if (streamResumedTurn && !designPreview) {
+          await streamResumedTurn(activeSessionId, (onEvent, signal) =>
+            client.resolveToolApprovalStream(
+              activeSessionId,
+              approvalId,
+              { decision, scope },
+              onEvent,
+              signal
+            )
+          );
+          return;
+        }
         await client.resolveToolApproval(
           activeSessionId,
           approvalId,
           decision,
           scope
         );
-        setPendingApprovals((prev) =>
-          prev.filter(
-            (a) => a._id !== approvalId && a.approvalId !== approvalId
-          )
-        );
         if (loadSessionDetail) {
           await loadSessionDetail(activeSessionId);
         }
@@ -58,19 +81,60 @@ export function useNativeInteractions({
         reportError(err);
       }
     },
-    [activeSessionId, client, loadSessionDetail, reportError, setPendingApprovals]
+    [
+      activeSessionId,
+      client,
+      designPreview,
+      loadSessionDetail,
+      reportError,
+      setPendingApprovals,
+      streamResumedTurn,
+    ]
   );
 
   const answerUserQuestion = useCallback(
-    async (questionId: string, answers: OrrenUserQuestionAnswerItem[]) => {
+    async (
+      questionId: string,
+      answers: OrrenUserQuestionAnswerItem[],
+      options?: {
+        action?: "answer" | "dismiss";
+        feedback?: {
+          rating: OrrenFeedbackRating;
+          comment?: string;
+          category?: string;
+        };
+      }
+    ) => {
       if (!activeSessionId) return;
       try {
-        await client.answerUserQuestion(activeSessionId, questionId, answers);
         setPendingQuestions((prev) =>
           prev.filter(
             (q) => q._id !== questionId && q.questionId !== questionId
           )
         );
+        if (streamResumedTurn && !designPreview) {
+          await streamResumedTurn(activeSessionId, (onEvent, signal) =>
+            client.resolveUserQuestionStream(
+              activeSessionId,
+              questionId,
+              {
+                action: options?.action ?? "answer",
+                ...(options?.feedback
+                  ? { feedback: options.feedback }
+                  : { answers }),
+              },
+              onEvent,
+              signal
+            )
+          );
+          return;
+        }
+        await client.answerUserQuestion(
+          activeSessionId,
+          questionId,
+          answers,
+          options
+        );
         if (loadSessionDetail) {
           await loadSessionDetail(activeSessionId);
         }
@@ -78,7 +142,15 @@ export function useNativeInteractions({
         reportError(err);
       }
     },
-    [activeSessionId, client, loadSessionDetail, reportError, setPendingQuestions]
+    [
+      activeSessionId,
+      client,
+      designPreview,
+      loadSessionDetail,
+      reportError,
+      setPendingQuestions,
+      streamResumedTurn,
+    ]
   );
 
   const submitFeedback = useCallback(

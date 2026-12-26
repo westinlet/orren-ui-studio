@@ -14,6 +14,7 @@ export interface UseNativeQueueParams {
   setQueue: React.Dispatch<React.SetStateAction<OrrenMessageQueueState>>;
   setEditingQueuedItem: React.Dispatch<React.SetStateAction<OrrenQueuedMessage | null>>;
   sendMessage: (content: string, files?: OrrenPickedFile[]) => Promise<void>;
+  attachToRunStream?: (sessionId: string, runId: string) => Promise<void>;
   resolveClientContext: () => Promise<OrrenCustomContext | undefined>;
   reportError: (err: unknown) => void;
 }
@@ -25,6 +26,7 @@ export function useNativeQueue({
   setQueue,
   setEditingQueuedItem,
   sendMessage,
+  attachToRunStream,
   resolveClientContext,
   reportError,
 }: UseNativeQueueParams) {
@@ -54,11 +56,15 @@ export function useNativeQueue({
           }
         );
         setQueue(res.queue);
+        const dispatchedRunId = res.dispatchedRunId || res.runId;
+        if (dispatchedRunId && attachToRunStream) {
+          void attachToRunStream(activeSessionId, dispatchedRunId);
+        }
       } catch (err) {
         reportError(err);
       }
     },
-    [activeSessionId, client, reportError, resolveClientContext, sendMessage, setQueue]
+    [activeSessionId, attachToRunStream, client, reportError, resolveClientContext, sendMessage, setQueue]
   );
 
   const saveEditedQueuedMessage = useCallback(
@@ -120,10 +126,14 @@ export function useNativeQueue({
     try {
       const res = await client.setQueuePaused(activeSessionId, !queue.paused);
       setQueue(res.queue);
+      const dispatchedRunId = res.dispatchedRunId || res.runId;
+      if (dispatchedRunId && attachToRunStream) {
+        void attachToRunStream(activeSessionId, dispatchedRunId);
+      }
     } catch (err) {
       reportError(err);
     }
-  }, [activeSessionId, client, queue.paused, reportError, setQueue]);
+  }, [activeSessionId, attachToRunStream, client, queue.paused, reportError, setQueue]);
 
   const clearQueue = useCallback(async () => {
     if (!activeSessionId) return;
@@ -141,11 +151,15 @@ export function useNativeQueue({
       try {
         const res = await client.sendQueuedMessageNow(activeSessionId, itemId);
         setQueue(res.queue);
+        const dispatchedRunId = res.dispatchedRunId || res.runId;
+        if (dispatchedRunId && attachToRunStream) {
+          void attachToRunStream(activeSessionId, dispatchedRunId);
+        }
       } catch (err) {
         reportError(err);
       }
     },
-    [activeSessionId, client, reportError, setQueue]
+    [activeSessionId, attachToRunStream, client, reportError, setQueue]
   );
 
   return {

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { OrrenNativeClient } from "../../client/orren-native-client";
 import type {
   OrrenAgentInfo,
@@ -67,11 +67,28 @@ function useSessionLifecycleActions(
     async (sessionId: string) => {
       sessionEpochRef.current += 1;
       streamAbortRef.current?.abort();
+      streamAbortRef.current = null;
       setActiveSessionId(sessionId);
+      setSteps([]);
+      setPendingApprovals([]);
+      setPendingQuestions([]);
+      setQueue({ paused: false, pauseReason: null, items: [] });
+      setEditingQueuedItem(null);
       setError(null);
       await loadSessionDetail(sessionId);
     },
-    [loadSessionDetail, sessionEpochRef, setActiveSessionId, setError, streamAbortRef]
+    [
+      loadSessionDetail,
+      sessionEpochRef,
+      setActiveSessionId,
+      setEditingQueuedItem,
+      setError,
+      setPendingApprovals,
+      setPendingQuestions,
+      setQueue,
+      setSteps,
+      streamAbortRef,
+    ]
   );
 
   const startNewSession = useCallback(async () => {
@@ -197,6 +214,11 @@ export function useNativeSessions(params: UseNativeSessionsParams) {
     OrrenPersistentAgentSummary[]
   >([]);
 
+  const reportErrorRef = useRef(reportError);
+  reportErrorRef.current = reportError;
+  const onSessionChangeRef = useRef(onSessionChange);
+  onSessionChangeRef.current = onSessionChange;
+
   const refreshSessions = useCallback(async () => {
     if (designPreview) return;
     setIsLoadingSessions(true);
@@ -208,11 +230,11 @@ export function useNativeSessions(params: UseNativeSessionsParams) {
       });
       setSessions(list);
     } catch (err) {
-      reportError(err);
+      reportErrorRef.current(err);
     } finally {
       setIsLoadingSessions(false);
     }
-  }, [archiveFilter, client, designPreview, reportError, selectedAgentId, sessionSearch]);
+  }, [archiveFilter, client, designPreview, selectedAgentId, sessionSearch]);
 
   useEffect(() => {
     if (designPreview || !client.getApiBaseUrl()) return;
@@ -250,10 +272,10 @@ export function useNativeSessions(params: UseNativeSessionsParams) {
             : [data.session, ...prev]
         );
         if (data.session.agentId) setSelectedAgentId(data.session.agentId);
-        onSessionChange?.(data.session);
+        onSessionChangeRef.current?.(data.session);
       } catch (err) {
         if (sessionEpochRef.current !== epoch) return;
-        reportError(err);
+        reportErrorRef.current(err);
       } finally {
         if (sessionEpochRef.current === epoch) {
           setIsLoadingSteps(false);
@@ -263,8 +285,6 @@ export function useNativeSessions(params: UseNativeSessionsParams) {
     [
       client,
       designPreview,
-      onSessionChange,
-      reportError,
       sessionEpochRef,
       setPendingApprovals,
       setPendingQuestions,
@@ -279,9 +299,9 @@ export function useNativeSessions(params: UseNativeSessionsParams) {
     try {
       setPersistentAgents(await client.listPersistentAgents());
     } catch (err) {
-      reportError(err);
+      reportErrorRef.current(err);
     }
-  }, [client, designPreview, reportError]);
+  }, [client, designPreview]);
 
   const lifecycle = useSessionLifecycleActions(
     params,

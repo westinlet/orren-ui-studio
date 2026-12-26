@@ -85,16 +85,26 @@ export function useNativeConfigAndLimits({
     [config.theme, systemColorScheme]
   );
 
-  const emitLimitEvent = useCallback(
-    (info: OrrenLimitEventInfo) => {
-      setLimitError(info);
-      onLimitReached?.(info);
-      if (info.code === "end_user_quota_exceeded") onQuotaExceeded?.(info);
-      else if (info.code === "end_user_rate_limited") onRateLimited?.(info);
-      else if (info.code === "end_user_disabled") onUserDisabled?.(info);
-    },
-    [onLimitReached, onQuotaExceeded, onRateLimited, onUserDisabled]
-  );
+  const onErrorRef = useRef(onError);
+  onErrorRef.current = onError;
+  const onLimitReachedRef = useRef(onLimitReached);
+  onLimitReachedRef.current = onLimitReached;
+  const onQuotaExceededRef = useRef(onQuotaExceeded);
+  onQuotaExceededRef.current = onQuotaExceeded;
+  const onRateLimitedRef = useRef(onRateLimited);
+  onRateLimitedRef.current = onRateLimited;
+  const onUserDisabledRef = useRef(onUserDisabled);
+  onUserDisabledRef.current = onUserDisabled;
+  const selectedAgentIdRef = useRef(selectedAgentId);
+  selectedAgentIdRef.current = selectedAgentId;
+
+  const emitLimitEvent = useCallback((info: OrrenLimitEventInfo) => {
+    setLimitError(info);
+    onLimitReachedRef.current?.(info);
+    if (info.code === "end_user_quota_exceeded") onQuotaExceededRef.current?.(info);
+    else if (info.code === "end_user_rate_limited") onRateLimitedRef.current?.(info);
+    else if (info.code === "end_user_disabled") onUserDisabledRef.current?.(info);
+  }, []);
 
   const refreshEndUserStatus = useCallback(async () => {
     if (designPreview) return null;
@@ -137,15 +147,19 @@ export function useNativeConfigAndLimits({
       const normalized =
         err instanceof Error ? err : new Error(String(err || "Unknown error"));
       setError(normalized.message);
-      onError?.(normalized);
+      onErrorRef.current?.(normalized);
     },
-    [emitLimitEvent, onError, refreshEndUserStatus, setError]
+    [emitLimitEvent, refreshEndUserStatus, setError]
   );
+
+  const reportErrorRef = useRef(reportError);
+  reportErrorRef.current = reportError;
+  const embedId = client.getEmbedId();
+  const apiBaseUrl = client.getApiBaseUrl();
 
   useEffect(() => {
     if (designPreview) return;
-    const embedId = client.getEmbedId();
-    if (!embedId || !client.getApiBaseUrl()) return;
+    if (!embedId || !apiBaseUrl) return;
     let cancelled = false;
     setIsLoadingConfig(true);
     client
@@ -154,12 +168,12 @@ export function useNativeConfigAndLimits({
         if (cancelled || !res) return;
         setRemoteConfig(res.config);
         if (res.allowedAgents?.length) setAgents(res.allowedAgents);
-        if (!selectedAgentId && res.defaultAgentId) {
+        if (!selectedAgentIdRef.current && res.defaultAgentId) {
           setSelectedAgentId(res.defaultAgentId);
         }
       })
       .catch((err) => {
-        if (!cancelled) reportError(err);
+        if (!cancelled) reportErrorRef.current(err);
       })
       .finally(() => {
         if (!cancelled) setIsLoadingConfig(false);
@@ -167,7 +181,7 @@ export function useNativeConfigAndLimits({
     return () => {
       cancelled = true;
     };
-  }, [client, designPreview, reportError, selectedAgentId, setAgents, setSelectedAgentId]);
+  }, [apiBaseUrl, client, designPreview, embedId, setAgents, setSelectedAgentId]);
 
   const hardLockoutInfo: OrrenLimitEventInfo | null =
     endUserStatus?.blockReadAccess && endUserStatus.code
