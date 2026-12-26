@@ -1,3 +1,9 @@
+// Auth identity fingerprinting for provider isolation
+export {
+  deriveAuthIdentityKey,
+  type OrrenAuthIdentityParams,
+} from "./auth-identity";
+
 // URL safety & MCP connect validation
 export {
   deriveTrustedOrigins,

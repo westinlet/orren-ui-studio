@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       dry_run:
-        description: "Run verification and npm publish --dry-run without publishing"
+        description: "Run verification and pnpm publish --dry-run without publishing"
         required: false
         default: false
         type: boolean
@@ -16,31 +16,34 @@ permissions:
   contents: write
   id-token: write
 
+env:
+  PNPM_VERSION: "12.14.0"
+  NODE_VERSION: "24"
+
 jobs:
   publish:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
-      - uses: pnpm/action-setup@v4
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
         with:
-          version: 12
+          version: ${{ env.PNPM_VERSION }}
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
-          node-version: 22
+          node-version: ${{ env.NODE_VERSION }}
           cache: pnpm
-
-      - name: Ensure npm >= 11.5.1 for OIDC Trusted Publishing
-        run: npm install -g npm@latest
+          registry-url: "https://registry.npmjs.org"
 
       - name: Verify tag matches package versions
         if: startsWith(github.ref, 'refs/tags/v')
         run: |
           TAG_VERSION="${GITHUB_REF_NAME#v}"
+          CORE_VERSION="$(node -p "require('./core/package.json').version")"
           WEB_VERSION="$(node -p "require('./ui-studio/package.json').version")"
           RN_VERSION="$(node -p "require('./ui-studio-react-native/package.json').version")"
-          echo "Tag: $TAG_VERSION | web: $WEB_VERSION | rn: $RN_VERSION"
+          echo "Tag: $TAG_VERSION | core: $CORE_VERSION | web: $WEB_VERSION | rn: $RN_VERSION"
           if [ "$TAG_VERSION" != "$WEB_VERSION" ] || [ "$TAG_VERSION" != "$RN_VERSION" ]; then
             echo "Error: git tag v$TAG_VERSION does not match package versions ($WEB_VERSION / $RN_VERSION)" >&2
             exit 1
@@ -60,19 +63,22 @@ jobs:
         run: pnpm run check:exports
 
       - name: Publish packages to npm (OIDC Trusted Publishing)
+        env:
+          DRY_RUN: ${{ inputs.dry_run }}
         run: |
-          PUBLISH_FLAGS="--access public --provenance"
-          if [ "${{ inputs.dry_run }}" = "true" ]; then
-            PUBLISH_FLAGS="$PUBLISH_FLAGS --dry-run"
+          set -euo pipefail
+          PUBLISH_FLAGS=(--access public --provenance --no-git-checks)
+          if [ "${DRY_RUN:-false}" = "true" ]; then
+            PUBLISH_FLAGS+=(--dry-run)
           fi
 
-          for dir in ui-studio ui-studio-react-native; do
+          for dir in core ui-studio ui-studio-react-native; do
             PKG_NAME="$(node -p "require('./$dir/package.json').name")"
             PKG_VER="$(node -p "require('./$dir/package.json').version")"
-            if [ "${{ inputs.dry_run }}" != "true" ] && npm view "${PKG_NAME}@${PKG_VER}" version >/dev/null 2>&1; then
+            if [ "${DRY_RUN:-false}" != "true" ] && npm view "${PKG_NAME}@${PKG_VER}" version >/dev/null 2>&1; then
               echo "Skipping ${PKG_NAME}@${PKG_VER} (already published on npm)."
             else
-              (cd "$dir" && npm publish $PUBLISH_FLAGS)
+              (cd "$dir" && pnpm publish "${PUBLISH_FLAGS[@]}")
             fi
           done
 

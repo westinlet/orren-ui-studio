@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { deriveAuthIdentityKey } from "@westinlet/orren-core";
 import type { OrrenRestClient } from "../../client/orren-client";
 import {
   ORREN_SAMPLE_PERSISTENT_PAYLOAD,
@@ -14,7 +15,12 @@ export interface UsePersistentWorkspaceParams {
   persistentMode: boolean;
   hasLiveCredentials: boolean;
   authToken?: string;
+  userId?: string;
+  publicEmbedId?: string;
+  proxyUrl?: string;
+  gatewayUrl?: string;
   organizationId?: string;
+  authIdentityKey?: string;
   livePersistentPayload?: OrrenPersistentListPayload | null;
   persistentPayloadRef: React.MutableRefObject<OrrenPersistentListPayload | null>;
   clientRef: React.MutableRefObject<OrrenRestClient | null>;
@@ -432,7 +438,12 @@ export function usePersistentWorkspace(params: UsePersistentWorkspaceParams) {
     persistentMode,
     hasLiveCredentials,
     authToken,
+    userId,
+    publicEmbedId,
+    proxyUrl,
+    gatewayUrl,
     organizationId,
+    authIdentityKey: providedAuthIdentityKey,
     livePersistentPayload,
     persistentPayloadRef,
     clientRef,
@@ -440,6 +451,22 @@ export function usePersistentWorkspace(params: UsePersistentWorkspaceParams) {
     effectiveSelectedAgentId,
     setError,
   } = params;
+
+  const computedAuthIdentityKey = useMemo(
+    () =>
+      deriveAuthIdentityKey({
+        authToken,
+        userId,
+        organizationId,
+        publicEmbedId,
+        proxyUrl,
+        gatewayUrl,
+      }),
+    [authToken, userId, organizationId, publicEmbedId, proxyUrl, gatewayUrl]
+  );
+  const authIdentityKey = providedAuthIdentityKey ?? computedAuthIdentityKey;
+  const activeIdentityRef = useRef(authIdentityKey);
+  activeIdentityRef.current = authIdentityKey;
 
   const [fetchedPersistentPayload, setFetchedPersistentPayload] =
     useState<OrrenPersistentListPayload | null>(null);
@@ -469,19 +496,28 @@ export function usePersistentWorkspace(params: UsePersistentWorkspaceParams) {
     if (mode === "preview" || !hasLiveCredentials) return;
     const client = clientRef.current;
     if (!client) return;
+    const identityAtStart = activeIdentityRef.current;
     setPersistentLoading(true);
     try {
-      setFetchedPersistentPayload(await client.listPersistentAgents());
+      const next = await client.listPersistentAgents();
+      if (activeIdentityRef.current !== identityAtStart) return;
+      setFetchedPersistentPayload(next);
     } catch (err) {
-      setError(
-        err instanceof Error ? err.message : "Failed to load persistent agents."
-      );
+      if (activeIdentityRef.current === identityAtStart) {
+        setError(
+          err instanceof Error ? err.message : "Failed to load persistent agents."
+        );
+      }
     } finally {
-      setPersistentLoading(false);
+      if (activeIdentityRef.current === identityAtStart) {
+        setPersistentLoading(false);
+      }
     }
   }, [clientRef, hasLiveCredentials, mode, setError]);
 
   useEffect(() => {
+    setFetchedPersistentPayload(null);
+    setComputerViewerOpen(false);
     if (
       !persistentMode ||
       mode === "preview" ||
@@ -492,11 +528,10 @@ export function usePersistentWorkspace(params: UsePersistentWorkspaceParams) {
     }
     void refreshPersistentAgents();
   }, [
-    authToken,
+    authIdentityKey,
     hasLiveCredentials,
     livePersistentPayload,
     mode,
-    organizationId,
     persistentMode,
     refreshPersistentAgents,
   ]);

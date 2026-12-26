@@ -1,6 +1,6 @@
 import type React from "react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { decodeJwtPayload } from "@westinlet/orren-core";
+import { deriveAuthIdentityKey } from "@westinlet/orren-core";
 import { OrrenRestClient } from "../../client/orren-client";
 import { themeToCssVariables } from "../../lib/utils";
 import {
@@ -66,26 +66,6 @@ export function mergeOrrenConfig(
   };
 }
 
-function deriveAuthIdentityKey(authToken?: string): string {
-  if (!authToken) return "none";
-  const payload = decodeJwtPayload(authToken);
-  if (!payload) return "opaque";
-  const sub = typeof payload.sub === "string" ? payload.sub : "";
-  const orgId =
-    typeof payload.orgId === "string"
-      ? payload.orgId
-      : typeof payload.organizationId === "string"
-        ? payload.organizationId
-        : "";
-  const embedId =
-    typeof payload.embedId === "string"
-      ? payload.embedId
-      : typeof payload.publicEmbedId === "string"
-        ? payload.publicEmbedId
-        : "";
-  return `jwt:${sub}:${orgId}:${embedId}`;
-}
-
 function useEndUserLimitState(
   props: Pick<
     OrrenProviderProps,
@@ -99,7 +79,8 @@ function useEndUserLimitState(
     | "onRateLimited"
     | "onUserDisabled"
   >,
-  clientRef: React.MutableRefObject<OrrenRestClient | null>
+  clientRef: React.MutableRefObject<OrrenRestClient | null>,
+  authIdentityKey: string
 ) {
   const {
     mode = "live",
@@ -116,6 +97,8 @@ function useEndUserLimitState(
     null
   );
   const [limitError, setLimitError] = useState<OrrenLimitEventInfo | null>(null);
+  const activeIdentityRef = useRef(authIdentityKey);
+  activeIdentityRef.current = authIdentityKey;
 
   const onLimitReachedRef = useRef(onLimitReached);
   onLimitReachedRef.current = onLimitReached;
@@ -136,8 +119,10 @@ function useEndUserLimitState(
 
   const refreshEndUserStatus = useCallback(async (): Promise<OrrenEndUserStatus | null> => {
     if (mode !== "live" || !clientRef.current) return null;
+    const identityAtStart = activeIdentityRef.current;
     try {
       const next = await clientRef.current.getEndUserStatus();
+      if (activeIdentityRef.current !== identityAtStart) return null;
       setEndUserStatus(next);
       if (!next.allowed && next.code) {
         emitLimitEvent({
@@ -162,12 +147,10 @@ function useEndUserLimitState(
   }, [clientRef, emitLimitEvent, mode]);
 
   const hasGetClientToken = Boolean(getClientToken);
-  const authIdentityKey = useMemo(
-    () => deriveAuthIdentityKey(authToken),
-    [authToken]
-  );
 
   useEffect(() => {
+    setEndUserStatus(null);
+    setLimitError(null);
     if (mode !== "live") return;
     if (!authToken && !hasGetClientToken && !proxyUrl && !publicEmbedId) return;
     void refreshEndUserStatus();
@@ -292,11 +275,16 @@ function useOrrenRestClientSync(
   return { clientRef, hasLiveCredentials };
 }
 
-export function useEmbedConfig(props: OrrenProviderProps) {
+export function useEmbedConfig(
+  props: OrrenProviderProps,
+  providedAuthIdentityKey?: string
+) {
   const {
     mode = "live",
+    gatewayUrl,
     proxyUrl,
     authToken,
+    userId,
     publicEmbedId,
     organizationId,
     agentId,
@@ -400,12 +388,22 @@ export function useEmbedConfig(props: OrrenProviderProps) {
     props,
     effectiveSelectedAgentId
   );
-  const authIdentityKey = useMemo(
-    () => deriveAuthIdentityKey(authToken),
-    [authToken]
+  const computedAuthIdentityKey = useMemo(
+    () =>
+      deriveAuthIdentityKey({
+        authToken,
+        userId,
+        organizationId,
+        publicEmbedId,
+        proxyUrl,
+        gatewayUrl,
+      }),
+    [authToken, userId, organizationId, publicEmbedId, proxyUrl, gatewayUrl]
   );
+  const authIdentityKey = providedAuthIdentityKey ?? computedAuthIdentityKey;
 
   useEffect(() => {
+    setFetchedAgents([]);
     if (mode !== "live" || !hasLiveCredentials) return;
     if (suppliedAgents && suppliedAgents.length > 0) return;
     let cancelled = false;
@@ -418,9 +416,9 @@ export function useEmbedConfig(props: OrrenProviderProps) {
     return () => {
       cancelled = true;
     };
-  }, [clientRef, hasLiveCredentials, mode, suppliedAgents, authIdentityKey, publicEmbedId, proxyUrl, organizationId]);
+  }, [clientRef, hasLiveCredentials, mode, suppliedAgents, authIdentityKey]);
 
-  const limits = useEndUserLimitState(props, clientRef);
+  const limits = useEndUserLimitState(props, clientRef, authIdentityKey);
 
   return {
     config,

@@ -1,8 +1,10 @@
 import React, {
+  useCallback,
   useMemo,
   useRef,
   useState,
 } from "react";
+import { deriveAuthIdentityKey } from "@westinlet/orren-core";
 import { OrrenLimitBanner } from "../components/primitives/orren-limit-banner";
 import { OrrenContext, useOrren } from "./orren-context";
 import type {
@@ -107,17 +109,44 @@ export function OrrenProvider(props: OrrenProviderProps) {
   const streamAbortRef = useRef<AbortController | null>(null);
   const sessionEpochRef = useRef(0);
 
+  const authIdentityKey = useMemo(
+    () =>
+      deriveAuthIdentityKey({
+        authToken: clientOpts.authToken,
+        userId: clientOpts.userId,
+        embedId: clientOpts.embedId,
+        mobileEmbedId: clientOpts.mobileEmbedId,
+        proxyUrl: clientOpts.proxyUrl,
+        gatewayUrl: clientOpts.gatewayUrl,
+      }),
+    [
+      clientOpts.authToken,
+      clientOpts.userId,
+      clientOpts.embedId,
+      clientOpts.mobileEmbedId,
+      clientOpts.proxyUrl,
+      clientOpts.gatewayUrl,
+    ]
+  );
+
   const env = useNativeConfigAndLimits({
-    clientOpts, localConfig, customAdapters, designPreview, selectedAgentId,
+    clientOpts, authIdentityKey, localConfig, customAdapters, designPreview, selectedAgentId,
     setAgents, setSelectedAgentId, setError, onError,
     onLimitReached, onQuotaExceeded, onRateLimited, onUserDisabled,
   });
 
+  const handleIdentityReset = useCallback(() => {
+    setGallery(null);
+  }, []);
+
   const sess = useNativeSessions({
-    client: env.client, config: env.config, designPreview, isStreaming,
+    client: env.client, authIdentityKey, initialSessionId,
+    defaultAgentId: clientOpts.agentId,
+    config: env.config, designPreview, isStreaming,
     selectedAgentId, activeSessionId, streamAbortRef, sessionEpochRef,
-    setAgents, setSelectedAgentId, setActiveSessionId, setSteps, setError,
-    setPendingApprovals, setPendingQuestions, setQueue, setEditingQueuedItem,
+    setAgents, setSelectedAgentId, setActiveSessionId, setSteps, setIsStreaming,
+    setError, setPendingApprovals, setPendingQuestions, setQueue, setEditingQueuedItem,
+    onIdentityReset: handleIdentityReset,
     reportError: env.reportError, onSessionChange,
   });
 

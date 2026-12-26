@@ -17,6 +17,7 @@ import type {
 
 export interface UseNativeConfigAndLimitsParams {
   clientOpts: OrrenNativeClientOptions;
+  authIdentityKey: string;
   localConfig?: OrrenDeepPartialConfig;
   customAdapters?: OrrenNativeAdapters;
   designPreview: boolean;
@@ -31,8 +32,86 @@ export interface UseNativeConfigAndLimitsParams {
   onUserDisabled?: (info: OrrenLimitEventInfo) => void;
 }
 
+function useNativeClientSync(clientOpts: OrrenNativeClientOptions): OrrenNativeClient {
+  const getClientTokenRef = useRef(clientOpts.getClientToken);
+  getClientTokenRef.current = clientOpts.getClientToken;
+  const hasGetClientToken = Boolean(clientOpts.getClientToken);
+  const stableGetClientToken = useMemo(() => {
+    if (!hasGetClientToken) return undefined;
+    return (ctx?: { mobileDeviceKeyId?: string }) => {
+      const fn = getClientTokenRef.current;
+      return fn ? fn(ctx) : Promise.resolve("");
+    };
+  }, [hasGetClientToken]);
+
+  const getTraceHeadersRef = useRef(clientOpts.getTraceHeaders);
+  getTraceHeadersRef.current = clientOpts.getTraceHeaders;
+  const hasGetTraceHeaders = Boolean(clientOpts.getTraceHeaders);
+  const stableGetTraceHeaders = useMemo(() => {
+    if (!hasGetTraceHeaders) return undefined;
+    return () => getTraceHeadersRef.current?.();
+  }, [hasGetTraceHeaders]);
+
+  const normalizedClientOpts = useMemo<OrrenNativeClientOptions>(
+    () => ({
+      gatewayUrl: clientOpts.gatewayUrl,
+      proxyUrl: clientOpts.proxyUrl,
+      getClientToken: stableGetClientToken,
+      authToken: clientOpts.authToken,
+      embedId: clientOpts.embedId,
+      mobileEmbedId: clientOpts.mobileEmbedId,
+      useMobileAttestation: clientOpts.useMobileAttestation,
+      attestationProvider: clientOpts.attestationProvider,
+      storage: clientOpts.storage,
+      androidCloudProjectNumber: clientOpts.androidCloudProjectNumber,
+      agentId: clientOpts.agentId,
+      environment: clientOpts.environment,
+      environmentId: clientOpts.environmentId,
+      branchId: clientOpts.branchId,
+      versionId: clientOpts.versionId,
+      userId: clientOpts.userId,
+      listSessionsAllAgents: clientOpts.listSessionsAllAgents,
+      traceparent: clientOpts.traceparent,
+      tracestate: clientOpts.tracestate,
+      getTraceHeaders: stableGetTraceHeaders,
+    }),
+    [
+      clientOpts.gatewayUrl,
+      clientOpts.proxyUrl,
+      stableGetClientToken,
+      clientOpts.authToken,
+      clientOpts.embedId,
+      clientOpts.mobileEmbedId,
+      clientOpts.useMobileAttestation,
+      clientOpts.attestationProvider,
+      clientOpts.storage,
+      clientOpts.androidCloudProjectNumber,
+      clientOpts.agentId,
+      clientOpts.environment,
+      clientOpts.environmentId,
+      clientOpts.branchId,
+      clientOpts.versionId,
+      clientOpts.userId,
+      clientOpts.listSessionsAllAgents,
+      clientOpts.traceparent,
+      clientOpts.tracestate,
+      stableGetTraceHeaders,
+    ]
+  );
+
+  const clientRef = useRef<OrrenNativeClient | null>(null);
+  if (!clientRef.current) {
+    clientRef.current = new OrrenNativeClient(normalizedClientOpts);
+  }
+  useEffect(() => {
+    clientRef.current?.updateOptions(normalizedClientOpts);
+  }, [normalizedClientOpts]);
+  return clientRef.current;
+}
+
 export function useNativeConfigAndLimits({
   clientOpts,
+  authIdentityKey,
   localConfig,
   customAdapters,
   designPreview,
@@ -54,14 +133,10 @@ export function useNativeConfigAndLimits({
     null
   );
   const [limitError, setLimitError] = useState<OrrenLimitEventInfo | null>(null);
+  const activeIdentityRef = useRef(authIdentityKey);
+  activeIdentityRef.current = authIdentityKey;
 
-  const clientRef = useRef<OrrenNativeClient | null>(null);
-  if (!clientRef.current) {
-    clientRef.current = new OrrenNativeClient(clientOpts);
-  } else {
-    clientRef.current.updateOptions(clientOpts);
-  }
-  const client = clientRef.current;
+  const client = useNativeClientSync(clientOpts);
 
   const adapters = useMemo<OrrenNativeAdapters>(
     () => ({
@@ -108,8 +183,10 @@ export function useNativeConfigAndLimits({
 
   const refreshEndUserStatus = useCallback(async () => {
     if (designPreview) return null;
+    const identityAtStart = activeIdentityRef.current;
     try {
       const next = await client.getEndUserStatus();
+      if (activeIdentityRef.current !== identityAtStart) return null;
       setEndUserStatus(next);
       if (!next.allowed && next.code) {
         emitLimitEvent({
@@ -134,8 +211,11 @@ export function useNativeConfigAndLimits({
   }, [client, designPreview, emitLimitEvent]);
 
   useEffect(() => {
+    setEndUserStatus(null);
+    setLimitError(null);
+    setRemoteConfig(null);
     if (!designPreview) void refreshEndUserStatus();
-  }, [designPreview, refreshEndUserStatus]);
+  }, [authIdentityKey, designPreview, refreshEndUserStatus]);
 
   const reportError = useCallback(
     (err: unknown) => {
@@ -181,7 +261,7 @@ export function useNativeConfigAndLimits({
     return () => {
       cancelled = true;
     };
-  }, [apiBaseUrl, client, designPreview, embedId, setAgents, setSelectedAgentId]);
+  }, [apiBaseUrl, authIdentityKey, client, designPreview, embedId, setAgents, setSelectedAgentId]);
 
   const hardLockoutInfo: OrrenLimitEventInfo | null =
     endUserStatus?.blockReadAccess && endUserStatus.code

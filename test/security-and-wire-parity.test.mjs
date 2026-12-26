@@ -32,7 +32,7 @@ test("sanitizeMarkdownHtml and artifactMarkdownToHtml neutralize XSS payloads wh
     '<a href="java\tscript:window.__xss=15">tab</a>',
     '<a href="data:text/html,<script>window.__xss=16</script>">data</a>',
     '<img src="data:image/svg+xml;base64,PHN2ZyBvbmxvYWQ9YWxlcnQoMSk+">',
-    // Round 2 bypass regressions: unclosed quote at EOF, slash-separated tags, semicolon-less entities, backtick attrs
+    // Sanitizer edge-case regressions: unclosed quote at EOF, slash-separated tags, semicolon-less entities, backtick attrs
     '<a title="x><img src=x onerror="window.__xss=9">',
     '<a title="x"><img src=x onerror="window.__xss=9">',
     '<a title="unclosed><script>window.__xss=99</script>',
@@ -463,7 +463,7 @@ test("RN OrrenUserQuestionCard parseNativeUserQuestions safely parses Gateway qu
   assert.deepEqual(fromArray[0].options, ["Yes", "No"]);
 });
 
-test("Round 2 SDK hardening: URL traversal & allowedOrigins, pure-JS JWT exp decode, web 401 retry, RN 409 & JSON-200 steered", async () => {
+test("SDK URL traversal & allowedOrigins, pure-JS JWT exp decode, web 401 retry, RN 409 & JSON-200 steered", async () => {
   const { isSafeMcpConnectUrl, decodeJwtExpiryMs } = await import(
     pathToFileURL(coreDistEsm).href
   );
@@ -617,11 +617,11 @@ test("Round 2 SDK hardening: URL traversal & allowedOrigins, pure-JS JWT exp dec
   }
 });
 
-test("Round 3 & 4 SDK security: previewUrl XSS, allowedOrigins, class/id + /\\, SSE CRLF & LimitBanner", async () => {
+test("SDK security invariants: previewUrl XSS, allowedOrigins, class/id + /\\, SSE CRLF & LimitBanner", async () => {
   const coreMod = await import(pathToFileURL(coreDistEsm).href);
   const webMod = await import(pathToFileURL(webDistEsm).href);
 
-  // 1. R3-P0-18: parseGeneratedImagesToolResult requires toolName === "generate_image" & strips previewUrl in live mode
+  // 1. parseGeneratedImagesToolResult requires toolName === "generate_image" & strips previewUrl in live mode
   const hostileGenPayload = JSON.stringify({
     type: "orren_generated_images",
     prompt: "sunset",
@@ -655,7 +655,7 @@ test("Round 3 & 4 SDK security: previewUrl XSS, allowedOrigins, class/id + /\\, 
     true
   );
 
-  // 2. R3-P1-46: isSafeMcpConnectUrl rejects %2e/%2f/%5c and rejects absolute URLs without allowedOrigins
+  // 2. isSafeMcpConnectUrl rejects %2e/%2f/%5c and rejects absolute URLs without allowedOrigins
   assert.equal(
     coreMod.isSafeMcpConnectUrl("https://orren.so/api/mcp-oauth/start?t=1"),
     false
@@ -681,7 +681,7 @@ test("Round 3 & 4 SDK security: previewUrl XSS, allowedOrigins, class/id + /\\, 
     true
   );
 
-  // 3. R3-P1-47: sanitizeMarkdownHtml strips id & arbitrary Tailwind classes, keeps safe review/lang classes, blocks /\ URLs
+  // 3. sanitizeMarkdownHtml strips id & arbitrary Tailwind classes, keeps safe review/lang classes, blocks /\ URLs
   const redressingHtml = webMod.sanitizeMarkdownHtml(
     '<div id="clobber" class="fixed inset-0 z-50 bg-red-500 orren-review-mark orren-review-mark-active"><code class="language-ts evil-cls">x</code><a href="/\\evil.com/phish">bad</a><img src="/\\evil.com/px.png" alt="x"></div>'
   );
@@ -693,7 +693,7 @@ test("Round 3 & 4 SDK security: previewUrl XSS, allowedOrigins, class/id + /\\, 
   assert.equal(redressingHtml.includes('class="language-ts"'), true);
   assert.equal(redressingHtml.includes("evil.com"), false);
 
-  // 4. R3-P2-34: SSE parser handles CRLF split across chunk boundaries cleanly
+  // 4. SSE parser handles CRLF split across chunk boundaries cleanly
   const parser = coreMod.createSseFrameParser();
   const frames = [];
   parser.feed('data: {"n":1}\r', (f) => frames.push(f));
@@ -713,7 +713,7 @@ test("Round 3 & 4 SDK security: previewUrl XSS, allowedOrigins, class/id + /\\, 
   coreMod.parseSseJsonChunk('\ndata: {"seq":2}\r\n\r\n', jsonBuf, (e) => jsonEvents.push(e));
   assert.deepEqual(jsonEvents, [{ seq: 1 }, { seq: 2 }]);
 
-  // 5. R3-P2-35: RN OrrenLimitBanner guards ctaUrl with isSafeExternalUrl
+  // 5. RN OrrenLimitBanner guards ctaUrl with isSafeExternalUrl
   const fs = await import("node:fs");
   const rnLimitBannerSrc = fs.readFileSync(
     path.join(
@@ -732,10 +732,10 @@ test("Round 3 & 4 SDK security: previewUrl XSS, allowedOrigins, class/id + /\\, 
   );
 });
 
-test("Round 3 & 4 Web SDK: authEpoch prevents token bleed & relative proxyUrl VNC WS resolves origin", async () => {
+test("Web SDK: authEpoch prevents token bleed & relative proxyUrl VNC WS resolves origin", async () => {
   const webMod = await import(pathToFileURL(webDistEsm).href);
 
-  // R3-P1-48 & R4-P1-61: Web OrrenRestClient authEpoch prevents stale token bleed + relative proxyUrl WS resolution
+  // Web OrrenRestClient authEpoch prevents stale token bleed + relative proxyUrl WS resolution
   let releaseUserA;
   const userAPromise = new Promise((resolve) => {
     releaseUserA = resolve;
@@ -788,8 +788,8 @@ test("Round 3 & 4 Web SDK: authEpoch prevents token bleed & relative proxyUrl VN
   }
 });
 
-test("Round 3 & 4 RN SDK: authEpoch, iOS MOBILE_DEVICE_UNKNOWN key reset, and persistent agents wire parity", async () => {
-  // R3-P1-48, R3-P1-50, R4-P1-62: RN OrrenNativeClient authEpoch, iOS key reset on MOBILE_DEVICE_UNKNOWN, persistent agents
+test("RN SDK: authEpoch, iOS MOBILE_DEVICE_UNKNOWN key reset, and persistent agents wire parity", async () => {
+  // RN OrrenNativeClient authEpoch, iOS key reset on MOBILE_DEVICE_UNKNOWN, persistent agents
   const rnClientSrcPath = path.join(
     rootDir,
     "ui-studio-react-native",
@@ -888,7 +888,7 @@ test("Round 3 & 4 RN SDK: authEpoch, iOS MOBILE_DEVICE_UNKNOWN key reset, and pe
     globalThis.fetch = origFetchRn;
   }
 
-  // R3-P1-50: iOS MOBILE_DEVICE_UNKNOWN removes cached key & regenerates fresh key before attest
+  // iOS MOBILE_DEVICE_UNKNOWN removes cached key & regenerates fresh key before attest
   const storageMap = new Map([
     ["orren_attested_ok_emb_ios", "stale_key_1"],
     ["orren_ios_attest_key_emb_ios", "stale_key_1"],
@@ -976,4 +976,200 @@ test("Round 3 & 4 RN SDK: authEpoch, iOS MOBILE_DEVICE_UNKNOWN key reset, and pe
   } finally {
     globalThis.fetch = origFetchAttest;
   }
+});
+
+test("RN OrrenNativeClient 401 with non-expired cached mobile token forces /challenge + /token refresh and retries", async () => {
+  const rnClientSrcPath = path.join(
+    rootDir,
+    "ui-studio-react-native",
+    "src",
+    "client",
+    "orren-native-client.ts"
+  );
+  const { build } = await import("esbuild");
+  const built = await build({
+    entryPoints: [rnClientSrcPath],
+    bundle: true,
+    write: false,
+    format: "esm",
+    platform: "node",
+    plugins: [createRnTestStubPlugin()],
+  });
+  const modUrl = `data:text/javascript;base64,${Buffer.from(built.outputFiles[0].text).toString("base64")}`;
+  const { OrrenNativeClient } = await import(modUrl);
+
+  const storageMap = new Map([["orren_attested_ok_emb_mob", "dev_key_1"]]);
+  const storage = {
+    getItem: async (k) => storageMap.get(k) ?? null,
+    setItem: async (k, v) => {
+      storageMap.set(k, v);
+    },
+    removeItem: async (k) => {
+      storageMap.delete(k);
+    },
+  };
+  const fakeAttestation = {
+    platform: "ios",
+    isSupported: async () => true,
+    ensureDeviceKey: async () => ({ keyId: "dev_key_1" }),
+    attest: async () => ({ attestationObject: "attest_obj" }),
+    signChallenge: async ({ challenge }) => `signed_${challenge}`,
+    createPoPHeader: async ({ accessToken }) => `pop_${accessToken}`,
+  };
+
+  let challengeCalls = 0;
+  let tokenCalls = 0;
+  const authHeadersSeen = [];
+  const futureExpSec = Math.floor(Date.now() / 1000) + 600;
+  const makeJwt = (jti) =>
+    [
+      Buffer.from(JSON.stringify({ alg: "HS256", typ: "JWT" })).toString("base64url"),
+      Buffer.from(JSON.stringify({ sub: "mob_user", exp: futureExpSec, jti })).toString("base64url"),
+      "sig",
+    ].join(".");
+  const initialToken = `orren_emb_${makeJwt("tok_1")}`;
+  const refreshedToken = `orren_emb_${makeJwt("tok_2")}`;
+
+  const origFetch = globalThis.fetch;
+  globalThis.fetch = async (url, init) => {
+    const u = String(url);
+    if (u.includes("/challenge")) {
+      challengeCalls += 1;
+      return new Response(JSON.stringify({ challenge: `chal_${challengeCalls}` }), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      });
+    }
+    if (u.includes("/token")) {
+      tokenCalls += 1;
+      const minted = tokenCalls === 1 ? initialToken : refreshedToken;
+      return new Response(
+        JSON.stringify({
+          token: minted,
+          expiresAt: futureExpSec * 1000,
+          requirePoP: true,
+        }),
+        { status: 200, headers: { "content-type": "application/json" } }
+      );
+    }
+    if (u.endsWith("/v1/agents")) {
+      const auth = init?.headers?.Authorization || init?.headers?.authorization || "";
+      authHeadersSeen.push(auth);
+      if (auth === `Bearer ${initialToken}`) {
+        return new Response(JSON.stringify({ error: "Revoked token" }), {
+          status: 401,
+          headers: { "content-type": "application/json" },
+        });
+      }
+      return new Response(
+        JSON.stringify({ agents: [{ _id: "ag_ok", name: "Recovered" }] }),
+        { status: 200, headers: { "content-type": "application/json" } }
+      );
+    }
+    return new Response("{}", { status: 200 });
+  };
+
+  try {
+    const client = new OrrenNativeClient({
+      gatewayUrl: "https://gateway.orren.so",
+      mobileEmbedId: "emb_mob",
+      storage,
+      attestationProvider: fakeAttestation,
+    });
+    // Populate non-expired cached mobile token
+    const firstTok = await client.resolveAccessToken(false);
+    assert.equal(firstTok, initialToken);
+    assert.equal(challengeCalls, 1);
+    assert.equal(tokenCalls, 1);
+
+    // Server rejects non-expired token with 401 -> must force /challenge + /token refresh and retry
+    const agents = await client.listAgents();
+    assert.equal(agents.length, 1);
+    assert.equal(agents[0]._id, "ag_ok");
+    assert.equal(challengeCalls, 2, "Expected /challenge on forced 401 refresh");
+    assert.equal(tokenCalls, 2, "Expected /token on forced 401 refresh");
+    assert.deepEqual(authHeadersSeen, [
+      `Bearer ${initialToken}`,
+      `Bearer ${refreshedToken}`,
+    ]);
+  } finally {
+    globalThis.fetch = origFetch;
+  }
+});
+
+test("@westinlet/orren-core deriveAuthIdentityKey isolates opaque tokens, JWT claims, user/org/embed switches while keeping routine JWT refreshes stable", async () => {
+  const { deriveAuthIdentityKey } = await import(pathToFileURL(coreDistEsm).href);
+
+  const makeJwt = (payload) =>
+    `orren_emb_${Buffer.from(JSON.stringify({ alg: "HS256" })).toString("base64url")}.${Buffer.from(JSON.stringify(payload)).toString("base64url")}.sig`;
+
+  // Routine JWT refresh (same identity claims, new exp/iat) preserves key
+  const jwtA1 = makeJwt({
+    sub: "user_1",
+    orgId: "org_1",
+    publicId: "pub_1",
+    embedConfigId: "cfg_1",
+    agentId: "ag_1",
+    environmentId: "env_1",
+    exp: 1_900_000_100,
+  });
+  const jwtA2 = makeJwt({
+    sub: "user_1",
+    orgId: "org_1",
+    publicId: "pub_1",
+    embedConfigId: "cfg_1",
+    agentId: "ag_1",
+    environmentId: "env_1",
+    exp: 1_900_009_999,
+  });
+  assert.equal(
+    deriveAuthIdentityKey({ authToken: jwtA1, gatewayUrl: "https://gateway.orren.so" }),
+    deriveAuthIdentityKey({ authToken: jwtA2, gatewayUrl: "https://gateway.orren.so/" })
+  );
+
+  // Switching any JWT identity claim changes the key
+  const jwtDifferentSub = makeJwt({ sub: "user_2", orgId: "org_1", publicId: "pub_1" });
+  const jwtDifferentPublicId = makeJwt({ sub: "user_1", orgId: "org_1", publicId: "pub_2" });
+  const jwtDifferentEmbedCfg = makeJwt({ sub: "user_1", orgId: "org_1", embedConfigId: "cfg_2" });
+  const jwtDifferentAgent = makeJwt({ sub: "user_1", orgId: "org_1", agentId: "ag_2" });
+  const jwtDifferentEnv = makeJwt({ sub: "user_1", orgId: "org_1", environmentId: "env_2" });
+  const baseKey = deriveAuthIdentityKey({ authToken: jwtA1 });
+  for (const variant of [
+    jwtDifferentSub,
+    jwtDifferentPublicId,
+    jwtDifferentEmbedCfg,
+    jwtDifferentAgent,
+    jwtDifferentEnv,
+  ]) {
+    assert.notEqual(deriveAuthIdentityKey({ authToken: variant }), baseKey);
+  }
+
+  // Distinct opaque tokens NEVER collapse to a constant "opaque"
+  const opaqueA = deriveAuthIdentityKey({ authToken: "opaque-token-alpha-example" });
+  const opaqueB = deriveAuthIdentityKey({ authToken: "opaque-token-beta-example" });
+  assert.notEqual(opaqueA, opaqueB);
+  assert.equal(opaqueA.includes("opaque-token-alpha-example"), false);
+  assert.equal(opaqueA, deriveAuthIdentityKey({ authToken: "opaque-token-alpha-example" }));
+
+  // Switching outer userId, organizationId, embed IDs, proxyUrl, or gatewayUrl changes the key
+  assert.notEqual(
+    deriveAuthIdentityKey({ userId: "u_1", organizationId: "org_1" }),
+    deriveAuthIdentityKey({ userId: "u_2", organizationId: "org_1" })
+  );
+  assert.notEqual(
+    deriveAuthIdentityKey({ userId: "u_1", organizationId: "org_1" }),
+    deriveAuthIdentityKey({ userId: "u_1", organizationId: "org_2" })
+  );
+  assert.notEqual(
+    deriveAuthIdentityKey({ publicEmbedId: "emb_1" }),
+    deriveAuthIdentityKey({ publicEmbedId: "emb_2" })
+  );
+  assert.notEqual(
+    deriveAuthIdentityKey({ mobileEmbedId: "mob_1" }),
+    deriveAuthIdentityKey({ mobileEmbedId: "mob_2" })
+  );
+  assert.notEqual(
+    deriveAuthIdentityKey({ proxyUrl: "https://a.example/api" }),
+    deriveAuthIdentityKey({ proxyUrl: "https://b.example/api" })
+  );
 });

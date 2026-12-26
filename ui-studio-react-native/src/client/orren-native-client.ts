@@ -431,11 +431,8 @@ export class OrrenNativeClient {
     }
 
     const ensured = await this.ensureAttestedDevice();
-    if (
-      this.cachedToken &&
-      this.cachedTokenExpiresAt > Date.now() + 20_000
-    ) {
-      return this.cachedToken;
+    if (ensured.token) {
+      return ensured.token;
     }
 
     // Request assertion challenge for token refresh
@@ -520,6 +517,10 @@ export class OrrenNativeClient {
     }
     if (this.opts.authToken) {
       return this.opts.authToken;
+    }
+    if (forceRefresh) {
+      this.cachedToken = null;
+      this.cachedTokenExpiresAt = 0;
     }
     if (
       !forceRefresh &&

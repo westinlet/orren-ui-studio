@@ -1,6 +1,7 @@
 "use client";
 
-import React, { createContext, useCallback, useContext, useMemo, useRef } from "react";
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef } from "react";
+import { deriveAuthIdentityKey } from "@westinlet/orren-core";
 import type { CreateSessionOverrides } from "../client/orren-client";
 import { OrrenLimitBanner } from "../components/primitives/orren-limit-banner";
 import type {
@@ -115,15 +116,71 @@ function useDerivedIdentities(
   return { activeSession, resolvedAgent, resolvedUser, isAnonymousUser };
 }
 
+function useProviderAuthIdentityReset(
+  props: OrrenProviderProps,
+  setActiveArtifactId: React.Dispatch<React.SetStateAction<string | null>>,
+  closeDatabase: () => void
+) {
+  const authIdentityKey = useMemo(
+    () =>
+      deriveAuthIdentityKey({
+        authToken: props.authToken,
+        userId: props.userId,
+        organizationId: props.organizationId,
+        publicEmbedId: props.publicEmbedId,
+        proxyUrl: props.proxyUrl,
+        gatewayUrl: props.gatewayUrl,
+      }),
+    [
+      props.authToken,
+      props.userId,
+      props.organizationId,
+      props.publicEmbedId,
+      props.proxyUrl,
+      props.gatewayUrl,
+    ]
+  );
+  const prevKeyRef = useRef(authIdentityKey);
+  useEffect(() => {
+    if (prevKeyRef.current === authIdentityKey) return;
+    prevKeyRef.current = authIdentityKey;
+    setActiveArtifactId(props.initialArtifactId ?? null);
+    closeDatabase();
+  }, [authIdentityKey, closeDatabase, props.initialArtifactId, setActiveArtifactId]);
+  return authIdentityKey;
+}
+
+function useAgentNamesById(
+  agents: ReturnType<typeof useEmbedConfig>["agents"],
+  persistentPayload: ReturnType<typeof usePersistentWorkspace>["effectivePersistentPayload"]
+) {
+  return useMemo<Record<string, string>>(() => {
+    const map: Record<string, string> = {};
+    for (const a of agents) if (a._id && a.name) map[a._id] = a.name;
+    for (const t of persistentPayload.started) {
+      if (t.agentId && t.agentName) map[t.agentId] = t.agentName;
+    }
+    for (const a of persistentPayload.available) {
+      if (a.agentId && a.name) map[a.agentId] = a.name;
+    }
+    return map;
+  }, [agents, persistentPayload]);
+}
+
 export function OrrenProvider(props: OrrenProviderProps) {
   const mode = props.mode ?? "live";
   const readOnly = props.readOnly ?? false;
   const persistentMode = props.persistentMode ?? false;
 
   const core = useCoreProviderState(props);
-  const env = useEmbedConfig(props);
   const artifacts = useArtifactsState(props.initialArtifactId);
   const databases = useDatabasesState();
+  const authIdentityKey = useProviderAuthIdentityReset(
+    props,
+    artifacts.setActiveArtifactId,
+    databases.closeDatabase
+  );
+  const env = useEmbedConfig(props, authIdentityKey);
   const refs = useBridgeRefs();
 
   const previewSim = usePreviewSimulation({
@@ -160,8 +217,11 @@ export function OrrenProvider(props: OrrenProviderProps) {
     versionId: props.versionId,
     publicEmbedId: props.publicEmbedId,
     authToken: props.authToken,
+    userId: props.userId,
     proxyUrl: props.proxyUrl,
+    gatewayUrl: props.gatewayUrl,
     organizationId: props.organizationId,
+    authIdentityKey,
     initialSessionId: props.initialSessionId,
     liveSessions: props.liveSessions,
     liveSessionsHasMore: props.liveSessionsHasMore ?? false,
@@ -220,7 +280,12 @@ export function OrrenProvider(props: OrrenProviderProps) {
     mode,
     persistentMode,
     authToken: props.authToken,
+    userId: props.userId,
+    publicEmbedId: props.publicEmbedId,
+    proxyUrl: props.proxyUrl,
+    gatewayUrl: props.gatewayUrl,
     organizationId: props.organizationId,
+    authIdentityKey,
     livePersistentPayload: props.livePersistentPayload,
     sessions: sess.sessions,
     selectSession: sess.selectSession,
@@ -228,17 +293,10 @@ export function OrrenProvider(props: OrrenProviderProps) {
     onSelectPersistentAgent: props.onSelectPersistentAgent,
   });
 
-  const agentNamesById = useMemo<Record<string, string>>(() => {
-    const map: Record<string, string> = {};
-    for (const a of env.agents) if (a._id && a.name) map[a._id] = a.name;
-    for (const t of persistent.effectivePersistentPayload.started) {
-      if (t.agentId && t.agentName) map[t.agentId] = t.agentName;
-    }
-    for (const a of persistent.effectivePersistentPayload.available) {
-      if (a.agentId && a.name) map[a.agentId] = a.name;
-    }
-    return map;
-  }, [env.agents, persistent.effectivePersistentPayload]);
+  const agentNamesById = useAgentNamesById(
+    env.agents,
+    persistent.effectivePersistentPayload
+  );
 
   const sendMessageWithOverride = useCallback(
     (content: string, options?: { midRunAction?: OrrenDefaultMidRunBehavior }) =>
@@ -260,25 +318,9 @@ export function OrrenProvider(props: OrrenProviderProps) {
   );
 
   const value = buildProviderContextValue({
-    props,
-    mode,
-    readOnly,
-    persistentMode,
-    core,
-    env,
-    artifacts,
-    databases,
-    previewSim,
-    stream,
-    sess,
-    queueApi,
-    approvals,
-    memFiles,
-    persistent,
-    ...identities,
-    agentNamesById,
-    sendMessageWithOverride,
-    sendArtifactCommentsToAgent,
+    props, mode, readOnly, persistentMode, core, env, artifacts, databases,
+    previewSim, stream, sess, queueApi, approvals, memFiles, persistent,
+    ...identities, agentNamesById, sendMessageWithOverride, sendArtifactCommentsToAgent,
   });
 
   return (

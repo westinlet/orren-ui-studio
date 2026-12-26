@@ -48,6 +48,44 @@ function sanitizeFrameMimeType(raw?: string): string | null {
   return ALLOWED_FRAME_MIME_TYPES.has(normalized) ? normalized : null;
 }
 
+function handleJsonStreamMessage(
+  raw: string,
+  callbacks: {
+    setFrameSrc: React.Dispatch<React.SetStateAction<string | null>>;
+    setLiveStatus: React.Dispatch<React.SetStateAction<OrrenSandboxStatus>>;
+    setLiveDisplayNumber: React.Dispatch<React.SetStateAction<number | null>>;
+    setInteractive: React.Dispatch<React.SetStateAction<boolean>>;
+    setWarning: React.Dispatch<React.SetStateAction<string | null>>;
+  }
+) {
+  try {
+    const msg = JSON.parse(raw) as StreamMessage;
+    if (
+      msg.type === "frame" &&
+      typeof msg.data === "string" &&
+      msg.data.length > 0
+    ) {
+      const safeMime = sanitizeFrameMimeType(msg.mimeType);
+      if (safeMime && SAFE_BASE64_RE.test(msg.data)) {
+        callbacks.setFrameSrc(`data:${safeMime};base64,${msg.data}`);
+        callbacks.setLiveStatus("running");
+        callbacks.setWarning(null);
+      }
+    } else if (msg.type === "status") {
+      if (msg.sandboxStatus) callbacks.setLiveStatus(msg.sandboxStatus);
+      if (typeof msg.displayNumber === "number") {
+        callbacks.setLiveDisplayNumber(msg.displayNumber);
+      }
+    } else if (msg.type === "interactive_state") {
+      callbacks.setInteractive(Boolean(msg.interactive));
+    } else if (msg.type === "warning" && msg.message) {
+      callbacks.setWarning(msg.message);
+    }
+  } catch {
+    // Ignore non-JSON VNC control messages
+  }
+}
+
 function useComputerStream(
   agentId: string,
   displayNumber: number | null | undefined
@@ -69,6 +107,10 @@ function useComputerStream(
   );
   const [frameSrc, setFrameSrc] = useState<string | null>(null);
   const [warning, setWarning] = useState<string | null>(null);
+  const [connected, setConnected] = useState(false);
+  const [protocolMode, setProtocolMode] = useState<"unknown" | "rfb" | "json">(
+    "unknown"
+  );
   const wsRef = useRef<WebSocket | null>(null);
   const protocolModeRef = useRef<"unknown" | "rfb" | "json">("unknown");
   const connectSeqRef = useRef(0);
@@ -88,6 +130,8 @@ function useComputerStream(
     async (ticketMode: "watch" | "control" = "watch") => {
       const seq = ++connectSeqRef.current;
       protocolModeRef.current = "unknown";
+      setProtocolMode("unknown");
+      setConnected(false);
 
       if (mode === "preview") {
         setLiveStatus(persistentComputer.sandboxStatus);
@@ -104,9 +148,7 @@ function useComputerStream(
       setWarning(null);
       try {
         const issued = await createDisplayTicket(agentId, ticketMode);
-        if (unmountedRef.current || connectSeqRef.current !== seq) {
-          return;
-        }
+        if (unmountedRef.current || connectSeqRef.current !== seq) return;
         if (!issued || !issued.wsUrl) {
           setConnecting(false);
           return;
@@ -129,6 +171,7 @@ function useComputerStream(
             return;
           }
           setConnecting(false);
+          setConnected(true);
           setLiveStatus("running");
           setWarning(null);
         };
@@ -136,46 +179,31 @@ function useComputerStream(
           if (unmountedRef.current || connectSeqRef.current !== seq) return;
           if (typeof ev.data !== "string") {
             protocolModeRef.current = "rfb";
+            setProtocolMode("rfb");
             setLiveStatus("running");
             setWarning(null);
             return;
           }
-          try {
-            const msg = JSON.parse(ev.data) as StreamMessage;
-            protocolModeRef.current = "json";
-            if (
-              msg.type === "frame" &&
-              typeof msg.data === "string" &&
-              msg.data.length > 0
-            ) {
-              const safeMime = sanitizeFrameMimeType(msg.mimeType);
-              if (safeMime && SAFE_BASE64_RE.test(msg.data)) {
-                setFrameSrc(`data:${safeMime};base64,${msg.data}`);
-                setLiveStatus("running");
-                setWarning(null);
-              }
-            } else if (msg.type === "status") {
-              if (msg.sandboxStatus) setLiveStatus(msg.sandboxStatus);
-              if (typeof msg.displayNumber === "number") {
-                setLiveDisplayNumber(msg.displayNumber);
-              }
-            } else if (msg.type === "interactive_state") {
-              setInteractive(Boolean(msg.interactive));
-            } else if (msg.type === "warning" && msg.message) {
-              setWarning(msg.message);
-            }
-          } catch {
-            // Ignore non-JSON VNC control messages
-          }
+          protocolModeRef.current = "json";
+          setProtocolMode("json");
+          handleJsonStreamMessage(ev.data, {
+            setFrameSrc,
+            setLiveStatus,
+            setLiveDisplayNumber,
+            setInteractive,
+            setWarning,
+          });
         };
         ws.onerror = () => {
           if (unmountedRef.current || connectSeqRef.current !== seq) return;
           setConnecting(false);
+          setConnected(false);
           setWarning("Display stream connection interrupted.");
         };
         ws.onclose = () => {
           if (unmountedRef.current || connectSeqRef.current !== seq) return;
           setConnecting(false);
+          setConnected(false);
         };
       } catch (err) {
         if (unmountedRef.current || connectSeqRef.current !== seq) return;
@@ -219,14 +247,11 @@ function useComputerStream(
       }
       return;
     }
-    // Raw binary RFB/VNC sockets require reconnecting with a fresh watch/control ticket
-    // rather than sending JSON text frames over the binary RFB protocol stream.
     void connectStream(next ? "control" : "watch");
   };
 
   const sendInput = (event: Record<string, unknown>) => {
-    if (!interactive || readOnly) return;
-    if (protocolModeRef.current !== "json") return;
+    if (!interactive || readOnly || protocolModeRef.current !== "json") return;
     if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
       wsRef.current.send(JSON.stringify({ type: "input", event }));
     }
@@ -234,6 +259,9 @@ function useComputerStream(
 
   return {
     wsRef,
+    protocolModeRef,
+    protocolMode,
+    connected,
     interactive,
     connecting,
     liveStatus,
@@ -397,6 +425,8 @@ interface ComputerViewerStageProps {
   agentName?: string;
   liveDisplayNumber: number | null;
   liveStatus: OrrenSandboxStatus;
+  protocolMode: "unknown" | "rfb" | "json";
+  connected: boolean;
   interactive: boolean;
   connecting: boolean;
   frameSrc: string | null;
@@ -413,6 +443,8 @@ function ComputerViewerStage({
   agentName,
   liveDisplayNumber,
   liveStatus,
+  protocolMode,
+  connected,
   interactive,
   connecting,
   frameSrc,
@@ -470,6 +502,29 @@ function ComputerViewerStage({
           className="orren-computer-frame"
           draggable={false}
         />
+      ) : liveStatus === "running" && (protocolMode === "rfb" || connected) ? (
+        <div
+          className="orren-computer-empty"
+          data-testid="computer-viewer-rfb-active"
+        >
+          {protocolMode === "rfb" ? (
+            <>
+              <Monitor size={24} />
+              <strong>Virtual display stream active</strong>
+              <p>
+                Connected to live binary VNC/RFB stream
+                {liveDisplayNumber !== null ? ` on :${liveDisplayNumber}` : ""}{" "}
+                ({interactive ? "interactive control" : "view-only"}). Open the
+                full RFB/noVNC display viewer to render live desktop frames.
+              </p>
+            </>
+          ) : (
+            <>
+              <Loader2 size={22} className="orren-spin" />
+              <span>Waiting for display stream…</span>
+            </>
+          )}
+        </div>
       ) : (
         <div className="orren-computer-empty">
           {connecting || liveStatus === "starting" ? (
@@ -531,6 +586,7 @@ export function OrrenComputerViewer({
     stream.setWarning(null);
     if (
       mode !== "preview" &&
+      stream.protocolModeRef.current === "json" &&
       stream.wsRef.current &&
       stream.wsRef.current.readyState === WebSocket.OPEN
     ) {
@@ -657,6 +713,8 @@ export function OrrenComputerViewer({
         agentName={agentName}
         liveDisplayNumber={stream.liveDisplayNumber}
         liveStatus={stream.liveStatus}
+        protocolMode={stream.protocolMode}
+        connected={stream.connected}
         interactive={stream.interactive}
         connecting={stream.connecting}
         frameSrc={stream.frameSrc}

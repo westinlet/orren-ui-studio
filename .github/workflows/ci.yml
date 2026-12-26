@@ -5,19 +5,26 @@ on:
     branches: [main]
   pull_request:
 
+permissions:
+  contents: read
+
+env:
+  PNPM_VERSION: "12.14.0"
+  NODE_VERSION: "24"
+
 jobs:
   verify:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
-      - uses: pnpm/action-setup@v4
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
         with:
-          version: 12
+          version: ${{ env.PNPM_VERSION }}
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
-          node-version: 22
+          node-version: ${{ env.NODE_VERSION }}
           cache: pnpm
 
       - name: Install dependencies
@@ -38,7 +45,18 @@ jobs:
       - name: Verify package exports (publint & attw)
         run: pnpm run check:exports
 
-      - name: Verify npm pack manifests
+      - name: Verify packed tarballs resolve workspace dependencies
         run: |
-          (cd ui-studio && npm pack --dry-run)
-          (cd ui-studio-react-native && npm pack --dry-run)
+          set -euo pipefail
+          PACK_DIR="$(mktemp -d)"
+          trap 'rm -rf "$PACK_DIR"' EXIT
+          for pkg in @westinlet/orren-core @westinlet/orren-ui-studio @westinlet/orren-ui-studio-react-native; do
+            pnpm --filter "$pkg" pack --pack-destination "$PACK_DIR"
+          done
+          for tgz in "$PACK_DIR"/*.tgz; do
+            PKG_JSON="$(tar -xOf "$tgz" package/package.json)"
+            if printf '%s' "$PKG_JSON" | grep -q '"workspace:'; then
+              echo "Error: unresolved workspace:* protocol found in packed tarball $tgz" >&2
+              exit 1
+            fi
+          done

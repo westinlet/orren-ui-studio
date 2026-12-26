@@ -33,14 +33,14 @@ test("formatToolCallDisplay handles first-class built-in tools with tense switch
   );
 
   assert.equal(
-    extractDomainFromUrl("https://www.github.com/westinlet/orren-app"),
+    extractDomainFromUrl("https://www.github.com/example-org/example-repo"),
     "github.com"
   );
 
   assert.equal(
     formatToolCallDisplay({
       toolName: "web_fetch",
-      args: { url: "https://github.com/westinlet/orren-app" },
+      args: { url: "https://github.com/example-org/example-repo" },
       status: "running",
     }).label,
     "Fetching content: github.com"

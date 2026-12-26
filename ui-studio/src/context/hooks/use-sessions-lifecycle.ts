@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { decodeJwtPayload } from "@westinlet/orren-core";
+import { deriveAuthIdentityKey } from "@westinlet/orren-core";
 import type { OrrenRestClient } from "../../client/orren-client";
 import {
   ORREN_SAMPLE_QUEUED_MESSAGES,
@@ -34,8 +34,11 @@ export interface UseSessionsLifecycleParams {
   versionId?: string;
   publicEmbedId?: string;
   authToken?: string;
+  userId?: string;
   proxyUrl?: string;
+  gatewayUrl?: string;
   organizationId?: string;
+  authIdentityKey?: string;
   initialSessionId?: string;
   liveSessions?: OrrenSession[];
   liveSessionsHasMore: boolean;
@@ -88,26 +91,6 @@ export interface UseSessionsLifecycleParams {
   onAgentChange?: (agentId: string) => void;
 }
 
-function deriveAuthIdentityKey(authToken?: string): string {
-  if (!authToken) return "none";
-  const payload = decodeJwtPayload(authToken);
-  if (!payload) return "opaque";
-  const sub = typeof payload.sub === "string" ? payload.sub : "";
-  const orgId =
-    typeof payload.orgId === "string"
-      ? payload.orgId
-      : typeof payload.organizationId === "string"
-        ? payload.organizationId
-        : "";
-  const embedId =
-    typeof payload.embedId === "string"
-      ? payload.embedId
-      : typeof payload.publicEmbedId === "string"
-        ? payload.publicEmbedId
-        : "";
-  return `jwt:${sub}:${orgId}:${embedId}`;
-}
-
 function mergeUniqueSessions(
   existing: OrrenSession[],
   incoming: OrrenSession[]
@@ -151,15 +134,33 @@ function useSessionSyncEffects(
   ) => Promise<void>,
   loadArchivedSessions: (opts?: { append?: boolean }) => Promise<void>
 ) {
-  const authIdentityKey = useMemo(
-    () => deriveAuthIdentityKey(params.authToken),
-    [params.authToken]
+  const computedAuthIdentityKey = useMemo(
+    () =>
+      deriveAuthIdentityKey({
+        authToken: params.authToken,
+        userId: params.userId,
+        organizationId: params.organizationId,
+        publicEmbedId: params.publicEmbedId,
+        proxyUrl: params.proxyUrl,
+        gatewayUrl: params.gatewayUrl,
+      }),
+    [
+      params.authToken,
+      params.userId,
+      params.organizationId,
+      params.publicEmbedId,
+      params.proxyUrl,
+      params.gatewayUrl,
+    ]
   );
+  const authIdentityKey = params.authIdentityKey ?? computedAuthIdentityKey;
 
   useEffect(() => {
     const p = paramsRef.current;
     p.resetStreamingState();
     p.setError(null);
+    p.setActiveAgentVersion(null);
+    p.setSessionFeedbackList([]);
     p.setPendingAttachments([]);
     p.setSessionFiles([]);
     setters.setSessionsNextCursor(null);
@@ -544,6 +545,7 @@ export function useSessionsLifecycle(params: UseSessionsLifecycleParams) {
     ) {
       return;
     }
+    const epoch = p.sessionEpoch.current;
     setSessionsLoading(true);
     try {
       const res = await client.listSessions({
@@ -551,13 +553,16 @@ export function useSessionsLifecycle(params: UseSessionsLifecycleParams) {
         archived: toArchivedQueryParam(sessionArchiveFilter),
         limit: SESSIONS_PAGE_SIZE,
       });
+      if (p.sessionEpoch.current !== epoch) return;
       p.setSessions(res.sessions ?? []);
       setSessionsNextCursor(res.nextCursor ?? null);
       setGatewaySessionsHasMore(!res.isDone && Boolean(res.nextCursor));
     } catch (err) {
-      p.setError(err instanceof Error ? err.message : "Failed to load sessions.");
+      if (p.sessionEpoch.current === epoch) {
+        p.setError(err instanceof Error ? err.message : "Failed to load sessions.");
+      }
     } finally {
-      setSessionsLoading(false);
+      if (p.sessionEpoch.current === epoch) setSessionsLoading(false);
     }
   }, [hasHostList, previewActiveLimit, previewAllSessions, sessionArchiveFilter, sessionSearch]);
 
@@ -567,27 +572,15 @@ export function useSessionsLifecycle(params: UseSessionsLifecycleParams) {
 
   const loadMoreSessions = useCallback(async () => {
     const p = paramsRef.current;
-    if (hasHostList) {
-      p.onLoadMoreLiveSessions?.();
-      return;
-    }
-    if (p.mode === "preview") {
-      setPreviewActiveLimit((prev) => prev + SESSIONS_PAGE_SIZE);
-      return;
-    }
+    if (hasHostList) { p.onLoadMoreLiveSessions?.(); return; }
+    if (p.mode === "preview") { setPreviewActiveLimit((prev) => prev + SESSIONS_PAGE_SIZE); return; }
     const client = p.clientRef.current;
     if (
-      !client ||
-      !sessionsNextCursor ||
-      sessionsLoadingMore ||
+      !client || !sessionsNextCursor || sessionsLoadingMore ||
       !shouldFetchGatewaySessionList({
-        persistentMode: p.persistentMode,
-        hasClient: true,
-        hasLiveCredentials: p.hasLiveCredentials,
+        persistentMode: p.persistentMode, hasClient: true, hasLiveCredentials: p.hasLiveCredentials,
       })
-    ) {
-      return;
-    }
+    ) return;
     setSessionsLoadingMore(true);
     try {
       const res = await client.listSessions({
