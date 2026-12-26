@@ -33,6 +33,7 @@ export interface UseNativeStreamParams {
   activeSessionId: string | null;
   stepsLength: number;
   streamAbortRef: React.MutableRefObject<AbortController | null>;
+  sessionEpochRef: React.MutableRefObject<number>;
   clientContext?: OrrenCustomContext | null;
   getTurnContext?: () =>
     | OrrenCustomContext
@@ -307,6 +308,7 @@ async function executeNativeSend(
     activeSessionId,
     stepsLength,
     streamAbortRef,
+    sessionEpochRef,
     setActiveSessionId,
     setSessions,
     setSteps,
@@ -316,11 +318,14 @@ async function executeNativeSend(
     onSessionChange,
   } = params;
 
+  const epoch = sessionEpochRef.current;
+
   let sid = activeSessionId;
   if (!sid) {
     const created = await client.createSession({
       agentId: selectedAgentId ?? undefined,
     });
+    if (sessionEpochRef.current !== epoch) return;
     sid = created._id;
     setActiveSessionId(sid);
     setSessions((prev) => [created, ...prev]);
@@ -332,6 +337,7 @@ async function executeNativeSend(
   if (files?.length) {
     for (const file of files) {
       const uploaded = await client.uploadFile(sid, file);
+      if (sessionEpochRef.current !== epoch) return;
       fileIds.push(uploaded._id);
       uploadedAttachments.push({
         fileId: uploaded._id,
@@ -375,12 +381,21 @@ async function executeNativeSend(
   const bufferedRef: StreamBuffer = { text: "", reasoning: "", toolCalls: [] };
   const waitMode = config.behavior.streamingMode === "wait";
   const resolvedClientContext = await resolveClientContext();
+  if (sessionEpochRef.current !== epoch) return;
 
   await client.sendMessageStream(
     sid,
     trimmed,
-    (evt) =>
-      dispatchNativeStreamEvent(evt, assistantStepId, waitMode, bufferedRef, params),
+    (evt) => {
+      if (sessionEpochRef.current !== epoch) return;
+      dispatchNativeStreamEvent(
+        evt,
+        assistantStepId,
+        waitMode,
+        bufferedRef,
+        params
+      );
+    },
     {
       fileIds,
       agentId: selectedAgentId ?? undefined,
@@ -391,6 +406,7 @@ async function executeNativeSend(
     }
   );
 
+  if (sessionEpochRef.current !== epoch) return;
   await loadSessionDetail(sid);
   void refreshSessions();
 }

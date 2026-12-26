@@ -34,6 +34,20 @@ interface StreamMessage {
   message?: string;
 }
 
+const ALLOWED_FRAME_MIME_TYPES = new Set([
+  "image/png",
+  "image/jpeg",
+  "image/webp",
+  "image/gif",
+]);
+const SAFE_BASE64_RE = /^[A-Za-z0-9+/=\s]+$/;
+
+function sanitizeFrameMimeType(raw?: string): string | null {
+  if (!raw) return "image/png";
+  const normalized = raw.trim().toLowerCase();
+  return ALLOWED_FRAME_MIME_TYPES.has(normalized) ? normalized : null;
+}
+
 function useComputerStream(
   agentId: string,
   displayNumber: number | null | undefined
@@ -56,6 +70,8 @@ function useComputerStream(
   const [frameSrc, setFrameSrc] = useState<string | null>(null);
   const [warning, setWarning] = useState<string | null>(null);
   const wsRef = useRef<WebSocket | null>(null);
+  const connectSeqRef = useRef(0);
+  const unmountedRef = useRef(false);
 
   useEffect(() => {
     setLiveStatus(persistentComputer.sandboxStatus);
@@ -68,6 +84,8 @@ function useComputerStream(
   }, [displayNumber]);
 
   const connectStream = useCallback(async () => {
+    const seq = ++connectSeqRef.current;
+
     if (mode === "preview") {
       setLiveStatus(persistentComputer.sandboxStatus);
       setLiveDisplayNumber(displayNumber ?? 10);
@@ -83,6 +101,9 @@ function useComputerStream(
     setWarning(null);
     try {
       const issued = await createDisplayTicket(agentId);
+      if (unmountedRef.current || connectSeqRef.current !== seq) {
+        return;
+      }
       if (!issued || !issued.wsUrl) {
         setConnecting(false);
         return;
@@ -92,14 +113,23 @@ function useComputerStream(
 
       const ws = new WebSocket(issued.wsUrl, ["binary"]);
       ws.binaryType = "arraybuffer";
+      if (unmountedRef.current || connectSeqRef.current !== seq) {
+        ws.close();
+        return;
+      }
       wsRef.current = ws;
 
       ws.onopen = () => {
+        if (unmountedRef.current || connectSeqRef.current !== seq) {
+          ws.close();
+          return;
+        }
         setConnecting(false);
         setLiveStatus("running");
         setWarning(null);
       };
       ws.onmessage = (ev) => {
+        if (unmountedRef.current || connectSeqRef.current !== seq) return;
         if (typeof ev.data !== "string") {
           setLiveStatus("running");
           setWarning(null);
@@ -107,12 +137,13 @@ function useComputerStream(
         }
         try {
           const msg = JSON.parse(ev.data) as StreamMessage;
-          if (msg.type === "frame" && msg.data) {
-            setFrameSrc(
-              `data:${msg.mimeType || "image/png"};base64,${msg.data}`
-            );
-            setLiveStatus("running");
-            setWarning(null);
+          if (msg.type === "frame" && typeof msg.data === "string" && msg.data.length > 0) {
+            const safeMime = sanitizeFrameMimeType(msg.mimeType);
+            if (safeMime && SAFE_BASE64_RE.test(msg.data)) {
+              setFrameSrc(`data:${safeMime};base64,${msg.data}`);
+              setLiveStatus("running");
+              setWarning(null);
+            }
           } else if (msg.type === "status") {
             if (msg.sandboxStatus) setLiveStatus(msg.sandboxStatus);
             if (typeof msg.displayNumber === "number") {
@@ -128,13 +159,16 @@ function useComputerStream(
         }
       };
       ws.onerror = () => {
+        if (unmountedRef.current || connectSeqRef.current !== seq) return;
         setConnecting(false);
         setWarning("Display stream connection interrupted.");
       };
       ws.onclose = () => {
+        if (unmountedRef.current || connectSeqRef.current !== seq) return;
         setConnecting(false);
       };
     } catch (err) {
+      if (unmountedRef.current || connectSeqRef.current !== seq) return;
       setConnecting(false);
       setWarning(
         err instanceof Error ? err.message : "Failed to connect to display."
@@ -149,8 +183,11 @@ function useComputerStream(
   ]);
 
   useEffect(() => {
+    unmountedRef.current = false;
     void connectStream();
     return () => {
+      unmountedRef.current = true;
+      connectSeqRef.current += 1;
       if (wsRef.current) {
         wsRef.current.close();
         wsRef.current = null;

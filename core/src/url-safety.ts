@@ -14,9 +14,26 @@ export interface OrrenSafeMcpUrlOptions {
   allowRelativePath?: boolean;
   /** Allow `#sample-oauth-preview` placeholder (true by default for web previews). */
   allowPreviewHash?: boolean;
+  /** Optional allowlist of trusted origins (e.g., `["https://app.example.com"]`) for absolute OAuth URLs. */
+  allowedOrigins?: string[];
 }
 
 const ALLOWED_EXTERNAL_PROTOCOLS = new Set(["https:", "http:", "mailto:"]);
+const ENCODED_TRAVERSAL_SEGMENT_RE = /\/(?:\.|%2e){2}(?:\/|$)/i;
+
+function normalizeAllowedOrigins(origins?: string[]): Set<string> | null {
+  if (!origins || origins.length === 0) return null;
+  const set = new Set<string>();
+  for (const raw of origins) {
+    if (typeof raw !== "string" || !raw.trim()) continue;
+    try {
+      set.add(new URL(raw.trim()).origin.toLowerCase());
+    } catch {
+      // Ignore malformed origin entries
+    }
+  }
+  return set;
+}
 
 /**
  * Validates that a URL is safe to open externally in a browser popup, anchor,
@@ -53,7 +70,8 @@ export function isSafeExternalUrl(rawUrl: string): boolean {
 /**
  * Validates an MCP OAuth connection URL.
  * Requires either an allowed `https:`/`http:` URL targeting `/api/mcp-oauth/...`
- * (with no embedded credentials) or, when enabled, a safe relative `/api/mcp-oauth/...` path.
+ * (with no embedded credentials, no path traversal, and matching `allowedOrigins` when specified)
+ * or, when enabled, a normalized relative `/api/mcp-oauth/...` path.
  */
 export function isSafeMcpConnectUrl(
   rawUrl: string,
@@ -71,11 +89,18 @@ export function isSafeMcpConnectUrl(
   }
   if (
     allowRelativePath &&
-    trimmed.startsWith("/api/mcp-oauth/") &&
+    trimmed.startsWith("/") &&
     !trimmed.startsWith("//") &&
     !trimmed.includes("\\")
   ) {
-    return true;
+    try {
+      const normalized = new URL(trimmed, "https://orren.invalid");
+      if (normalized.origin !== "https://orren.invalid") return false;
+      if (ENCODED_TRAVERSAL_SEGMENT_RE.test(normalized.pathname)) return false;
+      return normalized.pathname.startsWith("/api/mcp-oauth/");
+    } catch {
+      return false;
+    }
   }
 
   if (!isSafeExternalUrl(trimmed)) return false;
@@ -85,7 +110,17 @@ export function isSafeMcpConnectUrl(
     if (protocol !== "https:" && protocol !== "http:") {
       return false;
     }
-    return parsed.pathname.startsWith("/api/mcp-oauth/");
+    if (ENCODED_TRAVERSAL_SEGMENT_RE.test(parsed.pathname)) {
+      return false;
+    }
+    if (!parsed.pathname.startsWith("/api/mcp-oauth/")) {
+      return false;
+    }
+    const allowedOrigins = normalizeAllowedOrigins(options?.allowedOrigins);
+    if (allowedOrigins !== null) {
+      return allowedOrigins.has(parsed.origin.toLowerCase());
+    }
+    return true;
   } catch {
     return false;
   }

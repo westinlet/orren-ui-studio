@@ -176,6 +176,62 @@ export function decodeJwtExpiryMs(token: string): number | null {
   return null;
 }
 
+const BASE64_ALPHABET =
+  "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+
+function decodeBase64PureJs(base64: string): string | null {
+  const clean = base64.replace(/[\r\n\s]/g, "").replace(/=+$/, "");
+  const bytes: number[] = [];
+  let buffer = 0;
+  let bitsCollected = 0;
+
+  for (let i = 0; i < clean.length; i += 1) {
+    const val = BASE64_ALPHABET.indexOf(clean[i]!);
+    if (val === -1) return null;
+    buffer = (buffer << 6) | val;
+    bitsCollected += 6;
+    if (bitsCollected >= 8) {
+      bitsCollected -= 8;
+      bytes.push((buffer >> bitsCollected) & 0xff);
+    }
+  }
+
+  if (typeof TextDecoder !== "undefined") {
+    return new TextDecoder("utf-8", { fatal: false }).decode(
+      new Uint8Array(bytes)
+    );
+  }
+
+  // Fallback UTF-8 decoding for minimal JS runtimes (e.g. Hermes without TextDecoder)
+  let out = "";
+  for (let i = 0; i < bytes.length; ) {
+    const b0 = bytes[i++]!;
+    if (b0 < 0x80) {
+      out += String.fromCharCode(b0);
+    } else if ((b0 & 0xe0) === 0xc0 && i < bytes.length) {
+      const b1 = bytes[i++]!;
+      out += String.fromCharCode(((b0 & 0x1f) << 6) | (b1 & 0x3f));
+    } else if ((b0 & 0xf0) === 0xe0 && i + 1 < bytes.length) {
+      const b1 = bytes[i++]!;
+      const b2 = bytes[i++]!;
+      out += String.fromCharCode(
+        ((b0 & 0x0f) << 12) | ((b1 & 0x3f) << 6) | (b2 & 0x3f)
+      );
+    } else if ((b0 & 0xf8) === 0xf0 && i + 2 < bytes.length) {
+      const b1 = bytes[i++]!;
+      const b2 = bytes[i++]!;
+      const b3 = bytes[i++]!;
+      const cp =
+        ((b0 & 0x07) << 18) |
+        ((b1 & 0x3f) << 12) |
+        ((b2 & 0x3f) << 6) |
+        (b3 & 0x3f);
+      out += String.fromCodePoint(cp);
+    }
+  }
+  return out;
+}
+
 function decodeBase64Utf8(base64: string): string | null {
   const g = globalThis as { atob?: (data: string) => string };
   if (typeof g.atob === "function") {
@@ -184,5 +240,5 @@ function decodeBase64Utf8(base64: string): string | null {
   if (typeof Buffer !== "undefined") {
     return Buffer.from(base64, "base64").toString("utf8");
   }
-  return null;
+  return decodeBase64PureJs(base64);
 }

@@ -22,6 +22,7 @@ export interface UseNativeSessionsParams {
   selectedAgentId: string | null;
   activeSessionId: string | null;
   streamAbortRef: React.MutableRefObject<AbortController | null>;
+  sessionEpochRef: React.MutableRefObject<number>;
   setAgents: React.Dispatch<React.SetStateAction<OrrenAgentInfo[]>>;
   setSelectedAgentId: React.Dispatch<React.SetStateAction<string | null>>;
   setActiveSessionId: React.Dispatch<React.SetStateAction<string | null>>;
@@ -49,6 +50,7 @@ function useSessionLifecycleActions(
     selectedAgentId,
     activeSessionId,
     streamAbortRef,
+    sessionEpochRef,
     setSelectedAgentId,
     setActiveSessionId,
     setSteps,
@@ -63,15 +65,17 @@ function useSessionLifecycleActions(
 
   const selectSession = useCallback(
     async (sessionId: string) => {
+      sessionEpochRef.current += 1;
       streamAbortRef.current?.abort();
       setActiveSessionId(sessionId);
       setError(null);
       await loadSessionDetail(sessionId);
     },
-    [loadSessionDetail, setActiveSessionId, setError, streamAbortRef]
+    [loadSessionDetail, sessionEpochRef, setActiveSessionId, setError, streamAbortRef]
   );
 
   const startNewSession = useCallback(async () => {
+    const epoch = ++sessionEpochRef.current;
     streamAbortRef.current?.abort();
     setError(null);
     setPendingApprovals([]);
@@ -88,11 +92,13 @@ function useSessionLifecycleActions(
       const created = await client.createSession({
         agentId: selectedAgentId ?? undefined,
       });
+      if (sessionEpochRef.current !== epoch) return;
       setSessions((prev) => [created, ...prev]);
       setActiveSessionId(created._id);
       setSteps([]);
       onSessionChange?.(created);
     } catch (err) {
+      if (sessionEpochRef.current !== epoch) return;
       reportError(err);
     }
   }, [
@@ -102,6 +108,7 @@ function useSessionLifecycleActions(
     onSessionChange,
     reportError,
     selectedAgentId,
+    sessionEpochRef,
     setActiveSessionId,
     setEditingQueuedItem,
     setError,
@@ -169,6 +176,7 @@ export function useNativeSessions(params: UseNativeSessionsParams) {
     client,
     designPreview,
     selectedAgentId,
+    sessionEpochRef,
     setAgents,
     setSelectedAgentId,
     setSteps,
@@ -227,9 +235,11 @@ export function useNativeSessions(params: UseNativeSessionsParams) {
   const loadSessionDetail = useCallback(
     async (sessionId: string) => {
       if (designPreview) return;
+      const epoch = sessionEpochRef.current;
       setIsLoadingSteps(true);
       try {
         const data = await client.getSession(sessionId);
+        if (sessionEpochRef.current !== epoch) return;
         setSteps(normalizeGatewaySteps(data.steps ?? []));
         setPendingApprovals(data.pendingApprovals ?? []);
         setPendingQuestions(data.pendingQuestions ?? []);
@@ -242,9 +252,12 @@ export function useNativeSessions(params: UseNativeSessionsParams) {
         if (data.session.agentId) setSelectedAgentId(data.session.agentId);
         onSessionChange?.(data.session);
       } catch (err) {
+        if (sessionEpochRef.current !== epoch) return;
         reportError(err);
       } finally {
-        setIsLoadingSteps(false);
+        if (sessionEpochRef.current === epoch) {
+          setIsLoadingSteps(false);
+        }
       }
     },
     [
@@ -252,6 +265,7 @@ export function useNativeSessions(params: UseNativeSessionsParams) {
       designPreview,
       onSessionChange,
       reportError,
+      sessionEpochRef,
       setPendingApprovals,
       setPendingQuestions,
       setQueue,

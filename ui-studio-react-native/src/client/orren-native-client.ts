@@ -1,5 +1,6 @@
 import {
   ORREN_LIMIT_ERROR_CODES,
+  decodeJwtExpiryMs,
   flushSseJsonBuffer,
   mapLimitCodeToStatus,
   parseSseJsonChunk,
@@ -217,6 +218,33 @@ export class OrrenNativeClient {
     this.opts = opts;
     this.attestationProvider =
       opts.attestationProvider ?? createNativeAttestationProvider(opts.storage);
+  }
+
+  public updateOptions(next: OrrenNativeClientOptions): void {
+    const prev = this.opts;
+    const identityChanged =
+      prev.gatewayUrl !== next.gatewayUrl ||
+      prev.proxyUrl !== next.proxyUrl ||
+      prev.authToken !== next.authToken ||
+      prev.embedId !== next.embedId ||
+      prev.mobileEmbedId !== next.mobileEmbedId ||
+      prev.useMobileAttestation !== next.useMobileAttestation;
+    this.opts = next;
+    if (next.attestationProvider && next.attestationProvider !== prev.attestationProvider) {
+      this.attestationProvider = next.attestationProvider;
+    } else if (!next.attestationProvider && prev.storage !== next.storage) {
+      this.attestationProvider = createNativeAttestationProvider(next.storage);
+    }
+    if (identityChanged) {
+      this.cachedToken = null;
+      this.cachedTokenExpiresAt = 0;
+      this.tokenRequiresPoP = false;
+      this.remoteConfigCache = null;
+      if (prev.embedId !== next.embedId || prev.mobileEmbedId !== next.mobileEmbedId) {
+        this.attestedKeyId = null;
+        this.attestedDone = false;
+      }
+    }
   }
 
   public getBaseUrl(): string {
@@ -487,28 +515,7 @@ export class OrrenNativeClient {
         }
         const res = await this.opts.getClientToken({ mobileDeviceKeyId });
         const tok = typeof res === "string" ? res : res.token;
-        let jwtExpMs: number | null = null;
-        const parts = tok.split(".");
-        if (parts.length === 3 && parts[1]) {
-          try {
-            const normalized = parts[1].replace(/-/g, "+").replace(/_/g, "/");
-            const padded = normalized.padEnd(Math.ceil(normalized.length / 4) * 4, "=");
-            const decoded =
-              typeof atob === "function"
-                ? atob(padded)
-                : typeof Buffer !== "undefined"
-                  ? Buffer.from(padded, "base64").toString("utf8")
-                  : null;
-            if (decoded) {
-              const parsed = JSON.parse(decoded) as { exp?: unknown };
-              if (typeof parsed.exp === "number" && Number.isFinite(parsed.exp)) {
-                jwtExpMs = parsed.exp * 1000;
-              }
-            }
-          } catch {
-            // Opaque token
-          }
-        }
+        const jwtExpMs = decodeJwtExpiryMs(tok);
         if (typeof res === "string") {
           const fallback = Date.now() + 240_000;
           this.cachedToken = res;
@@ -698,7 +705,16 @@ export class OrrenNativeClient {
           xhr.setRequestHeader(k, v);
         }
 
+        const isJsonResponse = () => {
+          const ct =
+            typeof xhr.getResponseHeader === "function"
+              ? (xhr.getResponseHeader("Content-Type") || "").toLowerCase()
+              : "";
+          return ct.includes("application/json") && !ct.includes("text/event-stream");
+        };
+
         const flushDelta = () => {
+          if (isJsonResponse()) return;
           const text = xhr.responseText || "";
           if (text.length > lastIndex) {
             const delta = text.slice(lastIndex);
@@ -714,9 +730,36 @@ export class OrrenNativeClient {
           }
         };
         xhr.onload = () => {
-          flushDelta();
           cleanup();
           if (xhr.status >= 200 && xhr.status < 300) {
+            if (isJsonResponse()) {
+              let parsedJson: Record<string, unknown> = {};
+              try {
+                const raw = JSON.parse(xhr.responseText || "{}") as unknown;
+                if (raw && typeof raw === "object" && !Array.isArray(raw)) {
+                  parsedJson = raw as Record<string, unknown>;
+                }
+              } catch {
+                // ignore malformed JSON
+              }
+              if (parsedJson.steered === true) {
+                const bodyObj =
+                  body && typeof body === "object"
+                    ? (body as { content?: unknown })
+                    : null;
+                onEvent({
+                  type: "steer_injected",
+                  ...(typeof bodyObj?.content === "string"
+                    ? { content: bodyObj.content }
+                    : {}),
+                });
+              } else {
+                onEvent({ type: "turn_complete" });
+              }
+              resolve();
+              return;
+            }
+            flushDelta();
             flushSseJsonBuffer(bufferRef, onEvent);
             resolve();
           } else {
@@ -773,8 +816,29 @@ export class OrrenNativeClient {
         res.headers.get("Retry-After")
       );
     }
-    const reader = res.body?.getReader();
-    if (!reader) return;
+    const contentType = (res.headers.get("content-type") || "").toLowerCase();
+    if (!contentType.includes("text/event-stream") || !res.body) {
+      const parsedJson = (await res.json().catch(() => ({}))) as Record<
+        string,
+        unknown
+      >;
+      if (parsedJson.steered === true) {
+        const bodyObj =
+          body && typeof body === "object"
+            ? (body as { content?: unknown })
+            : null;
+        onEvent({
+          type: "steer_injected",
+          ...(typeof bodyObj?.content === "string"
+            ? { content: bodyObj.content }
+            : {}),
+        });
+      } else {
+        onEvent({ type: "turn_complete" });
+      }
+      return;
+    }
+    const reader = res.body.getReader();
     const decoder = new TextDecoder();
     const bufferRef = { value: "" };
     while (true) {
@@ -1251,12 +1315,58 @@ export class OrrenNativeClient {
   public async editArtifactPage(
     artifactId: string,
     payload: { baseRevision: number; content: string; title?: string }
-  ): Promise<{ ok?: boolean; conflict?: boolean; revision?: number; markdown?: string }> {
-    return this.requestJson(
-      "PATCH",
-      `/artifacts/${encodeURIComponent(artifactId)}`,
-      payload
-    );
+  ): Promise<{
+    ok?: boolean;
+    conflict?: boolean;
+    revision?: number;
+    markdown?: string;
+    error?: string;
+  }> {
+    const apiBase = this.getApiBaseUrl();
+    const path = `/artifacts/${encodeURIComponent(artifactId)}`;
+    const url = `${apiBase}${path}`;
+    const execute = async (forceRefresh: boolean) => {
+      const headers = await this.buildRequestHeaders(
+        "PATCH",
+        path,
+        { "Content-Type": "application/json" },
+        forceRefresh
+      );
+      return fetch(url, {
+        method: "PATCH",
+        headers,
+        body: JSON.stringify(payload),
+      });
+    };
+
+    let res = await execute(false);
+    if (res.status === 401 && !this.opts.authToken && !this.opts.proxyUrl) {
+      res = await execute(true);
+    }
+
+    const data = (await res.json().catch(() => ({}))) as Record<string, unknown>;
+    if (res.status === 409) {
+      return {
+        ...(data as { revision?: number; markdown?: string; error?: string }),
+        ok: false,
+        conflict: true,
+      };
+    }
+    if (!res.ok) {
+      throw new OrrenApiError(
+        (typeof data.error === "string" && data.error) ||
+          `Request failed (${res.status})`,
+        res.status,
+        data,
+        res.headers.get("Retry-After")
+      );
+    }
+    return data as {
+      ok?: boolean;
+      conflict?: boolean;
+      revision?: number;
+      markdown?: string;
+    };
   }
 
   public async createArtifactComment(

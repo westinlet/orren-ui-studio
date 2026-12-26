@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Linking, useColorScheme } from "react-native";
 import { isSafeExternalUrl } from "@westinlet/orren-core";
 import {
@@ -55,24 +55,13 @@ export function useNativeConfigAndLimits({
   );
   const [limitError, setLimitError] = useState<OrrenLimitEventInfo | null>(null);
 
-  const client = useMemo(
-    () => new OrrenNativeClient(clientOpts),
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [
-      clientOpts.gatewayUrl,
-      clientOpts.proxyUrl,
-      clientOpts.authToken,
-      clientOpts.embedId,
-      clientOpts.mobileEmbedId,
-      clientOpts.useMobileAttestation,
-      clientOpts.agentId,
-      clientOpts.environment,
-      clientOpts.environmentId,
-      clientOpts.traceparent,
-      clientOpts.tracestate,
-      clientOpts.getTraceHeaders,
-    ]
-  );
+  const clientRef = useRef<OrrenNativeClient | null>(null);
+  if (!clientRef.current) {
+    clientRef.current = new OrrenNativeClient(clientOpts);
+  } else {
+    clientRef.current.updateOptions(clientOpts);
+  }
+  const client = clientRef.current;
 
   const adapters = useMemo<OrrenNativeAdapters>(
     () => ({

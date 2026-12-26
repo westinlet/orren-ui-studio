@@ -101,27 +101,33 @@ const TAG_ALLOWED_ATTRS: Record<string, ReadonlySet<string>> = {
 };
 
 function decodeHtmlEntitiesForValidation(raw: string): string {
-  return raw
-    .replace(/&#x([0-9a-f]+);?/gi, (_m, hex: string) => {
-      const cp = Number.parseInt(hex, 16);
-      return Number.isFinite(cp) && cp >= 0 && cp <= 0x10ffff
-        ? String.fromCodePoint(cp)
-        : "";
-    })
-    .replace(/&#([0-9]+);?/g, (_m, dec: string) => {
-      const cp = Number.parseInt(dec, 10);
-      return Number.isFinite(cp) && cp >= 0 && cp <= 0x10ffff
-        ? String.fromCodePoint(cp)
-        : "";
-    })
-    .replace(/&colon;/gi, ":")
-    .replace(/&tab;/gi, "\t")
-    .replace(/&newline;/gi, "\n")
-    .replace(/&amp;/gi, "&")
-    .replace(/&lt;/gi, "<")
-    .replace(/&gt;/gi, ">")
-    .replace(/&quot;/gi, '"')
-    .replace(/&#39;|&apos;/gi, "'");
+  let current = raw;
+  for (let i = 0; i < 3; i += 1) {
+    const next = current
+      .replace(/&#x([0-9a-f]+);?/gi, (_m, hex: string) => {
+        const cp = Number.parseInt(hex, 16);
+        return Number.isFinite(cp) && cp >= 0 && cp <= 0x10ffff
+          ? String.fromCodePoint(cp)
+          : "";
+      })
+      .replace(/&#([0-9]+);?/g, (_m, dec: string) => {
+        const cp = Number.parseInt(dec, 10);
+        return Number.isFinite(cp) && cp >= 0 && cp <= 0x10ffff
+          ? String.fromCodePoint(cp)
+          : "";
+      })
+      .replace(/&colon;?/gi, ":")
+      .replace(/&tab;?/gi, "\t")
+      .replace(/&newline;?/gi, "\n")
+      .replace(/&amp;?/gi, "&")
+      .replace(/&lt;?/gi, "<")
+      .replace(/&gt;?/gi, ">")
+      .replace(/&quot;?/gi, '"')
+      .replace(/&#39;|&apos;?/gi, "'");
+    if (next === current) break;
+    current = next;
+  }
+  return current;
 }
 
 function escapeHtmlAttrValue(val: string): string {
@@ -267,12 +273,12 @@ function parseAndSanitizeTagAttributes(
 ): string {
   const attrs = new Map<string, string>();
   const attrRe =
-    /([a-zA-Z][a-zA-Z0-9_:-]*)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+)))?/g;
+    /([a-zA-Z][a-zA-Z0-9_:-]*)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|`([^`]*)`|([^\s"'=<>`]+)))?/g;
   let match: RegExpExecArray | null;
   while ((match = attrRe.exec(attrSource)) !== null) {
     const attrName = match[1];
     if (!attrName) continue;
-    const rawVal = match[2] ?? match[3] ?? match[4] ?? "";
+    const rawVal = match[2] ?? match[3] ?? match[4] ?? match[5] ?? "";
     const sanitized = sanitizeAttribute(tagName, attrName, rawVal);
     if (sanitized) {
       attrs.set(sanitized[0], sanitized[1]);
@@ -290,21 +296,42 @@ function parseAndSanitizeTagAttributes(
   return serialized.length > 0 ? ` ${serialized.join(" ")}` : "";
 }
 
+const RAW_TEXT_DANGEROUS_TAGS = [
+  "script",
+  "style",
+  "iframe",
+  "noscript",
+  "template",
+  "textarea",
+  "title",
+];
+
 function stripDangerousContentBlocks(input: string): string {
   let current = input;
   const tagPattern = DANGEROUS_CONTENT_TAGS.join("|");
+  const rawTextPattern = RAW_TEXT_DANGEROUS_TAGS.join("|");
   const blockRe = new RegExp(
-    `<(${tagPattern})(?:\\s[^>]*)?>[\\s\\S]*?<\\/\\s*\\1\\s*>`,
+    `<(${tagPattern})(?:[\\s/][^>]*)?>[\\s\\S]*?<\\/\\s*\\1(?:[\\s/][^>]*)?>`,
     "gi"
   );
-  const unclosedRe = new RegExp(`<(${tagPattern})(?:\\s[^>]*)?>[\\s\\S]*$`, "gi");
+  const unclosedRawRe = new RegExp(
+    `<(${rawTextPattern})(?:[\\s/][^>]*)?>[\\s\\S]*$`,
+    "gi"
+  );
+  const residualTagRe = new RegExp(
+    `<\\/?\\s*(?:${tagPattern})(?:[\\s/][^>]*)?>`,
+    "gi"
+  );
   const commentRe = /<!--[\s\S]*?-->/g;
+  const unclosedCommentRe = /<!--[\s\S]*$/g;
 
-  for (let i = 0; i < 6; i += 1) {
+  for (let i = 0; i < 32; i += 1) {
     const next = current
       .replace(commentRe, "")
+      .replace(unclosedCommentRe, "")
       .replace(blockRe, "")
-      .replace(unclosedRe, "");
+      .replace(unclosedRawRe, "")
+      .replace(residualTagRe, "");
     if (next === current) break;
     current = next;
   }
@@ -352,9 +379,10 @@ export function sanitizeMarkdownHtml(html: string): string {
     }
 
     if (cursor >= len) {
-      // Unclosed `<...` at EOF — escape literally so it cannot form a tag
-      out += "&lt;" + withoutDangerous.slice(lt + 1);
-      break;
+      // Unclosed `<...` or unclosed quote at EOF — escape ONLY this `<` and continue sanitizing the remainder
+      out += "&lt;";
+      idx = lt + 1;
+      continue;
     }
 
     const inner = withoutDangerous.slice(lt + 1, cursor).trim();

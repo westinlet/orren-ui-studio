@@ -1,5 +1,6 @@
 import React, { useMemo, useState } from "react";
 import { Pressable, ScrollView, Text, View, type StyleProp, type TextStyle } from "react-native";
+import { isSafeExternalUrl } from "@westinlet/orren-core";
 import { useOrren } from "../../context/orren-provider";
 import type { ResolvedOrrenTheme } from "../../theme";
 
@@ -154,7 +155,7 @@ function renderInlineTokens(
     if (linkMatch) {
       const [, label, rawHref] = linkMatch;
       const href = rawHref.trim();
-      const isSafeHref = /^(?:https?:\/\/|mailto:)/i.test(href);
+      const isSafeHref = isSafeExternalUrl(href);
       if (!isSafeHref) {
         return (
           <Text key={key} style={{ color }}>

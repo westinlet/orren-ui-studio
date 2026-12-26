@@ -35,8 +35,14 @@ function resolveValidatedOAuthUrl(rawUrl: string): {
 function openOAuthPopup(
   safeUrl: string,
   popupRef: React.MutableRefObject<Window | null>,
+  pollTimerRef: React.MutableRefObject<ReturnType<typeof setInterval> | null>,
   onClosed: () => void
 ): void {
+  if (pollTimerRef.current !== null) {
+    clearInterval(pollTimerRef.current);
+    pollTimerRef.current = null;
+  }
+
   const width = 560;
   const height = 720;
   const left = Math.max(
@@ -61,9 +67,12 @@ function openOAuthPopup(
     return;
   }
 
-  const poll = setInterval(() => {
+  pollTimerRef.current = setInterval(() => {
     if (popup.closed) {
-      clearInterval(poll);
+      if (pollTimerRef.current !== null) {
+        clearInterval(pollTimerRef.current);
+        pollTimerRef.current = null;
+      }
       popupRef.current = null;
       onClosed();
     }
@@ -81,9 +90,19 @@ export function OrrenMcpConnectCard({
   const [justConnected, setJustConnected] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const popupRef = useRef<Window | null>(null);
+  const pollTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const expectedOriginRef = useRef<string | null>(null);
 
   const connected = isConnected || justConnected;
+
+  useEffect(() => {
+    return () => {
+      if (pollTimerRef.current !== null) {
+        clearInterval(pollTimerRef.current);
+        pollTimerRef.current = null;
+      }
+    };
+  }, []);
 
   useEffect(() => {
     const onMessage = (event: MessageEvent) => {
@@ -162,7 +181,9 @@ export function OrrenMcpConnectCard({
     }
 
     expectedOriginRef.current = validated.origin;
-    openOAuthPopup(validated.safeUrl, popupRef, () => setAuthorizing(false));
+    openOAuthPopup(validated.safeUrl, popupRef, pollTimerRef, () =>
+      setAuthorizing(false)
+    );
   };
 
   return (

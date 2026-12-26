@@ -1765,18 +1765,27 @@ export class OrrenRestClient {
       forceOverwrite?: boolean;
     }
   ): Promise<OrrenArtifactEditResult> {
-    const headers = await this.buildHeaders({ "Content-Type": "application/json" });
-    const res = await fetch(
-      `${this.getBaseUrl()}/artifacts/${encodeURIComponent(artifactId)}${this.artifactUserQuery()}`,
-      {
-        method: "PATCH",
-        headers,
-        body: JSON.stringify({
-          ...payload,
-          ...(this.opts.userId ? { userId: this.opts.userId } : {}),
-        }),
-      }
-    );
+    const doFetch = async (forceRefresh: boolean) => {
+      const headers = await this.buildHeaders(
+        { "Content-Type": "application/json" },
+        forceRefresh
+      );
+      return fetch(
+        `${this.getBaseUrl()}/artifacts/${encodeURIComponent(artifactId)}${this.artifactUserQuery()}`,
+        {
+          method: "PATCH",
+          headers,
+          body: JSON.stringify({
+            ...payload,
+            ...(this.opts.userId ? { userId: this.opts.userId } : {}),
+          }),
+        }
+      );
+    };
+    let res = await doFetch(false);
+    if (res.status === 401 && !this.opts.proxyUrl) {
+      res = await doFetch(true);
+    }
     const data = (await res.json().catch(() => ({}))) as OrrenArtifactEditResult;
     if (res.status === 409) {
       return { ...data, ok: false, conflict: true };
@@ -2066,13 +2075,19 @@ export class OrrenRestClient {
     artifactId: string,
     preview = false
   ): Promise<Blob> {
-    const headers = await this.buildHeaders();
-    const res = await fetch(
-      `${this.getBaseUrl()}/artifacts/${encodeURIComponent(artifactId)}/image${this.artifactUserQuery({
-        preview: preview ? "1" : undefined,
-      })}`,
-      { method: "GET", headers }
-    );
+    const doFetch = async (forceRefresh: boolean) => {
+      const headers = await this.buildHeaders(undefined, forceRefresh);
+      return fetch(
+        `${this.getBaseUrl()}/artifacts/${encodeURIComponent(artifactId)}/image${this.artifactUserQuery({
+          preview: preview ? "1" : undefined,
+        })}`,
+        { method: "GET", headers }
+      );
+    };
+    let res = await doFetch(false);
+    if (res.status === 401 && !this.opts.proxyUrl) {
+      res = await doFetch(true);
+    }
     if (!res.ok) {
       throw new Error(`Failed to fetch artifact image (HTTP ${res.status}).`);
     }
@@ -2089,10 +2104,19 @@ export class OrrenRestClient {
     signal?: AbortSignal
   ): Promise<void> {
     if (signal?.aborted) return;
-    const headers = await this.buildHeaders({ Accept: "text/event-stream" });
+    const doFetch = async (forceRefresh: boolean) => {
+      const headers = await this.buildHeaders(
+        { Accept: "text/event-stream" },
+        forceRefresh
+      );
+      return fetch(url, { method: "GET", headers, signal });
+    };
     let res: Response;
     try {
-      res = await fetch(url, { method: "GET", headers, signal });
+      res = await doFetch(false);
+      if (res.status === 401 && !this.opts.proxyUrl && !signal?.aborted) {
+        res = await doFetch(true);
+      }
     } catch (err) {
       if (signal?.aborted || (err instanceof Error && err.name === "AbortError")) {
         return;

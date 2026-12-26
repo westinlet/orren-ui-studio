@@ -58,13 +58,19 @@ export function OrrenArtifactViewer({
   const [draft, setDraft] = useState("");
   const [saving, setSaving] = useState(false);
   const [commentText, setCommentText] = useState("");
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     setLoading(true);
+    setErrorMsg(null);
     try {
       const res = await client.getArtifact(artifactId);
       setArtifact(res.artifact);
       setDraft(res.artifact.markdown ?? "");
+    } catch (err) {
+      setErrorMsg(
+        err instanceof Error ? err.message : "Failed to load artifact."
+      );
     } finally {
       setLoading(false);
     }
@@ -80,13 +86,24 @@ export function OrrenArtifactViewer({
   const handleSave = async () => {
     if (!artifact || !canEdit) return;
     setSaving(true);
+    setErrorMsg(null);
     try {
-      await client.editArtifactPage(artifact._id, {
+      const res = await client.editArtifactPage(artifact._id, {
         baseRevision: artifact.revision,
         content: draft,
       });
+      if (res.conflict || res.ok === false) {
+        setErrorMsg(
+          "This artifact was modified elsewhere. Reload to view the latest revision before saving."
+        );
+        return;
+      }
       setEditing(false);
       await load();
+    } catch (err) {
+      setErrorMsg(
+        err instanceof Error ? err.message : "Failed to save artifact changes."
+      );
     } finally {
       setSaving(false);
     }
@@ -94,11 +111,18 @@ export function OrrenArtifactViewer({
 
   const handleComment = async () => {
     if (!artifact || !commentText.trim()) return;
-    await client.createArtifactComment(artifact._id, {
-      body: commentText.trim(),
-    });
-    setCommentText("");
-    await load();
+    setErrorMsg(null);
+    try {
+      await client.createArtifactComment(artifact._id, {
+        body: commentText.trim(),
+      });
+      setCommentText("");
+      await load();
+    } catch (err) {
+      setErrorMsg(
+        err instanceof Error ? err.message : "Failed to post comment."
+      );
+    }
   };
 
   if (loading && !artifact) {
@@ -111,7 +135,7 @@ export function OrrenArtifactViewer({
   if (!artifact) {
     return (
       <View style={styles.center}>
-        <Text style={styles.muted}>Artifact not found.</Text>
+        <Text style={styles.muted}>{errorMsg || "Artifact not found."}</Text>
       </View>
     );
   }
@@ -143,6 +167,12 @@ export function OrrenArtifactViewer({
           </Pressable>
         )}
       </View>
+
+      {errorMsg ? (
+        <View style={styles.errorBanner}>
+          <Text style={styles.errorText}>{errorMsg}</Text>
+        </View>
+      ) : null}
 
       <ScrollView style={styles.scroll} contentContainerStyle={styles.scrollInner}>
         {artifact.type === "image" && artifact.imageUrl ? (
@@ -356,5 +386,17 @@ const styles = StyleSheet.create({
     paddingHorizontal: 10,
     paddingVertical: 6,
     fontSize: 13,
+  },
+  errorBanner: {
+    backgroundColor: "#fef2f2",
+    borderBottomWidth: 1,
+    borderBottomColor: "#fecaca",
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+  },
+  errorText: {
+    color: "#b91c1c",
+    fontSize: 12,
+    fontWeight: "500",
   },
 });

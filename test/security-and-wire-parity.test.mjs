@@ -32,6 +32,17 @@ test("sanitizeMarkdownHtml and artifactMarkdownToHtml neutralize XSS payloads wh
     '<a href="java\tscript:window.__xss=15">tab</a>',
     '<a href="data:text/html,<script>window.__xss=16</script>">data</a>',
     '<img src="data:image/svg+xml;base64,PHN2ZyBvbmxvYWQ9YWxlcnQoMSk+">',
+    // Round 2 bypass regressions: unclosed quote at EOF, slash-separated tags, semicolon-less entities, backtick attrs
+    '<a title="x><img src=x onerror="window.__xss=9">',
+    '<a title="x"><img src=x onerror="window.__xss=9">',
+    '<a title="unclosed><script>window.__xss=99</script>',
+    '<svg/onload="window.__xss=10">',
+    '<script/type=text/javascript>window.__xss=11</script>',
+    '<iframe/srcdoc="<script>window.__xss=13</script>"></iframe>',
+    '<style/type=text/css>body{background:url(javascript:window.__xss=14)}</style>',
+    '<a href="&#106avascript:window.__xss=12">no-semi</a>',
+    '<a href="&#x6a;avascript:window.__xss=12">hex</a>',
+    '<a href=`javascript:window.__xss=15`>backtick</a>',
   ];
 
   for (const payload of hostilePayloads) {
@@ -450,4 +461,158 @@ test("RN OrrenUserQuestionCard parseNativeUserQuestions safely parses Gateway qu
   });
   assert.equal(fromArray.length, 1);
   assert.deepEqual(fromArray[0].options, ["Yes", "No"]);
+});
+
+test("Round 2 SDK hardening: URL traversal & allowedOrigins, pure-JS JWT exp decode, web 401 retry, RN 409 & JSON-200 steered", async () => {
+  const { isSafeMcpConnectUrl, decodeJwtExpiryMs } = await import(
+    pathToFileURL(coreDistEsm).href
+  );
+  const { OrrenRestClient } = await import(pathToFileURL(webDistEsm).href);
+
+  // Relative path traversal blocked
+  assert.equal(isSafeMcpConnectUrl("/api/mcp-oauth/start?token=abc"), true);
+  assert.equal(isSafeMcpConnectUrl("/api/mcp-oauth/../../other"), false);
+  assert.equal(isSafeMcpConnectUrl("/api/mcp-oauth/%2e%2e/other"), false);
+  assert.equal(
+    isSafeMcpConnectUrl("https://trusted.example.com/api/mcp-oauth/start", {
+      allowedOrigins: ["https://trusted.example.com"],
+    }),
+    true
+  );
+  assert.equal(
+    isSafeMcpConnectUrl("https://phishing.example.net/api/mcp-oauth/start", {
+      allowedOrigins: ["https://trusted.example.com"],
+    }),
+    false
+  );
+
+  // Pure-JS base64url JWT exp decode works even when both atob and Buffer are absent (Hermes)
+  const expSec = 1_900_000_000;
+  const headerB64 = Buffer.from(JSON.stringify({ alg: "HS256", typ: "JWT" })).toString("base64url");
+  const payloadB64 = Buffer.from(JSON.stringify({ sub: "u1", exp: expSec })).toString("base64url");
+  const fakeJwt = `${headerB64}.${payloadB64}.sig`;
+
+  const origAtob = globalThis.atob;
+  const origBuffer = globalThis.Buffer;
+  try {
+    // @ts-expect-error testing Hermes runtime without atob/Buffer
+    globalThis.atob = undefined;
+    // @ts-expect-error testing Hermes runtime without atob/Buffer
+    globalThis.Buffer = undefined;
+    assert.equal(decodeJwtExpiryMs(fakeJwt), expSec * 1000);
+  } finally {
+    globalThis.atob = origAtob;
+    globalThis.Buffer = origBuffer;
+  }
+
+  // Web OrrenRestClient retries once on 401 for editArtifactPage and downloadArtifactImageBlob
+  let tokenCounter = 0;
+  let editAttempts = 0;
+  let blobAttempts = 0;
+  const origFetch = globalThis.fetch;
+  globalThis.fetch = async (url, init) => {
+    const u = String(url);
+    if (init?.method === "PATCH" && u.includes("/artifacts/art_1")) {
+      editAttempts += 1;
+      if (editAttempts === 1) {
+        return new Response(JSON.stringify({ error: "expired" }), { status: 401 });
+      }
+      return new Response(JSON.stringify({ ok: true, revision: 2 }), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      });
+    }
+    if (u.includes("/artifacts/art_1/image")) {
+      blobAttempts += 1;
+      if (blobAttempts === 1) {
+        return new Response("expired", { status: 401 });
+      }
+      return new Response(new Uint8Array([1, 2, 3]), {
+        status: 200,
+        headers: { "content-type": "image/png" },
+      });
+    }
+    return new Response("{}", { status: 200 });
+  };
+  try {
+    const webClient = new OrrenRestClient({
+      gatewayUrl: "https://gateway.orren.so",
+      getClientToken: async () => `web_tok_${++tokenCounter}`,
+    });
+    const edited = await webClient.editArtifactPage("art_1", {
+      baseRevision: 1,
+      content: "hello",
+    });
+    assert.equal(edited.ok, true);
+    assert.equal(editAttempts, 2);
+
+    const blob = await webClient.downloadArtifactImageBlob("art_1");
+    assert.equal(blob.size, 3);
+    assert.equal(blobAttempts, 2);
+  } finally {
+    globalThis.fetch = origFetch;
+  }
+
+  // RN OrrenNativeClient handles HTTP 409 on editArtifactPage and JSON 200 { steered: true } on streamSse
+  const rnClientSrcPath = path.join(
+    rootDir,
+    "ui-studio-react-native",
+    "src",
+    "client",
+    "orren-native-client.ts"
+  );
+  const { build } = await import("esbuild");
+  const built = await build({
+    entryPoints: [rnClientSrcPath],
+    bundle: true,
+    write: false,
+    format: "esm",
+    platform: "node",
+    plugins: [createRnTestStubPlugin()],
+  });
+  const modUrl = `data:text/javascript;base64,${Buffer.from(built.outputFiles[0].text).toString("base64")}`;
+  const { OrrenNativeClient } = await import(modUrl);
+
+  const origFetchRn = globalThis.fetch;
+  globalThis.fetch = async (url, init) => {
+    const u = String(url);
+    if (init?.method === "PATCH" && u.includes("/artifacts/art_conflict")) {
+      return new Response(JSON.stringify({ error: "Revision mismatch", revision: 5 }), {
+        status: 409,
+        headers: { "content-type": "application/json" },
+      });
+    }
+    if (u.includes("/sessions/s1/messages")) {
+      return new Response(JSON.stringify({ steered: true }), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      });
+    }
+    return new Response("{}", { status: 200 });
+  };
+  try {
+    const rnClient = new OrrenNativeClient({
+      gatewayUrl: "https://gateway.orren.so",
+      authToken: "tok_rn_2",
+    });
+    const conflictRes = await rnClient.editArtifactPage("art_conflict", {
+      baseRevision: 2,
+      content: "stale",
+    });
+    assert.equal(conflictRes.ok, false);
+    assert.equal(conflictRes.conflict, true);
+
+    const steeredEvents = [];
+    await rnClient.streamSse(
+      "POST",
+      "/sessions/s1/messages",
+      { content: "steer now" },
+      (ev) => steeredEvents.push(ev)
+    );
+    assert.equal(steeredEvents.length, 1);
+    assert.equal(steeredEvents[0].type, "steer_injected");
+    assert.equal(steeredEvents[0].content, "steer now");
+  } finally {
+    globalThis.fetch = origFetchRn;
+  }
 });

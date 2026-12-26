@@ -105,6 +105,7 @@ export function OrrenProvider(props: OrrenProviderProps) {
   const [pendingQuestions, setPendingQuestions] = useState<OrrenUserQuestionRecord[]>([]);
   const [gallery, setGallery] = useState<OrrenImageGalleryState | null>(null);
   const streamAbortRef = useRef<AbortController | null>(null);
+  const sessionEpochRef = useRef(0);
 
   const env = useNativeConfigAndLimits({
     clientOpts, localConfig, customAdapters, designPreview, selectedAgentId,
@@ -114,7 +115,7 @@ export function OrrenProvider(props: OrrenProviderProps) {
 
   const sess = useNativeSessions({
     client: env.client, config: env.config, designPreview, isStreaming,
-    selectedAgentId, activeSessionId, streamAbortRef,
+    selectedAgentId, activeSessionId, streamAbortRef, sessionEpochRef,
     setAgents, setSelectedAgentId, setActiveSessionId, setSteps, setError,
     setPendingApprovals, setPendingQuestions, setQueue, setEditingQueuedItem,
     reportError: env.reportError, onSessionChange,
@@ -123,6 +124,7 @@ export function OrrenProvider(props: OrrenProviderProps) {
   const stream = useNativeStream({
     client: env.client, config: env.config, readOnly, designPreview, agents,
     selectedAgentId, activeSessionId, stepsLength: steps.length, streamAbortRef,
+    sessionEpochRef,
     clientContext, getTurnContext, setActiveSessionId, setSessions: sess.setSessions,
     setSteps, setIsStreaming, setError, setPendingApprovals, setPendingQuestions,
     setQueue, loadSessionDetail: sess.loadSessionDetail,
@@ -137,7 +139,9 @@ export function OrrenProvider(props: OrrenProviderProps) {
 
   const interactions = useNativeInteractions({
     client: env.client, activeSessionId, designPreview,
-    setPendingApprovals, setPendingQuestions, reportError: env.reportError,
+    setPendingApprovals, setPendingQuestions,
+    loadSessionDetail: sess.loadSessionDetail,
+    reportError: env.reportError,
   });
 
   const activeSession = useMemo(

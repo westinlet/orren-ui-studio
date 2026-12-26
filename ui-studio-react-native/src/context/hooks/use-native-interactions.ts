@@ -16,6 +16,7 @@ export interface UseNativeInteractionsParams {
   designPreview: boolean;
   setPendingApprovals: React.Dispatch<React.SetStateAction<OrrenToolApprovalRecord[]>>;
   setPendingQuestions: React.Dispatch<React.SetStateAction<OrrenUserQuestionRecord[]>>;
+  loadSessionDetail?: (sessionId: string) => Promise<void>;
   reportError: (err: unknown) => void;
 }
 
@@ -25,6 +26,7 @@ export function useNativeInteractions({
   designPreview,
   setPendingApprovals,
   setPendingQuestions,
+  loadSessionDetail,
   reportError,
 }: UseNativeInteractionsParams) {
   const [sessionFiles, setSessionFiles] = useState<OrrenUploadedFile[]>([]);
@@ -44,12 +46,19 @@ export function useNativeInteractions({
           decision,
           scope
         );
-        setPendingApprovals((prev) => prev.filter((a) => a._id !== approvalId));
+        setPendingApprovals((prev) =>
+          prev.filter(
+            (a) => a._id !== approvalId && a.approvalId !== approvalId
+          )
+        );
+        if (loadSessionDetail) {
+          await loadSessionDetail(activeSessionId);
+        }
       } catch (err) {
         reportError(err);
       }
     },
-    [activeSessionId, client, reportError, setPendingApprovals]
+    [activeSessionId, client, loadSessionDetail, reportError, setPendingApprovals]
   );
 
   const answerUserQuestion = useCallback(
@@ -57,12 +66,19 @@ export function useNativeInteractions({
       if (!activeSessionId) return;
       try {
         await client.answerUserQuestion(activeSessionId, questionId, answers);
-        setPendingQuestions((prev) => prev.filter((q) => q._id !== questionId));
+        setPendingQuestions((prev) =>
+          prev.filter(
+            (q) => q._id !== questionId && q.questionId !== questionId
+          )
+        );
+        if (loadSessionDetail) {
+          await loadSessionDetail(activeSessionId);
+        }
       } catch (err) {
         reportError(err);
       }
     },
-    [activeSessionId, client, reportError, setPendingQuestions]
+    [activeSessionId, client, loadSessionDetail, reportError, setPendingQuestions]
   );
 
   const submitFeedback = useCallback(
