@@ -135,6 +135,7 @@ export {
 } from "./components/primitives/orren-tool-call-group";
 export {
   OrrenUserQuestionCard,
+  parseNativeUserQuestions,
   type OrrenUserQuestionCardProps,
 } from "./components/primitives/orren-user-question-card";
 

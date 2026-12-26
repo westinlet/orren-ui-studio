@@ -77,6 +77,9 @@ export interface OrrenCoreStreamEvent {
   toolName?: string;
   mcpServerId?: string;
   mcpServerName?: string;
+  serverName?: string;
+  connectUrl?: string;
+  expiresAt?: number;
   args?: Record<string, unknown>;
   result?: string;
   isError?: boolean;
@@ -84,6 +87,7 @@ export interface OrrenCoreStreamEvent {
   content?: string;
   runId?: string;
   nextRunId?: string;
+  targetMachineId?: string;
   usage?: OrrenStreamUsage;
   tokensBefore?: number;
   tokensAfter?: number;
@@ -91,6 +95,10 @@ export interface OrrenCoreStreamEvent {
   status?: string;
   sessionId?: string;
   title?: string;
+  artifactId?: string;
+  artifactType?: string;
+  event?: string;
+  databaseEvent?: Record<string, unknown>;
 }
 
 export type OrrenCoreDefaultMidRunBehavior = "queue" | "steer";

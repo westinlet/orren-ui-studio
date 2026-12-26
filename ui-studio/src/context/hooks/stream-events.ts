@@ -332,27 +332,73 @@ function handleSessionMetaEvent(
     );
   } else if (ev.type === "artifact_event") {
     s.setArtifactRefreshSignal((n) => n + 1);
+    const resolvedType = ev.artifactType ?? "page";
     if (
       ev.artifactId &&
       (ev.event === "created" || ev.event === "updated") &&
-      ev.artifactType === "page"
+      resolvedType === "page"
     ) {
       s.setActiveArtifactId((curr) => curr ?? ev.artifactId ?? null);
     }
-  } else if ((ev as { type?: string }).type === "database_event") {
+  } else if (ev.type === "database_event") {
     s.setDatabaseRefreshSignal((n) => n + 1);
-    const dbEvt = (
-      ev as { databaseEvent?: { databaseId?: string; tableId?: string; type?: string } }
-    ).databaseEvent;
+    const dbEvt = ev.databaseEvent ?? {
+      databaseId: ev.databaseId,
+      tableId: ev.tableId,
+      type: ev.event,
+    };
     if (
-      dbEvt?.databaseId &&
-      (dbEvt.type === "table_created" ||
+      dbEvt.databaseId &&
+      (!dbEvt.type ||
+        dbEvt.type === "table_created" ||
         dbEvt.type === "table_altered" ||
         dbEvt.type === "rows_changed")
     ) {
       s.setActiveDatabaseId((curr) => curr ?? dbEvt.databaseId ?? null);
       if (dbEvt.tableId) s.setActiveTableId((curr) => curr ?? dbEvt.tableId ?? null);
     }
+  } else if (ev.type === "session_redirect") {
+    // Multi-machine Gateway handoff notification — clear stale error and let session reload/reattach cleanly.
+    s.setError(null);
+  } else if (ev.type === "mcp_oauth_required") {
+    const serverName = ev.serverName ?? ev.mcpServerName ?? "MCP integration";
+    s.setActiveSessionDoc((prev) =>
+      prev ? { ...prev, status: "waiting_for_input" } : prev
+    );
+    if (ev.mcpServerId && ev.connectUrl) {
+      const payload = JSON.stringify({
+        type: "orren_mcp_oauth_connect",
+        status: "awaiting_user_authorization",
+        mcpServerId: ev.mcpServerId,
+        serverName,
+        reason: ev.reason ?? null,
+        connectUrl: ev.connectUrl,
+        ...(typeof ev.expiresAt === "number" ? { expiresAt: ev.expiresAt } : {}),
+      });
+      const callId = ev.toolCallId || `mcp_oauth_${ev.mcpServerId}`;
+      s.setLiveTools((prev) => [
+        ...prev.filter((t) => t.toolCallId !== callId),
+        {
+          toolCallId: callId,
+          toolName: "connect_mcp_server",
+          args: { serverName, ...(ev.reason ? { reason: ev.reason } : {}) },
+          result: payload,
+          mcpServerId: ev.mcpServerId,
+          mcpServerName: serverName,
+          startedAt: Date.now(),
+          done: true,
+        },
+      ]);
+    }
+  } else if (ev.type === "run_failed") {
+    s.setActiveSessionDoc((prev) =>
+      prev ? { ...prev, status: "error" } : prev
+    );
+    s.setError(ev.message || "Agent run failed.");
+  } else if (ev.type === "run_cancelled") {
+    s.setActiveSessionDoc((prev) =>
+      prev ? { ...prev, status: "idle" } : prev
+    );
   } else if (ev.type === "queue_updated" && ev.queue) {
     const nextQueue = ev.queue;
     s.setMessageQueue(nextQueue);

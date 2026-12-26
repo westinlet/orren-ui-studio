@@ -115,6 +115,27 @@ export function parseSseJsonChunk<TEvent = Record<string, unknown>>(
 }
 
 /**
+ * Flushes any trailing SSE JSON frame buffered without a terminating `\n\n` at stream EOF.
+ */
+export function flushSseJsonBuffer<TEvent = Record<string, unknown>>(
+  bufferRef: { value: string },
+  onEvent: (event: TEvent) => void
+): void {
+  const trailing = bufferRef.value.trim();
+  bufferRef.value = "";
+  if (!trailing) return;
+  const frame = parseRawSseBlock(trailing);
+  if (!frame) return;
+  const raw = frame.data.trim();
+  if (!raw || raw === "[DONE]") return;
+  try {
+    onEvent(JSON.parse(raw) as TEvent);
+  } catch {
+    // Ignore malformed trailing JSON frame
+  }
+}
+
+/**
  * Parses a JSON WebSocket text frame into a normalized `OrrenWsFrame`.
  */
 export function parseWsFrame(raw: string): OrrenWsFrame | null {

@@ -8,27 +8,57 @@ export interface OrrenToolApprovalCardProps {
   approval: OrrenToolApprovalRecord;
 }
 
+function parseApprovalToolArgs(
+  approval: OrrenToolApprovalRecord
+): Record<string, unknown> | undefined {
+  if (approval.toolArgs !== undefined) {
+    if (typeof approval.toolArgs === "string") {
+      try {
+        const parsed = JSON.parse(approval.toolArgs) as unknown;
+        if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+          return parsed as Record<string, unknown>;
+        }
+      } catch {
+        return { raw: approval.toolArgs };
+      }
+    } else if (
+      typeof approval.toolArgs === "object" &&
+      approval.toolArgs !== null
+    ) {
+      return approval.toolArgs;
+    }
+  }
+  return approval.args;
+}
+
 export function OrrenToolApprovalCard({ approval }: OrrenToolApprovalCardProps) {
   const { theme, resolveToolApproval, agentNamesById, formatToolCall } =
     useOrren();
   const [busy, setBusy] = useState(false);
 
+  const serverName = approval.serverName ?? approval.mcpServerName;
+  const parsedArgs = useMemo(
+    () => parseApprovalToolArgs(approval),
+    [approval]
+  );
+
   const formatted = useMemo(
     () =>
       formatToolCallDisplay(
         {
-          toolName: approval.toolName,
-          mcpServerName: approval.mcpServerName,
-          args: approval.args,
+          toolName: approval.qualifiedToolName || approval.toolName,
+          mcpServerName: serverName,
+          args: parsedArgs,
           status: "pending",
           agentNamesById,
         },
         formatToolCall
       ),
     [
+      approval.qualifiedToolName,
       approval.toolName,
-      approval.mcpServerName,
-      approval.args,
+      serverName,
+      parsedArgs,
       agentNamesById,
       formatToolCall,
     ]
@@ -40,7 +70,11 @@ export function OrrenToolApprovalCard({ approval }: OrrenToolApprovalCardProps) 
   ) => {
     setBusy(true);
     try {
-      await resolveToolApproval(approval._id, decision, scope);
+      await resolveToolApproval(
+        approval.approvalId || approval._id,
+        decision,
+        scope
+      );
     } finally {
       setBusy(false);
     }
@@ -89,7 +123,7 @@ export function OrrenToolApprovalCard({ approval }: OrrenToolApprovalCardProps) 
         </Text>
       </View>
 
-      {approval.args && (
+      {parsedArgs && (
         <View
           style={{
             borderRadius: theme.radiusSm,
@@ -104,7 +138,7 @@ export function OrrenToolApprovalCard({ approval }: OrrenToolApprovalCardProps) 
               fontFamily: theme.monoFontFamily,
             }}
           >
-            {JSON.stringify(approval.args, null, 2)}
+            {JSON.stringify(parsedArgs, null, 2)}
           </Text>
         </View>
       )}

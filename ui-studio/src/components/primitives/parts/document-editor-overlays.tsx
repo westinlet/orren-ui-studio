@@ -16,6 +16,8 @@ import {
   Quote,
   Strikethrough,
 } from "lucide-react";
+import { isSafeExternalUrl } from "@westinlet/orren-core";
+import { sanitizeMarkdownHtml } from "../../../lib/artifact-markdown";
 import { cn } from "../../../lib/utils";
 import type { OrrenArtifactCommentAnchor } from "../../../types";
 import type {
@@ -233,10 +235,11 @@ export function DocumentEditorBubble({
               const prev = editor.getAttributes("link").href as string | undefined;
               const url = window.prompt("Link URL", prev || "https://");
               if (url === null) return;
-              if (!url.trim()) {
+              const trimmed = url.trim();
+              if (!trimmed) {
                 editor.chain().focus().unsetLink().run();
-              } else {
-                editor.chain().focus().setLink({ href: url.trim() }).run();
+              } else if (isSafeExternalUrl(trimmed)) {
+                editor.chain().focus().setLink({ href: trimmed }).run();
               }
             }}
             title="Link"
@@ -350,7 +353,7 @@ export function DocumentEditorSurface({
           const cid = mark?.getAttribute("data-orren-comment-id");
           if (cid) onSelectComment?.(cid);
         }}
-        dangerouslySetInnerHTML={{ __html: reviewHtml }}
+        dangerouslySetInnerHTML={{ __html: sanitizeMarkdownHtml(reviewHtml) }}
       />
     );
   }

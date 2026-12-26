@@ -22,6 +22,7 @@ import {
   Quote,
   Table as TableIcon,
 } from "lucide-react";
+import { isSafeExternalUrl } from "@westinlet/orren-core";
 import type { OrrenArtifactComment } from "../../../types";
 
 export interface SlashCommandItem {
@@ -79,6 +80,8 @@ export function createDocumentEditorExtensions() {
     LinkExt.configure({
       openOnClick: false,
       autolink: true,
+      isAllowedUri: (url) => isSafeExternalUrl(url),
+      shouldAutoLink: (url) => isSafeExternalUrl(url),
     }),
     ImageExt.configure({
       allowBase64: false,

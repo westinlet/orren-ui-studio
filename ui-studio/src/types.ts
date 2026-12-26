@@ -1929,10 +1929,12 @@ export interface OrrenPersistentListPayload {
 export interface OrrenDisplayStreamTicket {
   ticket: string;
   expiresAt: number;
-  computerId: string;
+  computerId?: string;
   displayNumber: number;
-  width: number;
-  height: number;
+  width?: number;
+  height?: number;
+  mode?: "watch" | "control";
+  wsPath?: string;
   sandboxStatus: OrrenSandboxStatus;
 }
 

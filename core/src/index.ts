@@ -25,6 +25,7 @@ export {
 export {
   createSseFrameParser,
   parseSseJsonChunk,
+  flushSseJsonBuffer,
   parseWsFrame,
   decodeJwtExpiryMs,
   type OrrenSseParser,
@@ -36,6 +37,7 @@ export {
   reduceHeadlessStreamEvent,
   upsertById,
   removeById,
+  type OrrenHeadlessMcpOauthNotice,
   type OrrenHeadlessToolCall,
   type OrrenHeadlessRunState,
 } from "./state";

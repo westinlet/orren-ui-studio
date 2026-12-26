@@ -90,15 +90,23 @@ function useComputerStream(
       setLiveDisplayNumber(issued.ticket.displayNumber);
       setLiveStatus(issued.ticket.sandboxStatus);
 
-      const ws = new WebSocket(issued.wsUrl);
+      const ws = new WebSocket(issued.wsUrl, ["binary"]);
+      ws.binaryType = "arraybuffer";
       wsRef.current = ws;
 
       ws.onopen = () => {
         setConnecting(false);
+        setLiveStatus("running");
+        setWarning(null);
       };
       ws.onmessage = (ev) => {
+        if (typeof ev.data !== "string") {
+          setLiveStatus("running");
+          setWarning(null);
+          return;
+        }
         try {
-          const msg = JSON.parse(String(ev.data)) as StreamMessage;
+          const msg = JSON.parse(ev.data) as StreamMessage;
           if (msg.type === "frame" && msg.data) {
             setFrameSrc(
               `data:${msg.mimeType || "image/png"};base64,${msg.data}`
@@ -116,7 +124,7 @@ function useComputerStream(
             setWarning(msg.message);
           }
         } catch {
-          // Ignore malformed message
+          // Ignore non-JSON VNC control messages
         }
       };
       ws.onerror = () => {

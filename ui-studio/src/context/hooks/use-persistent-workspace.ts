@@ -153,7 +153,10 @@ function useComputerControls(
       const client = clientRef.current;
       if (!client || !hasLiveCredentials) return null;
       const ticket = await client.createDisplayStreamTicket(targetAgentId);
-      const wsUrl = client.getDisplayStreamWsUrl(ticket.ticket);
+      const wsUrl =
+        ticket.wsPath && ticket.wsPath.includes("/persistent/computer/vnc")
+          ? client.getVncWsUrlFromPath(ticket.wsPath)
+          : client.getDisplayStreamWsUrl(ticket.ticket, ticket.mode ?? "watch");
       return { ticket, wsUrl };
     },
     [clientRef, effectiveSandboxStatus, hasLiveCredentials, mode]

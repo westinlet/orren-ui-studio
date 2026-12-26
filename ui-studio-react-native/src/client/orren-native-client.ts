@@ -1,5 +1,6 @@
 import {
   ORREN_LIMIT_ERROR_CODES,
+  flushSseJsonBuffer,
   mapLimitCodeToStatus,
   parseSseJsonChunk,
 } from "@westinlet/orren-core";
@@ -87,7 +88,12 @@ export interface OrrenStreamEvent {
   delta?: string;
   toolCallId?: string;
   toolName?: string;
+  mcpServerId?: string;
   mcpServerName?: string;
+  serverName?: string;
+  connectUrl?: string;
+  expiresAt?: number;
+  targetMachineId?: string;
   args?: Record<string, unknown>;
   result?: string;
   isError?: boolean;
@@ -641,24 +647,25 @@ export class OrrenNativeClient {
     return this.requestJson<OrrenEndUserStatus>("GET", `/embed/me/status${suffix}`);
   }
 
-  /**
-   * Streams SSE events using XMLHttpRequest progressive responseText reading
-   * (works reliably in React Native Hermes/JSC on both iOS and Android without polyfills),
-   * with automatic fetch ReadableStream fallback when XMLHttpRequest is unavailable.
-   */
-  public async streamSse(
+  private async streamSseAttempt(
     method: string,
     path: string,
     body: unknown | undefined,
     onEvent: (event: OrrenStreamEvent) => void,
+    forceRefresh: boolean,
     signal?: AbortSignal
   ): Promise<void> {
     const apiBase = this.getApiBaseUrl();
     const url = `${apiBase}${path}`;
-    const headers = await this.buildRequestHeaders(method, path, {
-      Accept: "text/event-stream",
-      ...(body !== undefined ? { "Content-Type": "application/json" } : {}),
-    });
+    const headers = await this.buildRequestHeaders(
+      method,
+      path,
+      {
+        Accept: "text/event-stream",
+        ...(body !== undefined ? { "Content-Type": "application/json" } : {}),
+      },
+      forceRefresh
+    );
 
     if (typeof XMLHttpRequest !== "undefined") {
       await new Promise<void>((resolve, reject) => {
@@ -710,16 +717,26 @@ export class OrrenNativeClient {
           flushDelta();
           cleanup();
           if (xhr.status >= 200 && xhr.status < 300) {
+            flushSseJsonBuffer(bufferRef, onEvent);
             resolve();
           } else {
-            let msg = `Stream request failed (${xhr.status})`;
+            let errData: Record<string, unknown> | undefined;
             try {
-              const parsed = JSON.parse(xhr.responseText) as { error?: string };
-              if (parsed.error) msg = parsed.error;
+              const parsed = JSON.parse(xhr.responseText) as unknown;
+              if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+                errData = parsed as Record<string, unknown>;
+              }
             } catch {
-              // ignore
+              // ignore non-JSON error body
             }
-            reject(new Error(msg));
+            const msg =
+              (errData && typeof errData.error === "string" && errData.error) ||
+              `Stream request failed (${xhr.status})`;
+            const retryAfter =
+              typeof xhr.getResponseHeader === "function"
+                ? xhr.getResponseHeader("Retry-After")
+                : null;
+            reject(new OrrenApiError(msg, xhr.status, errData, retryAfter));
           }
         };
         xhr.onerror = () => {
@@ -764,6 +781,40 @@ export class OrrenNativeClient {
       const { value, done } = await reader.read();
       if (done) break;
       parseSseChunk(decoder.decode(value, { stream: true }), bufferRef, onEvent);
+    }
+    const trailingDecoded = decoder.decode();
+    if (trailingDecoded) {
+      parseSseChunk(trailingDecoded, bufferRef, onEvent);
+    }
+    flushSseJsonBuffer(bufferRef, onEvent);
+  }
+
+  /**
+   * Streams SSE events using XMLHttpRequest progressive responseText reading
+   * (works reliably in React Native Hermes/JSC on both iOS and Android without polyfills),
+   * with automatic fetch ReadableStream fallback when XMLHttpRequest is unavailable.
+   */
+  public async streamSse(
+    method: string,
+    path: string,
+    body: unknown | undefined,
+    onEvent: (event: OrrenStreamEvent) => void,
+    signal?: AbortSignal
+  ): Promise<void> {
+    try {
+      await this.streamSseAttempt(method, path, body, onEvent, false, signal);
+    } catch (err) {
+      if (
+        err instanceof OrrenApiError &&
+        err.status === 401 &&
+        !this.opts.authToken &&
+        !this.opts.proxyUrl &&
+        !signal?.aborted
+      ) {
+        await this.streamSseAttempt(method, path, body, onEvent, true, signal);
+        return;
+      }
+      throw err;
     }
   }
 
@@ -988,7 +1039,7 @@ export class OrrenNativeClient {
     itemIds: string[]
   ): Promise<{ queue: OrrenMessageQueueState }> {
     return this.requestJson(
-      "POST",
+      "PUT",
       `/sessions/${encodeURIComponent(sessionId)}/queue/reorder`,
       { itemIds }
     );
@@ -1155,9 +1206,10 @@ export class OrrenNativeClient {
   // ---- Persistent Agents ----
   public async listPersistentAgents(): Promise<OrrenPersistentAgentSummary[]> {
     const res = await this.requestJson<{
-      agents: OrrenPersistentAgentSummary[];
+      items?: OrrenPersistentAgentSummary[];
+      agents?: OrrenPersistentAgentSummary[];
     }>("GET", "/persistent/agents");
-    return res.agents ?? [];
+    return res.items ?? res.agents ?? [];
   }
 
   // ---- Artifacts ----

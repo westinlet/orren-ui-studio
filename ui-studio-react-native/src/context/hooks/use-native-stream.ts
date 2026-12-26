@@ -176,24 +176,69 @@ function dispatchNativeStreamEvent(
   ) {
     return;
   } else if (evt.type === "tool_approval_required" && evt.approval) {
+    const incomingId = evt.approval.approvalId || evt.approval._id;
     setPendingApprovals((prev) => [
-      ...prev.filter((a) => a._id !== evt.approval!._id),
+      ...prev.filter((a) => (a.approvalId || a._id) !== incomingId),
       evt.approval!,
     ]);
   } else if (evt.type === "tool_approval_resolved") {
-    const resolvedId = evt.approval?._id || evt.approvalId;
+    const resolvedId =
+      evt.approval?.approvalId || evt.approval?._id || evt.approvalId;
     if (resolvedId) {
-      setPendingApprovals((prev) => prev.filter((a) => a._id !== resolvedId));
+      setPendingApprovals((prev) =>
+        prev.filter((a) => a._id !== resolvedId && a.approvalId !== resolvedId)
+      );
     }
   } else if (evt.type === "user_question_required" && evt.question) {
+    const incomingId = evt.question.questionId || evt.question._id;
     setPendingQuestions((prev) => [
-      ...prev.filter((q) => q._id !== evt.question!._id),
+      ...prev.filter((q) => (q.questionId || q._id) !== incomingId),
       evt.question!,
     ]);
   } else if (evt.type === "user_question_resolved") {
-    const resolvedId = evt.question?._id || evt.questionId;
+    const resolvedId =
+      evt.question?.questionId || evt.question?._id || evt.questionId;
     if (resolvedId) {
-      setPendingQuestions((prev) => prev.filter((q) => q._id !== resolvedId));
+      setPendingQuestions((prev) =>
+        prev.filter((q) => q._id !== resolvedId && q.questionId !== resolvedId)
+      );
+    }
+  } else if (evt.type === "session_redirect") {
+    // Gateway multi-machine handoff notification — clear transient error cleanly.
+    setError(null);
+  } else if (evt.type === "mcp_oauth_required") {
+    const serverName = evt.serverName ?? evt.mcpServerName ?? "MCP integration";
+    if (evt.mcpServerId && evt.connectUrl) {
+      const payload = JSON.stringify({
+        type: "orren_mcp_oauth_connect",
+        status: "awaiting_user_authorization",
+        mcpServerId: evt.mcpServerId,
+        serverName,
+        reason: evt.reason ?? null,
+        connectUrl: evt.connectUrl,
+        ...(typeof evt.expiresAt === "number" ? { expiresAt: evt.expiresAt } : {}),
+      });
+      const callId = evt.toolCallId || `mcp_oauth_${evt.mcpServerId}`;
+      bufferedRef.toolCalls = [
+        ...bufferedRef.toolCalls.filter((t) => t.id !== callId),
+        {
+          id: callId,
+          name: "connect_mcp_server",
+          mcpServerName: serverName,
+          args: { serverName, ...(evt.reason ? { reason: evt.reason } : {}) },
+          result: payload,
+          status: "done",
+          startedAt: Date.now(),
+          finishedAt: Date.now(),
+        },
+      ];
+      setSteps((prev) =>
+        prev.map((s) =>
+          s._id === assistantStepId
+            ? { ...s, toolCalls: [...bufferedRef.toolCalls] }
+            : s
+        )
+      );
     }
   } else if (evt.type === "session_title_updated" && evt.title) {
     const sid = evt.sessionId || activeSessionId;
@@ -213,12 +258,20 @@ function dispatchNativeStreamEvent(
     setQueue(evt.queue);
   } else if (evt.type === "usage" && evt.usage) {
     bufferedRef.usage = evt.usage;
-  } else if (evt.type === "error" && evt.message) {
-    setError(evt.message);
+  } else if (evt.type === "error" || evt.type === "run_failed") {
+    setError(evt.message || "Agent run failed.");
+    setSteps((prev) =>
+      prev.map((s) =>
+        s._id === assistantStepId ? { ...s, isStreaming: false } : s
+      )
+    );
   } else if (
     evt.type === "done" ||
     evt.type === "turn_end" ||
-    evt.type === "turn_complete"
+    evt.type === "turn_complete" ||
+    evt.type === "run_completed" ||
+    evt.type === "run_cancelled" ||
+    evt.type === "cancelled"
   ) {
     setSteps((prev) =>
       prev.map((s) =>

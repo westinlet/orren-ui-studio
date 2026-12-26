@@ -1,6 +1,7 @@
 import {
   ORREN_LIMIT_ERROR_CODES,
   decodeJwtExpiryMs,
+  flushSseJsonBuffer,
   mapLimitCodeToStatus,
   parseSseJsonChunk,
 } from "@westinlet/orren-core";
@@ -142,6 +143,17 @@ export interface OrrenStreamEvent {
   itemId?: string;
   mcpServerId?: string;
   mcpServerName?: string;
+  serverName?: string;
+  connectUrl?: string;
+  expiresAt?: number;
+  targetMachineId?: string;
+  databaseEvent?: {
+    databaseId?: string;
+    tableId?: string;
+    type?: string;
+  };
+  databaseId?: string;
+  tableId?: string;
   delegationMode?: "handoff" | "tool";
   delegationDepth?: number;
   subagentAlias?: string;
@@ -218,6 +230,11 @@ async function consumeSseResponse(
     if (done) break;
     parseSseJsonChunk(decoder.decode(value, { stream: true }), bufferRef, onEvent);
   }
+  const trailingDecoded = decoder.decode();
+  if (trailingDecoded) {
+    parseSseJsonChunk(trailingDecoded, bufferRef, onEvent);
+  }
+  flushSseJsonBuffer(bufferRef, onEvent);
 }
 
 export class OrrenApiError extends Error {
@@ -1421,12 +1438,25 @@ export class OrrenRestClient {
     );
   }
 
-  getDisplayStreamWsUrl(ticket: string): string {
+  getDisplayStreamWsUrl(
+    ticket: string,
+    mode: "watch" | "control" = "watch"
+  ): string {
     const base = this.getBaseUrl();
     const wsBase = base
       .replace(/^https:\/\//i, "wss://")
       .replace(/^http:\/\//i, "ws://");
-    return `${wsBase}/persistent/displays/stream?ticket=${encodeURIComponent(ticket)}`;
+    return `${wsBase}/persistent/computer/vnc?ticket=${encodeURIComponent(ticket)}&mode=${encodeURIComponent(mode)}`;
+  }
+
+  getVncWsUrlFromPath(wsPath: string): string {
+    const base = this.getBaseUrl();
+    const origin = base.replace(/\/v1$/i, "");
+    const wsOrigin = origin
+      .replace(/^https:\/\//i, "wss://")
+      .replace(/^http:\/\//i, "ws://");
+    const normalizedPath = wsPath.startsWith("/") ? wsPath : `/${wsPath}`;
+    return `${wsOrigin}${normalizedPath}`;
   }
 
   async listPersistentAgents(): Promise<OrrenPersistentListPayload> {
@@ -1542,18 +1572,28 @@ export class OrrenRestClient {
     });
   }
 
-  async createDisplayStreamTicket(
-    agentId: string
-  ): Promise<OrrenDisplayStreamTicket> {
+  async createComputerVncTicket(params?: {
+    agentId?: string;
+    mode?: "watch" | "control";
+  }): Promise<OrrenDisplayStreamTicket> {
     return this.requestJson<OrrenDisplayStreamTicket>(
-      `/persistent/agents/${encodeURIComponent(agentId)}/display-ticket`,
+      `/persistent/computer/vnc-ticket`,
       {
         method: "POST",
-        body: JSON.stringify(
-          this.opts.userId ? { userId: this.opts.userId } : {}
-        ),
+        body: JSON.stringify({
+          ...(params?.agentId ? { agentId: params.agentId } : {}),
+          ...(params?.mode ? { mode: params.mode } : {}),
+          ...(this.opts.userId ? { userId: this.opts.userId } : {}),
+        }),
       }
     );
+  }
+
+  async createDisplayStreamTicket(
+    agentId: string,
+    mode: "watch" | "control" = "watch"
+  ): Promise<OrrenDisplayStreamTicket> {
+    return this.createComputerVncTicket({ agentId, mode });
   }
 
   async getMemoryOverview(): Promise<OrrenMemoryOverview> {
@@ -2062,28 +2102,22 @@ export class OrrenRestClient {
     if (!res.ok || !res.body) return;
     const reader = res.body.getReader();
     const decoder = new TextDecoder();
-    let buffer = "";
+    const bufferRef = { value: "" };
     try {
       while (true) {
         const { done, value } = await reader.read();
         if (done) break;
-        buffer += decoder.decode(value, { stream: true });
-        let sepIdx: number;
-        while ((sepIdx = buffer.indexOf("\n\n")) !== -1) {
-          const chunk = buffer.slice(0, sepIdx);
-          buffer = buffer.slice(sepIdx + 2);
-          for (const line of chunk.split("\n")) {
-            if (!line.startsWith("data:")) continue;
-            const raw = line.slice(5).trim();
-            if (!raw) continue;
-            try {
-              onParsed(JSON.parse(raw) as Record<string, unknown>);
-            } catch {
-              // ignore malformed SSE chunk
-            }
-          }
-        }
+        parseSseJsonChunk(
+          decoder.decode(value, { stream: true }),
+          bufferRef,
+          onParsed
+        );
       }
+      const trailingDecoded = decoder.decode();
+      if (trailingDecoded) {
+        parseSseJsonChunk(trailingDecoded, bufferRef, onParsed);
+      }
+      flushSseJsonBuffer(bufferRef, onParsed);
     } catch (err) {
       if (signal?.aborted || (err instanceof Error && err.name === "AbortError")) {
         return;

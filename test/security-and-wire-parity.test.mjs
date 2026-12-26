@@ -1,0 +1,453 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import path from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
+
+const rootDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+const coreDistEsm = path.join(rootDir, "core", "dist", "index.mjs");
+const webDistEsm = path.join(rootDir, "ui-studio", "dist", "index.mjs");
+
+test("sanitizeMarkdownHtml and artifactMarkdownToHtml neutralize XSS payloads while preserving safe Markdown", async () => {
+  const { sanitizeMarkdownHtml, artifactMarkdownToHtml } = await import(
+    pathToFileURL(webDistEsm).href
+  );
+
+  // 1. Classic inline event handlers, SVG, script, nested script, iframe, math, form, style, meta, base
+  const hostilePayloads = [
+    '<img src=x onerror="window.__xss=1">',
+    '<svg onload="window.__xss=2"><script>window.__xss=99</script></svg>',
+    "<script>window.__xss=3</script>",
+    "<scr<script>ipt>window.__xss=4</scr</script>ipt>",
+    '<iframe srcdoc="<script>window.__xss=5</script>"></iframe>',
+    '<object data="javascript:window.__xss=6"></object>',
+    '<embed src="javascript:window.__xss=7">',
+    '<math><mtext><img src=x onerror="window.__xss=8"></mtext></math>',
+    '<style>body{background:url(javascript:window.__xss=9)}</style>',
+    '<form action="javascript:window.__xss=10"><button formaction="javascript:window.__xss=11">Go</button></form>',
+    '<meta http-equiv="refresh" content="0;url=javascript:window.__xss=12">',
+    '<base href="https://evil.example/">',
+    '<a href="javascript:window.__xss=13">click</a>',
+    '<a href="vbscript:msgbox(1)">vb</a>',
+    '<a href="&#106;avascript:window.__xss=14">entity</a>',
+    '<a href="java\tscript:window.__xss=15">tab</a>',
+    '<a href="data:text/html,<script>window.__xss=16</script>">data</a>',
+    '<img src="data:image/svg+xml;base64,PHN2ZyBvbmxvYWQ9YWxlcnQoMSk+">',
+  ];
+
+  for (const payload of hostilePayloads) {
+    const clean = sanitizeMarkdownHtml(payload);
+    assert.equal(/<script\b/i.test(clean), false, `Script survived: ${clean}`);
+    assert.equal(/<svg\b/i.test(clean), false, `SVG survived: ${clean}`);
+    assert.equal(/<iframe\b/i.test(clean), false, `Iframe survived: ${clean}`);
+    assert.equal(/<object\b/i.test(clean), false, `Object survived: ${clean}`);
+    assert.equal(/<embed\b/i.test(clean), false, `Embed survived: ${clean}`);
+    assert.equal(/<math\b/i.test(clean), false, `Math survived: ${clean}`);
+    assert.equal(/<style\b/i.test(clean), false, `Style survived: ${clean}`);
+    assert.equal(/<form\b/i.test(clean), false, `Form survived: ${clean}`);
+    assert.equal(/<meta\b/i.test(clean), false, `Meta survived: ${clean}`);
+    assert.equal(/<base\b/i.test(clean), false, `Base survived: ${clean}`);
+    assert.equal(/\bon[a-z]+\s*=/i.test(clean), false, `Event handler survived: ${clean}`);
+    assert.equal(/srcdoc\s*=/i.test(clean), false, `srcdoc survived: ${clean}`);
+    assert.equal(/javascript:/i.test(clean), false, `javascript: survived: ${clean}`);
+    assert.equal(/vbscript:/i.test(clean), false, `vbscript: survived: ${clean}`);
+    assert.equal(/data:text\/html/i.test(clean), false, `data:text/html survived: ${clean}`);
+    assert.equal(/data:image\/svg/i.test(clean), false, `data:image/svg survived: ${clean}`);
+  }
+
+  // 2. Markdown link with javascript: scheme
+  const mdXss = artifactMarkdownToHtml(
+    'Hello [click](javascript:window.__xss=3) and <img src=x onerror="window.__xss=1"> and <svg onload="window.__xss=2"></svg>'
+  );
+  assert.equal(/javascript:/i.test(mdXss), false);
+  assert.equal(/onerror/i.test(mdXss), false);
+  assert.equal(/<svg/i.test(mdXss), false);
+  assert.ok(mdXss.includes("Hello"));
+
+  // 3. Safe Markdown features survive cleanly
+  const safeMd = artifactMarkdownToHtml(
+    "# Title\n\n- [x] Done task\n- [ ] Open task\n\n[Docs](https://orren.so/docs) [Mail](mailto:hi@example.com) [Jump](#sec) [Rel](/guide)\n\n![Pic](orren-artifact://art_123)",
+    (id) => `https://cdn.example.com/artifacts/${id}.png`
+  );
+  assert.ok(safeMd.includes("<h1>Title</h1>"));
+  assert.ok(safeMd.includes('data-type="taskList"'));
+  assert.ok(safeMd.includes('data-checked="true"'));
+  assert.ok(safeMd.includes('href="https://orren.so/docs"'));
+  assert.ok(safeMd.includes('href="mailto:hi@example.com"'));
+  assert.ok(safeMd.includes('href="#sec"'));
+  assert.ok(safeMd.includes('href="/guide"'));
+  assert.ok(safeMd.includes('src="https://cdn.example.com/artifacts/art_123.png"'));
+  assert.ok(safeMd.includes('data-orren-artifact-id="art_123"'));
+});
+
+test("@westinlet/orren-core reducer handles turn_complete, run_cancelled, run_failed, session_redirect, mcp_oauth_required & EOF flush", async () => {
+  const {
+    createInitialHeadlessRunState,
+    reduceHeadlessStreamEvent,
+    parseSseJsonChunk,
+    flushSseJsonBuffer,
+  } = await import(pathToFileURL(coreDistEsm).href);
+
+  // turn_complete resets isStreaming
+  let s = createInitialHeadlessRunState();
+  s = reduceHeadlessStreamEvent(s, { type: "run_started", runId: "r1" });
+  s = reduceHeadlessStreamEvent(s, { type: "text_delta", delta: "hi" });
+  assert.equal(s.isStreaming, true);
+  s = reduceHeadlessStreamEvent(s, { type: "turn_complete" });
+  assert.equal(s.isStreaming, false);
+
+  // run_cancelled resets isStreaming
+  s = reduceHeadlessStreamEvent(s, { type: "run_started", runId: "r2" });
+  assert.equal(s.isStreaming, true);
+  s = reduceHeadlessStreamEvent(s, { type: "run_cancelled" });
+  assert.equal(s.isStreaming, false);
+
+  // run_failed resets isStreaming and records error
+  s = reduceHeadlessStreamEvent(s, { type: "run_started", runId: "r3" });
+  s = reduceHeadlessStreamEvent(s, { type: "run_failed", message: "Upstream error" });
+  assert.equal(s.isStreaming, false);
+  assert.equal(s.error, "Upstream error");
+
+  // session_redirect records targetMachineId
+  s = reduceHeadlessStreamEvent(s, {
+    type: "session_redirect",
+    sessionId: "s1",
+    targetMachineId: "mach_xyz",
+  });
+  assert.equal(s.redirectTargetMachineId, "mach_xyz");
+
+  // mcp_oauth_required records server details
+  s = reduceHeadlessStreamEvent(s, {
+    type: "mcp_oauth_required",
+    mcpServerId: "srv_1",
+    serverName: "Linear",
+    reason: "Read issues",
+  });
+  assert.equal(s.mcpOauthRequired?.mcpServerId, "srv_1");
+  assert.equal(s.mcpOauthRequired?.serverName, "Linear");
+
+  // flushSseJsonBuffer emits final trailing SSE chunk without terminating blank line
+  const events = [];
+  const buf = { value: "" };
+  parseSseJsonChunk('data: {"type":"text_delta","delta":"tail"}', buf, (e) =>
+    events.push(e)
+  );
+  assert.equal(events.length, 0);
+  flushSseJsonBuffer(buf, (e) => events.push(e));
+  assert.equal(events.length, 1);
+  assert.equal(events[0].delta, "tail");
+  assert.equal(buf.value, "");
+});
+
+test("Web OrrenRestClient uses real /v1/persistent/computer/vnc route and flushes EOF SSE chunk", async () => {
+  const { OrrenRestClient } = await import(pathToFileURL(webDistEsm).href);
+
+  const client = new OrrenRestClient({
+    gatewayUrl: "https://gateway.orren.so",
+    authToken: "tok_test",
+  });
+
+  const wsUrl = client.getDisplayStreamWsUrl("ticket_abc", "watch");
+  assert.equal(
+    wsUrl,
+    "wss://gateway.orren.so/v1/persistent/computer/vnc?ticket=ticket_abc&mode=watch"
+  );
+  assert.equal(wsUrl.includes("/persistent/displays/stream"), false);
+
+  const originalFetch = globalThis.fetch;
+  const calls = [];
+  globalThis.fetch = async (url, init) => {
+    calls.push({ url: String(url), method: init?.method || "GET", body: init?.body });
+    if (String(url).endsWith("/persistent/computer/vnc-ticket")) {
+      return new Response(
+        JSON.stringify({
+          ticket: "tkt_1",
+          expiresAt: Date.now() + 120000,
+          displayNumber: 10,
+          mode: "watch",
+          wsPath: "/v1/persistent/computer/vnc?ticket=tkt_1&mode=watch",
+          sandboxStatus: "running",
+        }),
+        { status: 200, headers: { "content-type": "application/json" } }
+      );
+    }
+    // Return SSE stream WITHOUT trailing \n\n on final frame
+    const encoder = new TextEncoder();
+    const stream = new ReadableStream({
+      start(controller) {
+        controller.enqueue(
+          encoder.encode('data: {"type":"text_delta","delta":"final-eof"}')
+        );
+        controller.close();
+      },
+    });
+    return new Response(stream, {
+      status: 200,
+      headers: { "content-type": "text/event-stream" },
+    });
+  };
+
+  try {
+    const ticket = await client.createDisplayStreamTicket("agent_1");
+    assert.equal(ticket.ticket, "tkt_1");
+    assert.ok(calls[0].url.endsWith("/v1/persistent/computer/vnc-ticket"));
+
+    const received = [];
+    await client.sendMessageStream("sess_1", { content: "hi" }, (ev) =>
+      received.push(ev)
+    );
+    assert.equal(received.length, 1);
+    assert.equal(received[0].delta, "final-eof");
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+function createRnTestStubPlugin() {
+  return {
+    name: "stub-rn",
+    setup(b) {
+      b.onResolve(
+        { filter: /^(react-native|expo-modules-core|react|react\/jsx-runtime)$/ },
+        (args) => ({ path: args.path, namespace: "stub-rn" })
+      );
+      b.onResolve({ filter: /context\/orren-provider$/ }, (args) => ({
+        path: args.path,
+        namespace: "stub-rn",
+      }));
+      b.onLoad({ filter: /.*/, namespace: "stub-rn" }, () => ({
+        contents: `
+          export const Platform = { OS: "ios" };
+          export const NativeModules = {};
+          export const Linking = { openURL: async () => {} };
+          export const useColorScheme = () => "light";
+          export const Pressable = () => null;
+          export const Text = () => null;
+          export const TextInput = () => null;
+          export const View = () => null;
+          export const useOrren = () => ({});
+          export const useMemo = (fn) => fn();
+          export const useState = (v) => [v, () => {}];
+          export const useCallback = (fn) => fn;
+          export const useEffect = () => {};
+          export const useRef = (v) => ({ current: v });
+          export const useContext = () => null;
+          export const createContext = () => ({ Provider: () => null });
+          export const jsx = () => null;
+          export const jsxs = () => null;
+          export const Fragment = () => null;
+          export default {};
+        `,
+        loader: "js",
+      }));
+    },
+  };
+}
+
+test("RN OrrenNativeClient wire parity: PUT reorderQueue, listPersistentAgents.items, XHR OrrenApiError + 401 retry + EOF flush", async () => {
+  const rnClientSrcPath = path.join(
+    rootDir,
+    "ui-studio-react-native",
+    "src",
+    "client",
+    "orren-native-client.ts"
+  );
+  const { build } = await import("esbuild");
+  const built = await build({
+    entryPoints: [rnClientSrcPath],
+    bundle: true,
+    write: false,
+    format: "esm",
+    platform: "node",
+    plugins: [createRnTestStubPlugin()],
+  });
+  const modUrl = `data:text/javascript;base64,${Buffer.from(built.outputFiles[0].text).toString("base64")}`;
+  const { OrrenNativeClient, OrrenApiError, isOrrenLimitError } = await import(modUrl);
+
+  const originalFetch = globalThis.fetch;
+  const fetchCalls = [];
+  globalThis.fetch = async (url, init) => {
+    fetchCalls.push({ url: String(url), method: init?.method || "GET" });
+    if (String(url).includes("/queue/reorder")) {
+      return new Response(JSON.stringify({ queue: { paused: false, pauseReason: null, items: [] } }), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      });
+    }
+    if (String(url).endsWith("/persistent/agents")) {
+      return new Response(
+        JSON.stringify({
+          items: [{ agentId: "ag_1", agentName: "Helper" }],
+        }),
+        { status: 200, headers: { "content-type": "application/json" } }
+      );
+    }
+    return new Response("{}", { status: 200 });
+  };
+
+  try {
+    const client = new OrrenNativeClient({
+      gatewayUrl: "https://gateway.orren.so",
+      authToken: "tok_rn",
+    });
+
+    await client.reorderQueue("sess_1", ["q2", "q1"]);
+    assert.equal(fetchCalls[0].method, "PUT");
+
+    const persistentAgents = await client.listPersistentAgents();
+    assert.equal(persistentAgents.length, 1);
+    assert.equal(persistentAgents[0].agentId, "ag_1");
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+
+  // Test XHR path: 401 retry + structured OrrenApiError + EOF flush
+  const origXhr = globalThis.XMLHttpRequest;
+  let tokenCount = 0;
+  let xhrCallCount = 0;
+  let mode = "retry_then_eof";
+
+  class FakeXHR {
+    readyState = 0;
+    status = 0;
+    responseText = "";
+    headers = {};
+    respHeaders = {};
+    open(_method, _url) {}
+    setRequestHeader(k, v) {
+      this.headers[k] = v;
+    }
+    getResponseHeader(name) {
+      return this.respHeaders[name.toLowerCase()] ?? null;
+    }
+    abort() {}
+    send() {
+      xhrCallCount += 1;
+      queueMicrotask(() => {
+        if (mode === "retry_then_eof" && xhrCallCount === 1) {
+          this.status = 401;
+          this.responseText = JSON.stringify({ error: "Expired token" });
+          this.readyState = 4;
+          this.onload?.();
+          return;
+        }
+        if (mode === "limit_error") {
+          this.status = 429;
+          this.respHeaders["retry-after"] = "45";
+          this.responseText = JSON.stringify({
+            error: "Rate limited",
+            code: "end_user_rate_limited",
+            readOnly: true,
+          });
+          this.readyState = 4;
+          this.onload?.();
+          return;
+        }
+        this.status = 200;
+        // Intentionally omit trailing \n\n to verify EOF flush
+        this.responseText = 'data: {"type":"text_delta","delta":"xhr-eof"}';
+        this.readyState = 4;
+        this.onload?.();
+      });
+    }
+  }
+
+  globalThis.XMLHttpRequest = FakeXHR;
+  try {
+    const refreshClient = new OrrenNativeClient({
+      gatewayUrl: "https://gateway.orren.so",
+      getClientToken: async () => `tok_${++tokenCount}`,
+    });
+
+    const events = [];
+    await refreshClient.streamSse("POST", "/sessions/s1/messages", { content: "hi" }, (e) =>
+      events.push(e)
+    );
+    assert.equal(xhrCallCount, 2, "Expected XHR streamSse to retry once on 401");
+    assert.equal(tokenCount, 2, "Expected fresh token on 401 retry");
+    assert.equal(events.length, 1);
+    assert.equal(events[0].delta, "xhr-eof");
+
+    mode = "limit_error";
+    await assert.rejects(
+      () =>
+        refreshClient.streamSse("POST", "/sessions/s1/messages", { content: "hi" }, () => {}),
+      (err) =>
+        err instanceof OrrenApiError &&
+        isOrrenLimitError(err) &&
+        err.status === 429 &&
+        err.code === "end_user_rate_limited" &&
+        err.retryAfterSeconds === 45
+    );
+  } finally {
+    if (origXhr === undefined) {
+      delete globalThis.XMLHttpRequest;
+    } else {
+      globalThis.XMLHttpRequest = origXhr;
+    }
+  }
+});
+
+test("RN OrrenUserQuestionCard parseNativeUserQuestions safely parses Gateway questionsJson and falls back cleanly", async () => {
+  const { build } = await import("esbuild");
+  const rnQuestionSrcPath = path.join(
+    rootDir,
+    "ui-studio-react-native",
+    "src",
+    "components",
+    "primitives",
+    "orren-user-question-card.tsx"
+  );
+  const builtQ = await build({
+    entryPoints: [rnQuestionSrcPath],
+    bundle: true,
+    write: false,
+    format: "esm",
+    platform: "node",
+    jsx: "automatic",
+    plugins: [createRnTestStubPlugin()],
+  });
+  const qModUrl = `data:text/javascript;base64,${Buffer.from(builtQ.outputFiles[0].text).toString("base64")}`;
+  const { parseNativeUserQuestions } = await import(qModUrl);
+
+  const parsedFromJson = parseNativeUserQuestions({
+    _id: "q_1",
+    questionId: "q_1",
+    sessionId: "s_1",
+    status: "pending",
+    createdAt: 1,
+    questionsJson: JSON.stringify([
+      {
+        id: "env",
+        question: "Pick environment",
+        options: [{ label: "Staging" }, { label: "Production", recommended: true }],
+        allowMultiple: false,
+        allowOther: true,
+      },
+    ]),
+  });
+  assert.equal(parsedFromJson.length, 1);
+  assert.equal(parsedFromJson[0].id, "env");
+  assert.deepEqual(parsedFromJson[0].options, ["Staging", "Production"]);
+  assert.equal(parsedFromJson[0].allowFreeText, true);
+
+  // Malformed JSON never crashes
+  const malformed = parseNativeUserQuestions({
+    _id: "q_2",
+    sessionId: "s_1",
+    status: "pending",
+    createdAt: 1,
+    questionsJson: "{bad json",
+  });
+  assert.deepEqual(malformed, []);
+
+  // Fallback to already-parsed questions array works cleanly
+  const fromArray = parseNativeUserQuestions({
+    _id: "q_3",
+    sessionId: "s_1",
+    status: "pending",
+    createdAt: 1,
+    questions: [{ id: "k1", question: "Continue?", options: ["Yes", "No"] }],
+  });
+  assert.equal(fromArray.length, 1);
+  assert.deepEqual(fromArray[0].options, ["Yes", "No"]);
+});

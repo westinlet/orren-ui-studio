@@ -188,6 +188,7 @@ export {
 export {
   artifactMarkdownToHtml,
   artifactHtmlToMarkdown,
+  sanitizeMarkdownHtml,
 } from "./lib/artifact-markdown";
 export {
   OrrenChatInput,

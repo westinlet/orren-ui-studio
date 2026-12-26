@@ -13,6 +13,13 @@ export interface OrrenHeadlessToolCall {
   durationMs?: number;
 }
 
+export interface OrrenHeadlessMcpOauthNotice {
+  mcpServerId?: string;
+  serverName?: string;
+  reason?: string;
+  connectUrl?: string;
+}
+
 export interface OrrenHeadlessRunState {
   isStreaming: boolean;
   runId: string | null;
@@ -21,6 +28,8 @@ export interface OrrenHeadlessRunState {
   toolCalls: OrrenHeadlessToolCall[];
   usage: OrrenStreamUsage | null;
   error: string | null;
+  redirectTargetMachineId?: string | null;
+  mcpOauthRequired?: OrrenHeadlessMcpOauthNotice | null;
 }
 
 export function createInitialHeadlessRunState(): OrrenHeadlessRunState {
@@ -32,6 +41,8 @@ export function createInitialHeadlessRunState(): OrrenHeadlessRunState {
     toolCalls: [],
     usage: null,
     error: null,
+    redirectTargetMachineId: null,
+    mcpOauthRequired: null,
   };
 }
 
@@ -77,14 +88,33 @@ export function reduceHeadlessStreamEvent(
         ...state,
         usage: event.usage ?? state.usage,
       };
+    case "session_redirect":
+      return {
+        ...state,
+        redirectTargetMachineId: event.targetMachineId ?? null,
+      };
+    case "mcp_oauth_required":
+      return {
+        ...state,
+        mcpOauthRequired: {
+          mcpServerId: event.mcpServerId,
+          serverName: event.serverName ?? event.mcpServerName,
+          reason: event.reason,
+          connectUrl: event.connectUrl,
+        },
+      };
     case "error":
+    case "run_failed":
       return {
         ...state,
         isStreaming: false,
+        usage: event.usage ?? state.usage,
         error: event.message ?? "Stream error",
       };
     case "done":
+    case "turn_complete":
     case "run_completed":
+    case "run_cancelled":
     case "cancelled":
       return {
         ...state,

@@ -476,9 +476,13 @@ export type OrrenToolApprovalDecision = "approve" | "deny";
 
 export interface OrrenToolApprovalRecord {
   _id: string;
+  approvalId?: string;
   sessionId: string;
   toolName: string;
+  qualifiedToolName?: string;
+  serverName?: string;
   mcpServerName?: string;
+  toolArgs?: string | Record<string, unknown>;
   args?: Record<string, unknown>;
   status: OrrenToolApprovalStatus;
   scope?: OrrenToolApprovalScope;
@@ -488,19 +492,29 @@ export interface OrrenToolApprovalRecord {
 
 export type OrrenUserQuestionStatus = "pending" | "answered" | "cancelled";
 
+export interface OrrenUserQuestionOptionObject {
+  label: string;
+  description?: string;
+  recommended?: boolean;
+}
+
 export interface OrrenUserQuestionItem {
   id: string;
   question: string;
-  options?: string[];
+  options?: Array<string | OrrenUserQuestionOptionObject>;
   multiSelect?: boolean;
+  allowMultiple?: boolean;
   allowFreeText?: boolean;
+  allowOther?: boolean;
 }
 
 export interface OrrenUserQuestionRecord {
   _id: string;
+  questionId?: string;
   sessionId: string;
   title?: string;
-  questions: OrrenUserQuestionItem[];
+  questionsJson?: string;
+  questions?: OrrenUserQuestionItem[];
   status: OrrenUserQuestionStatus;
   answers?: OrrenUserQuestionAnswerItem[];
   createdAt: number;
@@ -509,6 +523,7 @@ export interface OrrenUserQuestionRecord {
 export interface OrrenUserQuestionAnswerItem {
   questionId: string;
   selectedOptions?: string[];
+  otherText?: string;
   freeText?: string;
 }
 
