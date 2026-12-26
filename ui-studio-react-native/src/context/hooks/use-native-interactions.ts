@@ -1,4 +1,4 @@
-import { useCallback, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type {
   OrrenNativeClient,
   OrrenStreamEvent,
@@ -16,6 +16,8 @@ import type {
 export interface UseNativeInteractionsParams {
   client: OrrenNativeClient;
   activeSessionId: string | null;
+  authIdentityKey?: string;
+  sessionEpochRef: React.MutableRefObject<number>;
   designPreview: boolean;
   setPendingApprovals: React.Dispatch<React.SetStateAction<OrrenToolApprovalRecord[]>>;
   setPendingQuestions: React.Dispatch<React.SetStateAction<OrrenUserQuestionRecord[]>>;
@@ -30,9 +32,89 @@ export interface UseNativeInteractionsParams {
   reportError: (err: unknown) => void;
 }
 
+function useNativeSessionFiles(params: {
+  client: OrrenNativeClient;
+  activeSessionId: string | null;
+  authIdentityKey?: string;
+  sessionEpochRef: React.MutableRefObject<number>;
+  designPreview: boolean;
+  reportError: (err: unknown) => void;
+}) {
+  const {
+    client,
+    activeSessionId,
+    authIdentityKey,
+    sessionEpochRef,
+    designPreview,
+    reportError,
+  } = params;
+  const [sessionFiles, setSessionFiles] = useState<OrrenUploadedFile[]>([]);
+  const [filesModalOpen, setFilesModalOpen] = useState(false);
+  const authIdentityKeyRef = useRef(authIdentityKey);
+  authIdentityKeyRef.current = authIdentityKey;
+  const activeSessionIdRef = useRef(activeSessionId);
+  activeSessionIdRef.current = activeSessionId;
+
+  useEffect(() => {
+    setSessionFiles([]);
+    setFilesModalOpen(false);
+  }, [authIdentityKey, activeSessionId]);
+
+  const refreshSessionFiles = useCallback(async () => {
+    if (!activeSessionId || designPreview) return;
+    const capturedEpoch = sessionEpochRef.current;
+    const capturedAuthKey = authIdentityKeyRef.current;
+    const capturedSessionId = activeSessionId;
+    const isStale = () =>
+      sessionEpochRef.current !== capturedEpoch ||
+      authIdentityKeyRef.current !== capturedAuthKey ||
+      activeSessionIdRef.current !== capturedSessionId;
+    try {
+      const files = await client.listSessionFiles(capturedSessionId);
+      if (isStale()) return;
+      setSessionFiles(files);
+    } catch (err) {
+      if (isStale()) return;
+      reportError(err);
+    }
+  }, [activeSessionId, client, designPreview, reportError, sessionEpochRef]);
+
+  const deleteSessionFile = useCallback(
+    async (fileId: string) => {
+      if (!activeSessionId) return;
+      const capturedEpoch = sessionEpochRef.current;
+      const capturedAuthKey = authIdentityKeyRef.current;
+      const capturedSessionId = activeSessionId;
+      const isStale = () =>
+        sessionEpochRef.current !== capturedEpoch ||
+        authIdentityKeyRef.current !== capturedAuthKey ||
+        activeSessionIdRef.current !== capturedSessionId;
+      try {
+        await client.deleteSessionFile(capturedSessionId, fileId);
+        if (isStale()) return;
+        setSessionFiles((prev) => prev.filter((f) => f._id !== fileId));
+      } catch (err) {
+        if (isStale()) return;
+        reportError(err);
+      }
+    },
+    [activeSessionId, client, reportError, sessionEpochRef]
+  );
+
+  return {
+    sessionFiles,
+    filesModalOpen,
+    setFilesModalOpen,
+    refreshSessionFiles,
+    deleteSessionFile,
+  };
+}
+
 export function useNativeInteractions({
   client,
   activeSessionId,
+  authIdentityKey,
+  sessionEpochRef,
   designPreview,
   setPendingApprovals,
   setPendingQuestions,
@@ -40,8 +122,14 @@ export function useNativeInteractions({
   loadSessionDetail,
   reportError,
 }: UseNativeInteractionsParams) {
-  const [sessionFiles, setSessionFiles] = useState<OrrenUploadedFile[]>([]);
-  const [filesModalOpen, setFilesModalOpen] = useState(false);
+  const filesApi = useNativeSessionFiles({
+    client,
+    activeSessionId,
+    authIdentityKey,
+    sessionEpochRef,
+    designPreview,
+    reportError,
+  });
 
   const resolveToolApproval = useCallback(
     async (
@@ -169,36 +257,10 @@ export function useNativeInteractions({
     [activeSessionId, client, designPreview, reportError]
   );
 
-  const refreshSessionFiles = useCallback(async () => {
-    if (!activeSessionId || designPreview) return;
-    try {
-      setSessionFiles(await client.listSessionFiles(activeSessionId));
-    } catch (err) {
-      reportError(err);
-    }
-  }, [activeSessionId, client, designPreview, reportError]);
-
-  const deleteSessionFile = useCallback(
-    async (fileId: string) => {
-      if (!activeSessionId) return;
-      try {
-        await client.deleteSessionFile(activeSessionId, fileId);
-        setSessionFiles((prev) => prev.filter((f) => f._id !== fileId));
-      } catch (err) {
-        reportError(err);
-      }
-    },
-    [activeSessionId, client, reportError]
-  );
-
   return {
-    sessionFiles,
-    filesModalOpen,
-    setFilesModalOpen,
+    ...filesApi,
     resolveToolApproval,
     answerUserQuestion,
     submitFeedback,
-    refreshSessionFiles,
-    deleteSessionFile,
   };
 }

@@ -1173,3 +1173,109 @@ test("@westinlet/orren-core deriveAuthIdentityKey isolates opaque tokens, JWT cl
     deriveAuthIdentityKey({ proxyUrl: "https://b.example/api" })
   );
 });
+
+test("Web OrrenRestClient forceRefresh clears cache, bypasses non-forced inflight promise, and static authToken skips 401 retry", async () => {
+  const { OrrenRestClient } = await import(pathToFileURL(webDistEsm).href);
+
+  // 1. Static authToken must NOT retry on 401
+  let staticFetchCalls = 0;
+  const origFetch = globalThis.fetch;
+  globalThis.fetch = async () => {
+    staticFetchCalls += 1;
+    return new Response(JSON.stringify({ error: "Unauthorized" }), {
+      status: 401,
+      headers: { "content-type": "application/json" },
+    });
+  };
+  try {
+    const staticClient = new OrrenRestClient({
+      gatewayUrl: "https://gateway.orren.so",
+      authToken: "static_tok_1",
+    });
+    await assert.rejects(() => staticClient.listAgents(), /Unauthorized/);
+    assert.equal(staticFetchCalls, 1, "Static authToken must not retry 401");
+  } finally {
+    globalThis.fetch = origFetch;
+  }
+
+  // 2. Non-expired cached token rejected with 401 must clear cache and fetch fresh token
+  const futureExp = Date.now() + 10 * 60 * 1000;
+  let mintCount = 0;
+  const seenAuth = [];
+  globalThis.fetch = async (_url, init) => {
+    const auth = init?.headers?.Authorization || init?.headers?.authorization || "";
+    seenAuth.push(auth);
+    if (auth === "Bearer tok_1") {
+      return new Response(JSON.stringify({ error: "Revoked" }), {
+        status: 401,
+        headers: { "content-type": "application/json" },
+      });
+    }
+    return new Response(JSON.stringify({ agents: [{ _id: "ag_ok", name: "OK" }] }), {
+      status: 200,
+      headers: { "content-type": "application/json" },
+    });
+  };
+  try {
+    const dynamicClient = new OrrenRestClient({
+      gatewayUrl: "https://gateway.orren.so",
+      getClientToken: async () => ({
+        token: `tok_${++mintCount}`,
+        expiresAt: futureExp,
+      }),
+    });
+    const res = await dynamicClient.listAgents();
+    assert.equal(res.agents.length, 1);
+    assert.equal(mintCount, 2, "Expected fresh token mint after 401");
+    assert.deepEqual(seenAuth, ["Bearer tok_1", "Bearer tok_2"]);
+  } finally {
+    globalThis.fetch = origFetch;
+  }
+
+  // 3. Forced refresh must NOT coalesce onto an existing non-forced inflight token promise
+  // and the older promise must not overwrite the newer forced token when it resolves later.
+  let releaseFirst;
+  let tokenCallIndex = 0;
+  const coalescingClient = new OrrenRestClient({
+    gatewayUrl: "https://gateway.orren.so",
+    getClientToken: async () => {
+      tokenCallIndex += 1;
+      if (tokenCallIndex === 1) {
+        return new Promise((resolve) => {
+          releaseFirst = resolve;
+        });
+      }
+      return { token: `fresh_tok_${tokenCallIndex}`, expiresAt: futureExp };
+    },
+  });
+  const pendingNonForced = coalescingClient.resolveBearerToken(false);
+  const forcedTok = await coalescingClient.resolveBearerToken(true);
+  assert.equal(forcedTok, "fresh_tok_2");
+  releaseFirst({ token: "stale_inflight_tok", expiresAt: futureExp });
+  await pendingNonForced;
+  assert.equal(await coalescingClient.resolveBearerToken(false), "fresh_tok_2");
+});
+
+test("SDK packages share lockstep version and release workflow verifies CORE_VERSION", async () => {
+  const fs = await import("node:fs");
+  const corePkg = JSON.parse(
+    fs.readFileSync(path.join(rootDir, "core", "package.json"), "utf8")
+  );
+  const webPkg = JSON.parse(
+    fs.readFileSync(path.join(rootDir, "ui-studio", "package.json"), "utf8")
+  );
+  const rnPkg = JSON.parse(
+    fs.readFileSync(path.join(rootDir, "ui-studio-react-native", "package.json"), "utf8")
+  );
+  assert.equal(corePkg.version, webPkg.version);
+  assert.equal(corePkg.version, rnPkg.version);
+
+  const releaseYml = fs.readFileSync(
+    path.join(rootDir, ".github", "workflows", "release.yml"),
+    "utf8"
+  );
+  assert.ok(
+    releaseYml.includes('"$TAG_VERSION" != "$CORE_VERSION"'),
+    "release.yml must verify CORE_VERSION matches git tag"
+  );
+});

@@ -313,6 +313,7 @@ export class OrrenRestClient {
   private cachedTokenExpiresAt = 0;
   private inflightTokenPromise: Promise<string | null> | null = null;
   private authEpoch = 0;
+  private tokenFetchEpoch = 0;
 
   constructor(opts: OrrenRestClientOptions) {
     this.opts = opts;
@@ -344,6 +345,7 @@ export class OrrenRestClient {
     this.opts = opts;
     if (authChanged) {
       this.authEpoch += 1;
+      this.tokenFetchEpoch += 1;
       this.cachedToken = null;
       this.cachedTokenExpiresAt = 0;
       this.inflightTokenPromise = null;
@@ -365,6 +367,13 @@ export class OrrenRestClient {
     if (this.opts.proxyUrl) return null;
     if (this.opts.authToken) return this.opts.authToken;
 
+    if (forceRefresh) {
+      this.tokenFetchEpoch += 1;
+      this.cachedToken = null;
+      this.cachedTokenExpiresAt = 0;
+      this.inflightTokenPromise = null;
+    }
+
     const now = Date.now();
     if (
       !forceRefresh &&
@@ -374,11 +383,12 @@ export class OrrenRestClient {
       return this.cachedToken;
     }
 
-    if (this.inflightTokenPromise) {
+    if (!forceRefresh && this.inflightTokenPromise) {
       return this.inflightTokenPromise;
     }
 
     const epoch = this.authEpoch;
+    const fetchEpoch = this.tokenFetchEpoch;
     const getClientTokenFn = this.opts.getClientToken;
     const publicEmbedId = this.opts.publicEmbedId;
     const gatewayUrl = this.opts.gatewayUrl;
@@ -397,9 +407,11 @@ export class OrrenRestClient {
           typeof res === "string"
             ? fetchNow + 4 * 60 * 1000
             : res.expiresAt ?? fetchNow + 10 * 60 * 1000;
-        this.cachedToken = tok;
-        this.cachedTokenExpiresAt =
-          jwtExpMs !== null ? Math.min(jwtExpMs, fallbackExpMs) : fallbackExpMs;
+        if (this.tokenFetchEpoch === fetchEpoch) {
+          this.cachedToken = tok;
+          this.cachedTokenExpiresAt =
+            jwtExpMs !== null ? Math.min(jwtExpMs, fallbackExpMs) : fallbackExpMs;
+        }
         return tok;
       }
 
@@ -431,9 +443,11 @@ export class OrrenRestClient {
           typeof data.expiresAt === "number"
             ? data.expiresAt
             : fetchNow + 12 * 60 * 1000;
-        this.cachedToken = data.token;
-        this.cachedTokenExpiresAt =
-          jwtExpMs !== null ? Math.min(jwtExpMs, fallbackExpMs) : fallbackExpMs;
+        if (this.tokenFetchEpoch === fetchEpoch) {
+          this.cachedToken = data.token;
+          this.cachedTokenExpiresAt =
+            jwtExpMs !== null ? Math.min(jwtExpMs, fallbackExpMs) : fallbackExpMs;
+        }
         return data.token;
       }
 
@@ -510,7 +524,7 @@ export class OrrenRestClient {
       },
     });
 
-    if (res.status === 401 && allowRetry && !this.opts.proxyUrl) {
+    if (res.status === 401 && allowRetry && !this.opts.proxyUrl && !this.opts.authToken) {
       await this.resolveBearerToken(true);
       return this.requestJson<T>(path, init, false);
     }

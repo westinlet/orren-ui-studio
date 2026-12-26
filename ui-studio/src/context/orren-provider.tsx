@@ -257,6 +257,7 @@ export function OrrenProvider(props: OrrenProviderProps) {
     mode,
     readOnly,
     persistentMode,
+    authIdentityKey,
     resolvedAgentName: identities.resolvedAgent.name,
     createNewSession: sess.createNewSession,
     onGalleryOpenChange: props.onGalleryOpenChange,
@@ -268,6 +269,7 @@ export function OrrenProvider(props: OrrenProviderProps) {
     ...env,
     mode,
     readOnly,
+    authIdentityKey,
     isAnonymousUser: identities.isAnonymousUser,
     handleStreamEvent: stream.handleStreamEvent,
     loadSessionSteps: sess.loadSessionSteps,
@@ -318,7 +320,7 @@ export function OrrenProvider(props: OrrenProviderProps) {
   );
 
   const value = buildProviderContextValue({
-    props, mode, readOnly, persistentMode, core, env, artifacts, databases,
+    props, mode, authIdentityKey, readOnly, persistentMode, core, env, artifacts, databases,
     previewSim, stream, sess, queueApi, approvals, memFiles, persistent,
     ...identities, agentNamesById, sendMessageWithOverride, sendArtifactCommentsToAgent,
   });

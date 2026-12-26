@@ -168,7 +168,7 @@ export function OrrenProvider(props: OrrenProviderProps) {
   });
 
   const interactions = useNativeInteractions({
-    client: env.client, activeSessionId, designPreview,
+    client: env.client, activeSessionId, authIdentityKey, sessionEpochRef, designPreview,
     setPendingApprovals, setPendingQuestions,
     streamResumedTurn: stream.streamResumedTurn,
     loadSessionDetail: sess.loadSessionDetail,

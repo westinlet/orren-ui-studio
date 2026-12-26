@@ -1,6 +1,6 @@
 {
   "name": "@westinlet/orren-core",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "type": "commonjs",
   "description": "Platform-agnostic core protocol types, SSE/WS frame parsers, URL safety validators, headless state reducers, and tool-call formatters for Orren SDKs.",
   "license": "MIT",

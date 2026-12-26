@@ -16,12 +16,14 @@ export interface UseMemoryAndFilesParams {
   mode: "live" | "preview";
   readOnly: boolean;
   persistentMode: boolean;
+  authIdentityKey?: string;
   config: OrrenEmbedConfig;
   hasLiveCredentials: boolean;
   activeSessionId: string | null;
   effectiveSelectedAgentId: string | null;
   resolvedAgentName: string;
   clientRef: React.MutableRefObject<OrrenRestClient | null>;
+  sessionEpoch: React.MutableRefObject<number>;
   persistentPayloadRef: React.MutableRefObject<OrrenPersistentListPayload | null>;
   pendingAttachments: OrrenUploadedFile[];
   setPendingAttachments: React.Dispatch<React.SetStateAction<OrrenUploadedFile[]>>;
@@ -228,17 +230,104 @@ function useMemoryApi(
   };
 }
 
+async function resolveUploadSessionId(
+  params: Pick<
+    UseMemoryAndFilesParams,
+    | "activeSessionId"
+    | "persistentMode"
+    | "persistentPayloadRef"
+    | "effectiveSelectedAgentId"
+    | "clientRef"
+    | "setActiveSessionId"
+    | "createNewSession"
+  >
+): Promise<string | null> {
+  if (params.activeSessionId) return params.activeSessionId;
+  if (params.persistentMode) {
+    const startedList = params.persistentPayloadRef.current?.started ?? [];
+    const targetAgent = params.effectiveSelectedAgentId ?? startedList[0]?.agentId;
+    const existingThread = startedList.find((t) => t.agentId === targetAgent);
+    if (existingThread) {
+      params.setActiveSessionId(existingThread.sessionId);
+      return existingThread.sessionId;
+    }
+    if (targetAgent && params.clientRef.current) {
+      const opened = await params.clientRef.current.openPersistentAgent(targetAgent);
+      params.setActiveSessionId(opened.session._id);
+      return opened.session._id;
+    }
+    return null;
+  }
+  const created = await params.createNewSession();
+  return created ? created._id : null;
+}
+
+function useSessionFileDeletion(params: {
+  mode: "live" | "preview";
+  readOnly: boolean;
+  activeSessionId: string | null;
+  clientRef: React.MutableRefObject<OrrenRestClient | null>;
+  setPendingAttachments: React.Dispatch<React.SetStateAction<OrrenUploadedFile[]>>;
+  setSessionFiles: React.Dispatch<React.SetStateAction<OrrenUploadedFile[]>>;
+  setError: React.Dispatch<React.SetStateAction<string | null>>;
+}) {
+  const {
+    mode,
+    readOnly,
+    activeSessionId,
+    clientRef,
+    setPendingAttachments,
+    setSessionFiles,
+    setError,
+  } = params;
+
+  const removeAttachment = useCallback(
+    async (fileId: string) => {
+      setPendingAttachments((prev) => prev.filter((f) => f._id !== fileId));
+      setSessionFiles((prev) => prev.filter((f) => f._id !== fileId));
+      if (mode === "live" && activeSessionId && clientRef.current) {
+        try {
+          await clientRef.current.deleteFile(activeSessionId, fileId);
+        } catch {
+          // ignore cleanup failure
+        }
+      }
+    },
+    [activeSessionId, clientRef, mode, setPendingAttachments, setSessionFiles]
+  );
+
+  const deleteSessionFile = useCallback(
+    async (fileId: string) => {
+      if (readOnly) return;
+      setSessionFiles((prev) => prev.filter((f) => f._id !== fileId));
+      setPendingAttachments((prev) => prev.filter((f) => f._id !== fileId));
+      if (mode === "live" && activeSessionId && clientRef.current) {
+        try {
+          await clientRef.current.deleteFile(activeSessionId, fileId);
+        } catch (err) {
+          setError(err instanceof Error ? err.message : "Failed to delete file.");
+        }
+      }
+    },
+    [activeSessionId, clientRef, mode, readOnly, setError, setPendingAttachments, setSessionFiles]
+  );
+
+  return { removeAttachment, deleteSessionFile };
+}
+
 export function useMemoryAndFiles(params: UseMemoryAndFilesParams) {
   const {
     mode,
     readOnly,
     persistentMode,
+    authIdentityKey,
     config,
     hasLiveCredentials,
     activeSessionId,
     effectiveSelectedAgentId,
     resolvedAgentName,
     clientRef,
+    sessionEpoch,
     persistentPayloadRef,
     setPendingAttachments,
     setSessionFiles,
@@ -249,6 +338,17 @@ export function useMemoryAndFiles(params: UseMemoryAndFilesParams) {
   } = params;
 
   const [uploadingFile, setUploadingFile] = useState(false);
+  const authIdentityKeyRef = useRef(authIdentityKey);
+  authIdentityKeyRef.current = authIdentityKey;
+  const prevAuthIdentityKeyRef = useRef(authIdentityKey);
+
+  useEffect(() => {
+    if (prevAuthIdentityKeyRef.current === authIdentityKey) return;
+    prevAuthIdentityKeyRef.current = authIdentityKey;
+    setSessionFiles([]);
+    setPendingAttachments([]);
+    setUploadingFile(false);
+  }, [authIdentityKey, setPendingAttachments, setSessionFiles]);
 
   const loadGalleryFile = useCallback(
     async (fileId: string) => {
@@ -261,7 +361,8 @@ export function useMemoryAndFiles(params: UseMemoryAndFilesParams) {
   const gallery = useOrrenImageGallery(
     activeSessionId,
     mode === "live" && hasLiveCredentials ? loadGalleryFile : null,
-    setError
+    setError,
+    authIdentityKey
   );
 
   useEffect(() => {
@@ -274,14 +375,28 @@ export function useMemoryAndFiles(params: UseMemoryAndFilesParams) {
         setSessionFiles([]);
         return;
       }
+      const capturedEpoch = sessionEpoch.current;
+      const capturedAuthKey = authIdentityKeyRef.current;
       try {
         const res = await clientRef.current.listFiles(sessionId);
+        if (
+          sessionEpoch.current !== capturedEpoch ||
+          authIdentityKeyRef.current !== capturedAuthKey
+        ) {
+          return;
+        }
         setSessionFiles(res.files ?? []);
       } catch {
+        if (
+          sessionEpoch.current !== capturedEpoch ||
+          authIdentityKeyRef.current !== capturedAuthKey
+        ) {
+          return;
+        }
         setSessionFiles([]);
       }
     },
-    [clientRef, hasLiveCredentials, mode, setSessionFiles]
+    [clientRef, hasLiveCredentials, mode, sessionEpoch, setSessionFiles]
   );
 
   const uploadAttachment = useCallback(
@@ -302,42 +417,32 @@ export function useMemoryAndFiles(params: UseMemoryAndFilesParams) {
         return;
       }
       if (!clientRef.current || !hasLiveCredentials) return;
+      const capturedAuthKey = authIdentityKeyRef.current;
       setUploadingFile(true);
       setError(null);
       try {
-        let sessionId = activeSessionId;
-        if (!sessionId) {
-          if (persistentMode) {
-            const startedList = persistentPayloadRef.current?.started ?? [];
-            const targetAgent =
-              effectiveSelectedAgentId ?? startedList[0]?.agentId;
-            const existingThread = startedList.find(
-              (t) => t.agentId === targetAgent
-            );
-            if (existingThread) {
-              sessionId = existingThread.sessionId;
-              setActiveSessionId(sessionId);
-            } else if (targetAgent) {
-              const opened = await clientRef.current.openPersistentAgent(targetAgent);
-              sessionId = opened.session._id;
-              setActiveSessionId(sessionId);
-            } else {
-              return;
-            }
-          } else {
-            const created = await createNewSession();
-            if (!created) return;
-            sessionId = created._id;
-          }
-        }
+        const sessionId = await resolveUploadSessionId({
+          activeSessionId,
+          persistentMode,
+          persistentPayloadRef,
+          effectiveSelectedAgentId,
+          clientRef,
+          setActiveSessionId,
+          createNewSession,
+        });
+        if (!sessionId || authIdentityKeyRef.current !== capturedAuthKey) return;
         const uploaded = await clientRef.current.uploadFile(sessionId, file);
+        if (authIdentityKeyRef.current !== capturedAuthKey) return;
         gallery.registerLocalPreviewUrl(uploaded._id, file);
         setPendingAttachments((prev) => [...prev, uploaded]);
         setSessionFiles((prev) => [uploaded, ...prev]);
       } catch (err) {
+        if (authIdentityKeyRef.current !== capturedAuthKey) return;
         setError(err instanceof Error ? err.message : "Failed to upload file.");
       } finally {
-        setUploadingFile(false);
+        if (authIdentityKeyRef.current === capturedAuthKey) {
+          setUploadingFile(false);
+        }
       }
     },
     [
@@ -359,41 +464,20 @@ export function useMemoryAndFiles(params: UseMemoryAndFilesParams) {
     ]
   );
 
-  const removeAttachment = useCallback(
-    async (fileId: string) => {
-      setPendingAttachments((prev) => prev.filter((f) => f._id !== fileId));
-      setSessionFiles((prev) => prev.filter((f) => f._id !== fileId));
-      if (mode === "live" && activeSessionId && clientRef.current) {
-        try {
-          await clientRef.current.deleteFile(activeSessionId, fileId);
-        } catch {
-          // ignore cleanup failure
-        }
-      }
-    },
-    [activeSessionId, clientRef, mode, setPendingAttachments, setSessionFiles]
-  );
+  const { removeAttachment, deleteSessionFile } = useSessionFileDeletion({
+    mode,
+    readOnly,
+    activeSessionId,
+    clientRef,
+    setPendingAttachments,
+    setSessionFiles,
+    setError,
+  });
 
   const refreshSessionFiles = useCallback(async () => {
     if (!activeSessionId) return;
     await refreshSessionFilesFor(activeSessionId);
   }, [activeSessionId, refreshSessionFilesFor]);
-
-  const deleteSessionFile = useCallback(
-    async (fileId: string) => {
-      if (readOnly) return;
-      setSessionFiles((prev) => prev.filter((f) => f._id !== fileId));
-      setPendingAttachments((prev) => prev.filter((f) => f._id !== fileId));
-      if (mode === "live" && activeSessionId && clientRef.current) {
-        try {
-          await clientRef.current.deleteFile(activeSessionId, fileId);
-        } catch (err) {
-          setError(err instanceof Error ? err.message : "Failed to delete file.");
-        }
-      }
-    },
-    [activeSessionId, clientRef, mode, readOnly, setError, setPendingAttachments, setSessionFiles]
-  );
 
   const memoryApi = useMemoryApi(
     mode,

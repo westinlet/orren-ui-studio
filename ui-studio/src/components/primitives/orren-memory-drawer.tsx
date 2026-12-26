@@ -23,8 +23,32 @@ export interface OrrenMemoryDrawerProps {
   className?: string;
 }
 
+function buildDisplayedAgentMemories(
+  overview: OrrenMemoryOverview | null,
+  activeAgentId: string | undefined,
+  agentName: string
+) {
+  const list = overview?.agentMemories ?? [];
+  if (activeAgentId && !list.some((a) => a.agentId === activeAgentId)) {
+    return [
+      {
+        agentId: activeAgentId,
+        agentName,
+        usedBytes: 0,
+        limitBytes: 256 * 1024,
+        fileCount: 0,
+        maxFiles: 50,
+        updatedAt: null,
+      },
+      ...list,
+    ];
+  }
+  return list;
+}
+
 function useMemoryDrawerData(open: boolean) {
   const {
+    authIdentityKey,
     activeSession,
     selectedAgentId,
     resolvedAgent,
@@ -45,29 +69,53 @@ function useMemoryDrawerData(open: boolean) {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const loadEpochRef = useRef(0);
+  const authIdentityKeyRef = useRef(authIdentityKey);
+  authIdentityKeyRef.current = authIdentityKey;
+
+  const resetDrawerState = useCallback(() => {
+    loadEpochRef.current += 1;
+    setOverview(null);
+    setFileList(null);
+    setSelectedPath(null);
+    setActiveFile(null);
+    setDraft("");
+    setError(null);
+    setLoading(false);
+  }, []);
 
   const loadOverview = useCallback(async () => {
+    const capturedAuthKey = authIdentityKeyRef.current;
     setLoading(true);
     setError(null);
     try {
       const ov = await getMemoryOverview();
+      if (authIdentityKeyRef.current !== capturedAuthKey) return null;
       setOverview(ov);
       return ov;
     } catch (err) {
+      if (authIdentityKeyRef.current !== capturedAuthKey) return null;
       setError(err instanceof Error ? err.message : "Failed to load memory.");
       return null;
     } finally {
-      setLoading(false);
+      if (authIdentityKeyRef.current === capturedAuthKey) {
+        setLoading(false);
+      }
     }
   }, [getMemoryOverview]);
 
   const loadFiles = useCallback(
     async (nextScope: OrrenMemoryScope, nextAgentId?: string) => {
       const epoch = ++loadEpochRef.current;
+      const capturedAuthKey = authIdentityKeyRef.current;
       setError(null);
       try {
         const list = await listMemoryFiles(nextScope, nextAgentId);
-        if (loadEpochRef.current !== epoch) return;
+        if (
+          loadEpochRef.current !== epoch ||
+          authIdentityKeyRef.current !== capturedAuthKey
+        ) {
+          return;
+        }
         setFileList(list);
         if (list.files.length === 0) {
           setSelectedPath(null);
@@ -80,12 +128,22 @@ function useMemoryDrawerData(open: boolean) {
               : list.files[0].path;
           setSelectedPath(keep);
           const contentRes = await readMemoryFile(nextScope, keep, nextAgentId);
-          if (loadEpochRef.current !== epoch) return;
+          if (
+            loadEpochRef.current !== epoch ||
+            authIdentityKeyRef.current !== capturedAuthKey
+          ) {
+            return;
+          }
           setActiveFile(contentRes.file);
           setDraft(contentRes.file.content);
         }
       } catch (err) {
-        if (loadEpochRef.current !== epoch) return;
+        if (
+          loadEpochRef.current !== epoch ||
+          authIdentityKeyRef.current !== capturedAuthKey
+        ) {
+          return;
+        }
         setError(err instanceof Error ? err.message : "Failed to load files.");
       }
     },
@@ -93,12 +151,21 @@ function useMemoryDrawerData(open: boolean) {
   );
 
   useEffect(() => {
-    if (!open) return;
+    if (!open) {
+      resetDrawerState();
+      return;
+    }
+    resetDrawerState();
     let cancelled = false;
     const epoch = ++loadEpochRef.current;
+    const capturedAuthKey = authIdentityKeyRef.current;
+    const isStale = () =>
+      cancelled ||
+      loadEpochRef.current !== epoch ||
+      authIdentityKeyRef.current !== capturedAuthKey;
     void (async () => {
       const ov = await loadOverview();
-      if (cancelled || loadEpochRef.current !== epoch || !ov) return;
+      if (isStale() || !ov) return;
       const currentAgentId =
         activeSession?.agentId ?? selectedAgentId ?? undefined;
       const hasCurrentAgent =
@@ -109,7 +176,7 @@ function useMemoryDrawerData(open: boolean) {
       setScope(initialScope);
       setAgentId(initialAgentId);
       const list = await listMemoryFiles(initialScope, initialAgentId);
-      if (cancelled || loadEpochRef.current !== epoch) return;
+      if (isStale()) return;
       setFileList(list);
       if (list.files.length > 0) {
         const first = list.files[0].path;
@@ -119,7 +186,7 @@ function useMemoryDrawerData(open: boolean) {
           first,
           initialAgentId
         );
-        if (!cancelled && loadEpochRef.current === epoch) {
+        if (!isStale()) {
           setActiveFile(contentRes.file);
           setDraft(contentRes.file.content);
         }
@@ -135,32 +202,20 @@ function useMemoryDrawerData(open: boolean) {
     };
   }, [
     open,
+    authIdentityKey,
     activeSession?.agentId,
     selectedAgentId,
+    resetDrawerState,
     loadOverview,
     listMemoryFiles,
     readMemoryFile,
   ]);
 
   const activeAgentId = activeSession?.agentId ?? selectedAgentId ?? undefined;
-  const displayedAgentMemories = React.useMemo(() => {
-    const list = overview?.agentMemories ?? [];
-    if (activeAgentId && !list.some((a) => a.agentId === activeAgentId)) {
-      return [
-        {
-          agentId: activeAgentId,
-          agentName: resolvedAgent.name,
-          usedBytes: 0,
-          limitBytes: 256 * 1024,
-          fileCount: 0,
-          maxFiles: 50,
-          updatedAt: null,
-        },
-        ...list,
-      ];
-    }
-    return list;
-  }, [activeAgentId, overview?.agentMemories, resolvedAgent.name]);
+  const displayedAgentMemories = React.useMemo(
+    () => buildDisplayedAgentMemories(overview, activeAgentId, resolvedAgent.name),
+    [activeAgentId, overview, resolvedAgent.name]
+  );
 
   return {
     overview,
@@ -183,6 +238,7 @@ function useMemoryDrawerData(open: boolean) {
     loadFiles,
     displayedAgentMemories,
     loadEpochRef,
+    authIdentityKeyRef,
   };
 }
 
@@ -193,6 +249,7 @@ interface MemoryDrawerActionsParams {
   draft: string;
   newPath: string;
   loadEpochRef: React.MutableRefObject<number>;
+  authIdentityKeyRef: React.MutableRefObject<string>;
   setScope: (scope: OrrenMemoryScope) => void;
   setAgentId: (agentId: string | undefined) => void;
   setFileList: (list: OrrenMemoryFileList | null) => void;
@@ -230,15 +287,26 @@ function useMemoryDrawerActions(params: MemoryDrawerActionsParams) {
 
   const selectFile = async (path: string) => {
     const epoch = ++params.loadEpochRef.current;
+    const capturedAuthKey = params.authIdentityKeyRef.current;
     params.setSelectedPath(path);
     params.setError(null);
     try {
       const res = await readMemoryFile(params.scope, path, params.agentId);
-      if (params.loadEpochRef.current !== epoch) return;
+      if (
+        params.loadEpochRef.current !== epoch ||
+        params.authIdentityKeyRef.current !== capturedAuthKey
+      ) {
+        return;
+      }
       params.setActiveFile(res.file);
       params.setDraft(res.file.content);
     } catch (err) {
-      if (params.loadEpochRef.current !== epoch) return;
+      if (
+        params.loadEpochRef.current !== epoch ||
+        params.authIdentityKeyRef.current !== capturedAuthKey
+      ) {
+        return;
+      }
       params.setError(
         err instanceof Error ? err.message : "Failed to read file."
       );
@@ -247,6 +315,7 @@ function useMemoryDrawerActions(params: MemoryDrawerActionsParams) {
 
   const handleSave = async () => {
     if (!params.selectedPath) return;
+    const capturedAuthKey = params.authIdentityKeyRef.current;
     setSaving(true);
     params.setError(null);
     try {
@@ -258,22 +327,28 @@ function useMemoryDrawerActions(params: MemoryDrawerActionsParams) {
         path: params.selectedPath,
         content: params.draft,
       });
+      if (params.authIdentityKeyRef.current !== capturedAuthKey) return;
       setSavedFlag(true);
       setTimeout(() => setSavedFlag(false), 1500);
       await params.loadOverview();
+      if (params.authIdentityKeyRef.current !== capturedAuthKey) return;
       await params.loadFiles(params.scope, params.agentId);
     } catch (err) {
+      if (params.authIdentityKeyRef.current !== capturedAuthKey) return;
       params.setError(
         err instanceof Error ? err.message : "Failed to save memory."
       );
     } finally {
-      setSaving(false);
+      if (params.authIdentityKeyRef.current === capturedAuthKey) {
+        setSaving(false);
+      }
     }
   };
 
   const handleCreate = async () => {
     const trimmed = params.newPath.trim();
     if (!trimmed) return;
+    const capturedAuthKey = params.authIdentityKeyRef.current;
     setSaving(true);
     params.setError(null);
     try {
@@ -285,10 +360,13 @@ function useMemoryDrawerActions(params: MemoryDrawerActionsParams) {
         path: trimmed,
         content: `# ${trimmed.replace(/\.md$/i, "")}\n\n`,
       });
+      if (params.authIdentityKeyRef.current !== capturedAuthKey) return;
       params.setCreating(false);
       params.setNewPath("notes.md");
       await params.loadOverview();
+      if (params.authIdentityKeyRef.current !== capturedAuthKey) return;
       const list = await listMemoryFiles(params.scope, params.agentId);
+      if (params.authIdentityKeyRef.current !== capturedAuthKey) return;
       params.setFileList(list);
       params.setSelectedPath(res.path);
       const readRes = await readMemoryFile(
@@ -296,34 +374,45 @@ function useMemoryDrawerActions(params: MemoryDrawerActionsParams) {
         res.path,
         params.agentId
       );
+      if (params.authIdentityKeyRef.current !== capturedAuthKey) return;
       params.setActiveFile(readRes.file);
       params.setDraft(readRes.file.content);
     } catch (err) {
+      if (params.authIdentityKeyRef.current !== capturedAuthKey) return;
       params.setError(
         err instanceof Error ? err.message : "Failed to create file."
       );
     } finally {
-      setSaving(false);
+      if (params.authIdentityKeyRef.current === capturedAuthKey) {
+        setSaving(false);
+      }
     }
   };
 
   const handleDelete = async (path: string) => {
+    const capturedAuthKey = params.authIdentityKeyRef.current;
     setSaving(true);
     params.setError(null);
     try {
       await deleteMemoryFile(params.scope, { path, agentId: params.agentId });
+      if (params.authIdentityKeyRef.current !== capturedAuthKey) return;
       await params.loadOverview();
+      if (params.authIdentityKeyRef.current !== capturedAuthKey) return;
       await params.loadFiles(params.scope, params.agentId);
     } catch (err) {
+      if (params.authIdentityKeyRef.current !== capturedAuthKey) return;
       params.setError(
         err instanceof Error ? err.message : "Failed to delete file."
       );
     } finally {
-      setSaving(false);
+      if (params.authIdentityKeyRef.current === capturedAuthKey) {
+        setSaving(false);
+      }
     }
   };
 
   const handleClearScope = async () => {
+    const capturedAuthKey = params.authIdentityKeyRef.current;
     setSaving(true);
     params.setError(null);
     try {
@@ -331,14 +420,19 @@ function useMemoryDrawerActions(params: MemoryDrawerActionsParams) {
         agentId: params.agentId,
         clearAll: true,
       });
+      if (params.authIdentityKeyRef.current !== capturedAuthKey) return;
       await params.loadOverview();
+      if (params.authIdentityKeyRef.current !== capturedAuthKey) return;
       await params.loadFiles(params.scope, params.agentId);
     } catch (err) {
+      if (params.authIdentityKeyRef.current !== capturedAuthKey) return;
       params.setError(
         err instanceof Error ? err.message : "Failed to clear memory."
       );
     } finally {
-      setSaving(false);
+      if (params.authIdentityKeyRef.current === capturedAuthKey) {
+        setSaving(false);
+      }
     }
   };
 
@@ -359,10 +453,14 @@ export function OrrenMemoryDrawer({
   onClose,
   className,
 }: OrrenMemoryDrawerProps) {
-  const { themeCssVars } = useOrren();
+  const { themeCssVars, authIdentityKey } = useOrren();
   const data = useMemoryDrawerData(open);
   const [creating, setCreating] = useState(false);
   const [newPath, setNewPath] = useState("MEMORY.md");
+
+  useEffect(() => {
+    setCreating(false);
+  }, [open, authIdentityKey]);
 
   useEffect(() => {
     if (!open) return;
@@ -380,6 +478,7 @@ export function OrrenMemoryDrawer({
     draft: data.draft,
     newPath,
     loadEpochRef: data.loadEpochRef,
+    authIdentityKeyRef: data.authIdentityKeyRef,
     setScope: data.setScope,
     setAgentId: data.setAgentId,
     setFileList: data.setFileList,

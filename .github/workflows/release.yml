@@ -44,8 +44,8 @@ jobs:
           WEB_VERSION="$(node -p "require('./ui-studio/package.json').version")"
           RN_VERSION="$(node -p "require('./ui-studio-react-native/package.json').version")"
           echo "Tag: $TAG_VERSION | core: $CORE_VERSION | web: $WEB_VERSION | rn: $RN_VERSION"
-          if [ "$TAG_VERSION" != "$WEB_VERSION" ] || [ "$TAG_VERSION" != "$RN_VERSION" ]; then
-            echo "Error: git tag v$TAG_VERSION does not match package versions ($WEB_VERSION / $RN_VERSION)" >&2
+          if [ "$TAG_VERSION" != "$CORE_VERSION" ] || [ "$TAG_VERSION" != "$WEB_VERSION" ] || [ "$TAG_VERSION" != "$RN_VERSION" ]; then
+            echo "Error: git tag v$TAG_VERSION does not match package versions (core: $CORE_VERSION / web: $WEB_VERSION / rn: $RN_VERSION)" >&2
             exit 1
           fi
 

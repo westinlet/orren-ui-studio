@@ -3,11 +3,48 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import type { OrrenGalleryImage } from "../components/primitives/orren-image-gallery";
 
+function revokeBlobUrls(urls: Record<string, string>) {
+  for (const url of Object.values(urls)) {
+    if (url.startsWith("blob:")) {
+      try {
+        URL.revokeObjectURL(url);
+      } catch {
+        // ignore
+      }
+    }
+  }
+}
+
+async function fetchBlobWithRetries(
+  loadFile: (fileId: string) => Promise<Blob | null>,
+  fileId: string,
+  isCurrent: () => boolean
+): Promise<{ blob: Blob | null; failed: boolean }> {
+  const retryDelaysMs = [350, 1000];
+  let lastErr: unknown = null;
+  for (let attempt = 0; attempt <= retryDelaysMs.length; attempt++) {
+    try {
+      const blob = await loadFile(fileId);
+      if (!blob || !isCurrent()) return { blob: null, failed: false };
+      return { blob, failed: false };
+    } catch (err) {
+      lastErr = err;
+      if (!isCurrent()) return { blob: null, failed: false };
+      if (attempt < retryDelaysMs.length) {
+        await new Promise((resolve) => setTimeout(resolve, retryDelaysMs[attempt]));
+        if (!isCurrent()) return { blob: null, failed: false };
+      }
+    }
+  }
+  return { blob: null, failed: Boolean(lastErr) };
+}
+
 /** Image previews and a message-scoped gallery, independent of live chat transport. */
 export function useOrrenImageGallery(
   sessionId: string | null,
   loadFile: ((fileId: string) => Promise<Blob | null>) | null,
-  onError?: (message: string) => void
+  onError?: (message: string) => void,
+  authIdentityKey?: string
 ) {
   const [filePreviewUrls, setFilePreviewUrls] = useState<Record<string, string>>({});
   const [filePreviewErrors, setFilePreviewErrors] = useState<Record<string, boolean>>({});
@@ -17,25 +54,35 @@ export function useOrrenImageGallery(
     images: OrrenGalleryImage[];
     index: number;
   } | null>(null);
+  const authIdentityKeyRef = useRef(authIdentityKey);
+  authIdentityKeyRef.current = authIdentityKey;
+  const prevAuthIdentityKeyRef = useRef(authIdentityKey);
+  const sessionIdRef = useRef(sessionId);
+  sessionIdRef.current = sessionId;
 
   const mounted = useRef(false);
   useEffect(() => {
     mounted.current = true;
     const urlsRef = filePreviewUrlsRef;
+    const inflightRef = filePreviewInflightRef;
     return () => {
       mounted.current = false;
-      for (const url of Object.values(urlsRef.current)) {
-        if (url.startsWith("blob:")) {
-          try {
-            URL.revokeObjectURL(url);
-          } catch {
-            // ignore
-          }
-        }
-      }
+      revokeBlobUrls(urlsRef.current);
       urlsRef.current = {};
+      inflightRef.current.clear();
     };
   }, []);
+
+  useEffect(() => {
+    if (prevAuthIdentityKeyRef.current === authIdentityKey) return;
+    prevAuthIdentityKeyRef.current = authIdentityKey;
+    setGalleryState(null);
+    revokeBlobUrls(filePreviewUrlsRef.current);
+    filePreviewUrlsRef.current = {};
+    filePreviewInflightRef.current.clear();
+    setFilePreviewUrls({});
+    setFilePreviewErrors({});
+  }, [authIdentityKey]);
 
   const registerLocalPreviewUrl = useCallback((fileId: string, file: File) => {
     if (typeof URL === "undefined" || !file.type.startsWith("image/")) return;
@@ -61,7 +108,9 @@ export function useOrrenImageGallery(
       const cached = filePreviewUrlsRef.current[fileId];
       if (cached && !options?.force) return cached;
       if (!loadFile) return null;
-      const cacheKey = `${sessionId}:${fileId}`;
+      const capturedAuthKey = authIdentityKeyRef.current;
+      const capturedSessionId = sessionId;
+      const cacheKey = `${capturedAuthKey ?? ""}:${capturedSessionId}:${fileId}`;
       const existingPromise = filePreviewInflightRef.current.get(cacheKey);
       if (existingPromise) return existingPromise;
 
@@ -74,48 +123,38 @@ export function useOrrenImageGallery(
         });
       }
 
+      const isCurrent = () =>
+        mounted.current &&
+        authIdentityKeyRef.current === capturedAuthKey &&
+        sessionIdRef.current === capturedSessionId;
+
       const promise = (async () => {
-        const retryDelaysMs = [350, 1000];
-        let lastErr: unknown = null;
         try {
-          for (let attempt = 0; attempt <= retryDelaysMs.length; attempt++) {
+          const { blob, failed } = await fetchBlobWithRetries(loadFile, fileId, isCurrent);
+          if (!blob) {
+            if (failed && isCurrent()) {
+              setFilePreviewErrors((prev) => ({ ...prev, [fileId]: true }));
+            }
+            return null;
+          }
+          const prevUrl = filePreviewUrlsRef.current[fileId];
+          if (prevUrl && prevUrl.startsWith("blob:")) {
             try {
-              const blob = await loadFile(fileId);
-              // A transcript may have closed or switched sessions while fetching.
-              if (!blob || !mounted.current) return null;
-              const prevUrl = filePreviewUrlsRef.current[fileId];
-              if (prevUrl && prevUrl.startsWith("blob:")) {
-                try {
-                  URL.revokeObjectURL(prevUrl);
-                } catch {
-                  // ignore
-                }
-              }
-              const objectUrl = URL.createObjectURL(blob);
-              filePreviewUrlsRef.current[fileId] = objectUrl;
-              setFilePreviewUrls((prev) => ({ ...prev, [fileId]: objectUrl }));
-              setFilePreviewErrors((prev) => {
-                if (!prev[fileId]) return prev;
-                const next = { ...prev };
-                delete next[fileId];
-                return next;
-              });
-              return objectUrl;
-            } catch (err) {
-              lastErr = err;
-              if (!mounted.current) return null;
-              if (attempt < retryDelaysMs.length) {
-                await new Promise((resolve) =>
-                  setTimeout(resolve, retryDelaysMs[attempt])
-                );
-                if (!mounted.current) return null;
-              }
+              URL.revokeObjectURL(prevUrl);
+            } catch {
+              // ignore
             }
           }
-          if (lastErr && mounted.current) {
-            setFilePreviewErrors((prev) => ({ ...prev, [fileId]: true }));
-          }
-          return null;
+          const objectUrl = URL.createObjectURL(blob);
+          filePreviewUrlsRef.current[fileId] = objectUrl;
+          setFilePreviewUrls((prev) => ({ ...prev, [fileId]: objectUrl }));
+          setFilePreviewErrors((prev) => {
+            if (!prev[fileId]) return prev;
+            const next = { ...prev };
+            delete next[fileId];
+            return next;
+          });
+          return objectUrl;
         } finally {
           filePreviewInflightRef.current.delete(cacheKey);
         }
@@ -151,9 +190,18 @@ export function useOrrenImageGallery(
   const downloadSessionFile = useCallback(
     async (fileId: string, filename: string) => {
       if (!loadFile) return;
+      const capturedAuthKey = authIdentityKeyRef.current;
+      const capturedSessionId = sessionId;
       try {
         const blob = await loadFile(fileId);
-        if (!blob || !mounted.current) return;
+        if (
+          !blob ||
+          !mounted.current ||
+          authIdentityKeyRef.current !== capturedAuthKey ||
+          sessionIdRef.current !== capturedSessionId
+        ) {
+          return;
+        }
         const url = URL.createObjectURL(blob);
         const a = document.createElement("a");
         a.href = url;
@@ -163,12 +211,13 @@ export function useOrrenImageGallery(
         a.remove();
         setTimeout(() => URL.revokeObjectURL(url), 5000);
       } catch (err) {
+        if (authIdentityKeyRef.current !== capturedAuthKey) return;
         onError?.(
           err instanceof Error ? err.message : "Failed to download file."
         );
       }
     },
-    [loadFile, onError]
+    [loadFile, onError, sessionId]
   );
 
   return useMemo(() => ({

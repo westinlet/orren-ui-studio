@@ -20,6 +20,7 @@ import type { usePersistentWorkspace } from "./use-persistent-workspace";
 export interface ProviderValueParts {
   props: OrrenProviderProps;
   mode: "live" | "preview";
+  authIdentityKey: string;
   readOnly: boolean;
   persistentMode: boolean;
   core: ReturnType<typeof useCoreProviderState>;
@@ -72,6 +73,7 @@ export function buildProviderContextValue(
 
   return {
     mode,
+    authIdentityKey: p.authIdentityKey,
     hasLiveCredentials: env.hasLiveCredentials,
     readOnly,
     config: env.config,

@@ -196,12 +196,16 @@ function useComputerStream(
         };
         ws.onerror = () => {
           if (unmountedRef.current || connectSeqRef.current !== seq) return;
+          protocolModeRef.current = "unknown";
+          setProtocolMode("unknown");
           setConnecting(false);
           setConnected(false);
           setWarning("Display stream connection interrupted.");
         };
         ws.onclose = () => {
           if (unmountedRef.current || connectSeqRef.current !== seq) return;
+          protocolModeRef.current = "unknown";
+          setProtocolMode("unknown");
           setConnecting(false);
           setConnected(false);
         };
@@ -435,6 +439,7 @@ interface ComputerViewerStageProps {
   onWheel: (e: React.WheelEvent<HTMLDivElement>) => void;
   onKeyDown: (e: React.KeyboardEvent<HTMLDivElement>) => void;
   onWake: () => void;
+  onReconnect: () => void;
 }
 
 function ComputerViewerStage({
@@ -453,6 +458,7 @@ function ComputerViewerStage({
   onWheel,
   onKeyDown,
   onWake,
+  onReconnect,
 }: ComputerViewerStageProps) {
   return (
     <div
@@ -502,7 +508,7 @@ function ComputerViewerStage({
           className="orren-computer-frame"
           draggable={false}
         />
-      ) : liveStatus === "running" && (protocolMode === "rfb" || connected) ? (
+      ) : liveStatus === "running" && connected ? (
         <div
           className="orren-computer-empty"
           data-testid="computer-viewer-rfb-active"
@@ -524,6 +530,27 @@ function ComputerViewerStage({
               <span>Waiting for display stream…</span>
             </>
           )}
+        </div>
+      ) : liveStatus === "running" && !connected && !connecting ? (
+        <div
+          className="orren-computer-empty"
+          data-testid="computer-viewer-disconnected"
+        >
+          <Monitor size={24} />
+          <strong>Display stream disconnected</strong>
+          <p>
+            The shared computer is running, but the live display stream is not
+            connected.
+          </p>
+          <button
+            type="button"
+            onClick={onReconnect}
+            className="orren-persistent-empty-cta"
+            data-testid="computer-viewer-reconnect-cta"
+          >
+            <RefreshCw size={13} />
+            Reconnect
+          </button>
         </div>
       ) : (
         <div className="orren-computer-empty">
@@ -723,6 +750,7 @@ export function OrrenComputerViewer({
         onWheel={handleWheel}
         onKeyDown={handleKeyDown}
         onWake={() => void handleWake()}
+        onReconnect={() => void stream.connectStream()}
       />
     </div>
   );

@@ -19,6 +19,7 @@ import type {
 export interface UseApprovalsAndQuestionsParams {
   mode: "live" | "preview";
   readOnly: boolean;
+  authIdentityKey?: string;
   hasLiveCredentials: boolean;
   isAnonymousUser: boolean;
   activeSessionId: string | null;
@@ -331,33 +332,60 @@ function useApprovalPreferences(
   const [revokingPreferenceId, setRevokingPreferenceId] = useState<string | null>(
     null
   );
+  const authIdentityKeyRef = useRef(params.authIdentityKey);
+  authIdentityKeyRef.current = params.authIdentityKey;
+  const prevAuthIdentityKeyRef = useRef(params.authIdentityKey);
 
   const refreshToolApprovalPreferences = useCallback(async () => {
     const p = paramsRef.current;
     if (p.mode === "preview") return;
     if (!p.clientRef.current || !p.hasLiveCredentials || p.isAnonymousUser) {
       setToolApprovalPreferences([]);
+      setToolApprovalPreferencesLoading(false);
       return;
     }
+    const capturedAuthKey = authIdentityKeyRef.current;
+    const capturedEpoch = p.sessionEpoch.current;
     setToolApprovalPreferencesLoading(true);
     try {
       const targetAgentId =
         p.activeSessionDoc?.agentId ?? p.effectiveSelectedAgentId ?? undefined;
       const res =
         await p.clientRef.current.listToolApprovalPreferences(targetAgentId);
+      if (
+        authIdentityKeyRef.current !== capturedAuthKey ||
+        paramsRef.current.sessionEpoch.current !== capturedEpoch ||
+        !paramsRef.current.hasLiveCredentials ||
+        paramsRef.current.isAnonymousUser
+      ) {
+        return;
+      }
       setToolApprovalPreferences(res.preferences ?? []);
     } catch {
       // Non-fatal
     } finally {
-      setToolApprovalPreferencesLoading(false);
+      if (authIdentityKeyRef.current === capturedAuthKey) {
+        setToolApprovalPreferencesLoading(false);
+      }
     }
   }, [paramsRef]);
 
   useEffect(() => {
-    if (params.mode === "live" && params.hasLiveCredentials && !params.isAnonymousUser) {
-      void refreshToolApprovalPreferences();
+    if (prevAuthIdentityKeyRef.current !== params.authIdentityKey) {
+      prevAuthIdentityKeyRef.current = params.authIdentityKey;
+      setToolApprovalPreferences([]);
+      setToolApprovalPreferencesLoading(false);
+      setRevokingPreferenceId(null);
     }
+    if (params.mode !== "live") return;
+    if (!params.hasLiveCredentials || params.isAnonymousUser) {
+      setToolApprovalPreferences([]);
+      setToolApprovalPreferencesLoading(false);
+      return;
+    }
+    void refreshToolApprovalPreferences();
   }, [
+    params.authIdentityKey,
     params.mode,
     params.hasLiveCredentials,
     params.isAnonymousUser,
@@ -370,6 +398,7 @@ function useApprovalPreferences(
     async (preferenceId: string) => {
       const p = paramsRef.current;
       if (p.readOnly || !preferenceId) return;
+      const capturedAuthKey = authIdentityKeyRef.current;
       setRevokingPreferenceId(preferenceId);
       p.setError(null);
       try {
@@ -381,17 +410,21 @@ function useApprovalPreferences(
         }
         if (!p.clientRef.current || !p.hasLiveCredentials) return;
         await p.clientRef.current.revokeToolApprovalPreference(preferenceId);
+        if (authIdentityKeyRef.current !== capturedAuthKey) return;
         setToolApprovalPreferences((prev) =>
           prev.filter((pref) => pref.preferenceId !== preferenceId)
         );
       } catch (err) {
+        if (authIdentityKeyRef.current !== capturedAuthKey) return;
         p.setError(
           err instanceof Error
             ? err.message
             : "Failed to revoke tool approval preference."
         );
       } finally {
-        setRevokingPreferenceId(null);
+        if (authIdentityKeyRef.current === capturedAuthKey) {
+          setRevokingPreferenceId(null);
+        }
       }
     },
     [paramsRef]
