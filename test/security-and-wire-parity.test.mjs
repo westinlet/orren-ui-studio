@@ -1279,3 +1279,279 @@ test("SDK packages share lockstep version and release workflow verifies CORE_VER
     "release.yml must verify CORE_VERSION matches git tag"
   );
 });
+
+test("RN OrrenNativeClient forceRefresh bypasses inflight non-forced promise and blocks stale cache overwrite", async () => {
+  const rnClientSrcPath = path.join(
+    rootDir,
+    "ui-studio-react-native",
+    "src",
+    "client",
+    "orren-native-client.ts"
+  );
+  const { build } = await import("esbuild");
+  const built = await build({
+    entryPoints: [rnClientSrcPath],
+    bundle: true,
+    write: false,
+    format: "esm",
+    platform: "node",
+    plugins: [createRnTestStubPlugin()],
+  });
+  const modUrl = `data:text/javascript;base64,${Buffer.from(built.outputFiles[0].text).toString("base64")}`;
+  const { OrrenNativeClient } = await import(modUrl);
+
+  const futureExp = Date.now() + 10 * 60 * 1000;
+  let releaseSlowFetch;
+  let callIndex = 0;
+  const client = new OrrenNativeClient({
+    gatewayUrl: "https://gateway.orren.so",
+    getClientToken: async () => {
+      callIndex += 1;
+      if (callIndex === 1) {
+        return new Promise((resolve) => {
+          releaseSlowFetch = resolve;
+        });
+      }
+      return {
+        token: `rn_fresh_tok_${callIndex}`,
+        expiresAt: futureExp,
+        requirePoP: false,
+      };
+    },
+  });
+
+  // Start slow non-forced fetch, then race a forced 401 refresh before it settles
+  const slowNonForced = client.resolveAccessToken(false);
+  const forcedToken = await client.resolveAccessToken(true);
+  assert.equal(forcedToken, "rn_fresh_tok_2");
+  assert.equal(callIndex, 2, "Forced refresh must not coalesce onto non-forced inflight promise");
+
+  // Resolve the older slow fetch with a revoked token and different requirePoP
+  releaseSlowFetch({
+    token: "rn_revoked_stale_tok",
+    expiresAt: futureExp,
+    requirePoP: true,
+  });
+  await slowNonForced;
+
+  // Subsequent non-forced reads must still return the newer forced token (never the stale one)
+  const cachedAfterRace = await client.resolveAccessToken(false);
+  assert.equal(cachedAfterRace, "rn_fresh_tok_2");
+  const headers = await client.buildRequestHeaders("GET", "/agents");
+  assert.equal(headers.Authorization, "Bearer rn_fresh_tok_2");
+  assert.equal(headers["X-Orren-PoP"], undefined);
+});
+
+function createLifecycleParams(fakeClient, sessionEpoch, writtenSessions, writtenErrors) {
+  const noop = () => {};
+  return {
+    mode: "live",
+    readOnly: false,
+    persistentMode: false,
+    config: { layout: { centeredStart: false }, behavior: {} },
+    hasLiveCredentials: true,
+    liveSessionsHasMore: false,
+    liveSessionsLoadingMore: false,
+    agents: [],
+    effectiveSelectedAgentId: null,
+    activeSessionId: null,
+    isRunning: false,
+    previewStepsMap: {},
+    clientRef: { current: fakeClient },
+    sessionEpoch,
+    sessionContextRef: { current: null },
+    previewQueueMapRef: { current: {} },
+    loadSessionStepsRef: { current: null },
+    refreshSessionsRef: { current: null },
+    setSelectedAgentId: noop,
+    setActiveSessionId: noop,
+    setActiveSessionDoc: noop,
+    setActiveAgentVersion: noop,
+    setSessions: (updater) => {
+      writtenSessions.push(typeof updater === "function" ? updater([]) : updater);
+    },
+    setSteps: noop,
+    setPreviewStepsMap: noop,
+    setStepsLoading: noop,
+    setPendingApprovals: noop,
+    setPendingQuestions: noop,
+    setSessionFeedbackList: noop,
+    setPendingAttachments: noop,
+    setSessionFiles: noop,
+    setPreviewQueueMap: noop,
+    setMessageQueue: noop,
+    setError: (msg) => writtenErrors.push(msg),
+    gatewaySessions: [],
+    resetStreamingState: noop,
+    attachToRunStream: async () => {},
+    refreshSessionFilesFor: async () => {},
+    resolveOutgoingContexts: async () => ({}),
+    runPreviewSimulation: noop,
+  };
+}
+
+test("Web SDK useSessionsLifecycle ignores stale loadMoreSessions & loadArchivedSessions after sessionEpoch bump", async () => {
+  const { build } = await import("esbuild");
+  const lifecycleSrc = path.join(
+    rootDir,
+    "ui-studio",
+    "src",
+    "context",
+    "hooks",
+    "use-sessions-lifecycle.ts"
+  );
+  const stateValues = [];
+  const stateSetters = [];
+  const refs = [];
+  let hookCursor = 0;
+  let refCursor = 0;
+  const reactStubPlugin = {
+    name: "react-stateful-stub",
+    setup(b) {
+      b.onResolve({ filter: /^react$/ }, (args) => ({
+        path: args.path,
+        namespace: "react-stateful-stub",
+      }));
+      b.onLoad({ filter: /.*/, namespace: "react-stateful-stub" }, () => ({
+        contents: `
+          export const useState = (init) => globalThis.__testReactHooks.useState(init);
+          export const useRef = (init) => globalThis.__testReactHooks.useRef(init);
+          export const useMemo = (fn) => fn();
+          export const useCallback = (fn) => fn;
+          export const useEffect = () => {};
+          export default {};
+        `,
+        loader: "js",
+      }));
+    },
+  };
+  const builtLifecycle = await build({
+    entryPoints: [lifecycleSrc],
+    bundle: true,
+    write: false,
+    format: "esm",
+    platform: "node",
+    plugins: [reactStubPlugin],
+  });
+  const lifecycleUrl = `data:text/javascript;base64,${Buffer.from(builtLifecycle.outputFiles[0].text).toString("base64")}`;
+
+  globalThis.__testReactHooks = {
+    useState(init) {
+      const idx = hookCursor++;
+      if (!(idx in stateValues)) {
+        stateValues[idx] = typeof init === "function" ? init() : init;
+        stateSetters[idx] = (next) => {
+          stateValues[idx] =
+            typeof next === "function" ? next(stateValues[idx]) : next;
+        };
+      }
+      return [stateValues[idx], stateSetters[idx]];
+    },
+    useRef(init) {
+      const idx = refCursor++;
+      if (!(idx in refs)) refs[idx] = { current: init };
+      return refs[idx];
+    },
+  };
+
+  try {
+    const { useSessionsLifecycle } = await import(lifecycleUrl);
+    let releaseArchived;
+    let releaseMore;
+    const listCalls = [];
+    const fakeClient = {
+      listSessions: async (opts) => {
+        listCalls.push(opts);
+        if (opts.archived === "true") {
+          return new Promise((resolve) => {
+            releaseArchived = resolve;
+          });
+        }
+        return new Promise((resolve) => {
+          releaseMore = resolve;
+        });
+      },
+    };
+    const sessionEpoch = { current: 1 };
+    const writtenSessions = [];
+    const writtenErrors = [];
+    const params = createLifecycleParams(fakeClient, sessionEpoch, writtenSessions, writtenErrors);
+
+    hookCursor = 0;
+    refCursor = 0;
+    useSessionsLifecycle(params);
+    // Prime sessionsNextCursor so loadMoreSessions runs
+    stateValues[3] = "cursor_page_1";
+    hookCursor = 0;
+    refCursor = 0;
+    const api = useSessionsLifecycle(params);
+
+    const pendingArchived = api.showArchivedSessions();
+    const pendingMore = api.loadMoreSessions();
+    assert.equal(listCalls.length, 2);
+
+    // Simulate identity/session switch incrementing sessionEpoch BEFORE responses return
+    sessionEpoch.current += 1;
+    releaseArchived({
+      sessions: [{ _id: "stale_archived_sess", title: "Old Tenant Archived" }],
+      nextCursor: "c2",
+      isDone: false,
+    });
+    releaseMore({
+      sessions: [{ _id: "stale_more_sess", title: "Old Tenant Page 2" }],
+      nextCursor: "c3",
+      isDone: false,
+    });
+    await Promise.all([pendingArchived, pendingMore]);
+
+    hookCursor = 0;
+    refCursor = 0;
+    const apiAfter = useSessionsLifecycle(params);
+    assert.deepEqual(apiAfter.archivedSessions, []);
+    assert.deepEqual(writtenSessions, []);
+    assert.deepEqual(writtenErrors, []);
+  } finally {
+    delete globalThis.__testReactHooks;
+  }
+});
+
+test("Web SDK SessionArtifactsPopover and OrrenComputerViewer reset secondary state on authIdentityKey change", async () => {
+  const fs = await import("node:fs");
+  const headerSrc = fs.readFileSync(
+    path.join(
+      rootDir,
+      "ui-studio",
+      "src",
+      "components",
+      "primitives",
+      "orren-session-header.tsx"
+    ),
+    "utf8"
+  );
+  const popoverIdx = headerSrc.indexOf("function SessionArtifactsPopover");
+  assert.ok(popoverIdx >= 0);
+  const popoverSlice = headerSrc.slice(popoverIdx, popoverIdx + 2400);
+  assert.ok(popoverSlice.includes("authIdentityKey"));
+  assert.ok(popoverSlice.includes("authIdentityKeyRef"));
+  assert.ok(popoverSlice.includes("loadSeqRef"));
+  assert.ok(popoverSlice.includes("setArtifactsOpen(false)"));
+  assert.ok(popoverSlice.includes("setArtifactsList([])"));
+  assert.ok(popoverSlice.includes("setSharedList([])"));
+
+  const viewerSrc = fs.readFileSync(
+    path.join(
+      rootDir,
+      "ui-studio",
+      "src",
+      "components",
+      "primitives",
+      "orren-computer-viewer.tsx"
+    ),
+    "utf8"
+  );
+  const streamIdx = viewerSrc.indexOf("function useComputerStream");
+  assert.ok(streamIdx >= 0);
+  const streamSlice = viewerSrc.slice(streamIdx, streamIdx + 4200);
+  assert.ok(streamSlice.includes("authIdentityKey"));
+  assert.ok(streamSlice.includes("setFrameSrc(null)"));
+});

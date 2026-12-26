@@ -215,6 +215,7 @@ export class OrrenNativeClient {
   private remoteConfigCache: OrrenRemoteEmbedConfigResponse | null = null;
   private pendingTokenPromise: Promise<string | null> | null = null;
   private authEpoch = 0;
+  private tokenFetchEpoch = 0;
 
   constructor(opts: OrrenNativeClientOptions) {
     this.opts = opts;
@@ -245,6 +246,7 @@ export class OrrenNativeClient {
     }
     if (identityChanged) {
       this.authEpoch += 1;
+      this.tokenFetchEpoch += 1;
       this.cachedToken = null;
       this.cachedTokenExpiresAt = 0;
       this.tokenRequiresPoP = false;
@@ -321,6 +323,7 @@ export class OrrenNativeClient {
     }
 
     const epoch = this.authEpoch;
+    const fetchEpoch = this.tokenFetchEpoch;
     const storageAttestedFlag = `orren_attested_ok_${embedId}`;
     const forceRegenerate = Boolean(options?.forceRegenerate);
     const keyInfo = await this.attestationProvider.ensureDeviceKey(embedId, {
@@ -409,7 +412,11 @@ export class OrrenNativeClient {
     if (this.authEpoch === epoch) {
       this.attestedDone = true;
       await this.opts.storage?.setItem(storageAttestedFlag, keyInfo.keyId);
-      if (this.opts.mobileEmbedId && !this.opts.getClientToken) {
+      if (
+        this.tokenFetchEpoch === fetchEpoch &&
+        this.opts.mobileEmbedId &&
+        !this.opts.getClientToken
+      ) {
         this.cachedToken = attData.token;
         this.cachedTokenExpiresAt = attData.expiresAt;
         this.tokenRequiresPoP = Boolean(attData.requirePoP ?? true);
@@ -519,8 +526,10 @@ export class OrrenNativeClient {
       return this.opts.authToken;
     }
     if (forceRefresh) {
+      this.tokenFetchEpoch += 1;
       this.cachedToken = null;
       this.cachedTokenExpiresAt = 0;
+      this.pendingTokenPromise = null;
     }
     if (
       !forceRefresh &&
@@ -529,11 +538,12 @@ export class OrrenNativeClient {
     ) {
       return this.cachedToken;
     }
-    if (this.pendingTokenPromise) {
+    if (!forceRefresh && this.pendingTokenPromise) {
       return this.pendingTokenPromise;
     }
 
     const epoch = this.authEpoch;
+    const fetchEpoch = this.tokenFetchEpoch;
     const getClientTokenFn = this.opts.getClientToken;
     const mobileEmbedId = this.opts.mobileEmbedId;
     const useMobileAttestation = this.opts.useMobileAttestation;
@@ -552,22 +562,24 @@ export class OrrenNativeClient {
         }
         const tok = typeof res === "string" ? res : res.token;
         const jwtExpMs = decodeJwtExpiryMs(tok);
-        if (typeof res === "string") {
-          const fallback = Date.now() + 240_000;
-          this.cachedToken = res;
-          this.cachedTokenExpiresAt =
-            jwtExpMs !== null ? Math.min(jwtExpMs, fallback) : fallback;
-          this.tokenRequiresPoP = Boolean(mobileDeviceKeyId);
-        } else {
-          const fallback = res.expiresAt ?? Date.now() + 240_000;
-          this.cachedToken = res.token;
-          this.cachedTokenExpiresAt =
-            jwtExpMs !== null ? Math.min(jwtExpMs, fallback) : fallback;
-          this.tokenRequiresPoP = Boolean(
-            res.requirePoP ?? Boolean(mobileDeviceKeyId)
-          );
+        if (this.tokenFetchEpoch === fetchEpoch && this.authEpoch === epoch) {
+          if (typeof res === "string") {
+            const fallback = Date.now() + 240_000;
+            this.cachedToken = res;
+            this.cachedTokenExpiresAt =
+              jwtExpMs !== null ? Math.min(jwtExpMs, fallback) : fallback;
+            this.tokenRequiresPoP = Boolean(mobileDeviceKeyId);
+          } else {
+            const fallback = res.expiresAt ?? Date.now() + 240_000;
+            this.cachedToken = res.token;
+            this.cachedTokenExpiresAt =
+              jwtExpMs !== null ? Math.min(jwtExpMs, fallback) : fallback;
+            this.tokenRequiresPoP = Boolean(
+              res.requirePoP ?? Boolean(mobileDeviceKeyId)
+            );
+          }
         }
-        return this.cachedToken;
+        return tok;
       }
 
       if (mobileEmbedId) {
@@ -576,10 +588,12 @@ export class OrrenNativeClient {
           return this.resolveAccessToken(forceRefresh);
         }
         const jwtExpMs = decodeJwtExpiryMs(tok);
-        this.cachedToken = tok;
-        this.cachedTokenExpiresAt =
-          jwtExpMs !== null ? jwtExpMs : Date.now() + 240_000;
-        this.tokenRequiresPoP = true;
+        if (this.tokenFetchEpoch === fetchEpoch && this.authEpoch === epoch) {
+          this.cachedToken = tok;
+          this.cachedTokenExpiresAt =
+            jwtExpMs !== null ? jwtExpMs : Date.now() + 240_000;
+          this.tokenRequiresPoP = true;
+        }
         return tok;
       }
       return null;

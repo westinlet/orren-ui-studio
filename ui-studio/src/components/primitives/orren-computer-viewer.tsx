@@ -86,12 +86,74 @@ function handleJsonStreamMessage(
   }
 }
 
+function attachDisplayWebSocketHandlers(
+  ws: WebSocket,
+  isStale: () => boolean,
+  protocolModeRef: React.MutableRefObject<"unknown" | "rfb" | "json">,
+  callbacks: {
+    setProtocolMode: React.Dispatch<React.SetStateAction<"unknown" | "rfb" | "json">>;
+    setConnecting: React.Dispatch<React.SetStateAction<boolean>>;
+    setConnected: React.Dispatch<React.SetStateAction<boolean>>;
+    setFrameSrc: React.Dispatch<React.SetStateAction<string | null>>;
+    setLiveStatus: React.Dispatch<React.SetStateAction<OrrenSandboxStatus>>;
+    setLiveDisplayNumber: React.Dispatch<React.SetStateAction<number | null>>;
+    setInteractive: React.Dispatch<React.SetStateAction<boolean>>;
+    setWarning: React.Dispatch<React.SetStateAction<string | null>>;
+  }
+) {
+  ws.onopen = () => {
+    if (isStale()) {
+      ws.close();
+      return;
+    }
+    callbacks.setConnecting(false);
+    callbacks.setConnected(true);
+    callbacks.setLiveStatus("running");
+    callbacks.setWarning(null);
+  };
+  ws.onmessage = (ev) => {
+    if (isStale()) return;
+    if (typeof ev.data !== "string") {
+      protocolModeRef.current = "rfb";
+      callbacks.setProtocolMode("rfb");
+      callbacks.setLiveStatus("running");
+      callbacks.setWarning(null);
+      return;
+    }
+    protocolModeRef.current = "json";
+    callbacks.setProtocolMode("json");
+    handleJsonStreamMessage(ev.data, {
+      setFrameSrc: callbacks.setFrameSrc,
+      setLiveStatus: callbacks.setLiveStatus,
+      setLiveDisplayNumber: callbacks.setLiveDisplayNumber,
+      setInteractive: callbacks.setInteractive,
+      setWarning: callbacks.setWarning,
+    });
+  };
+  ws.onerror = () => {
+    if (isStale()) return;
+    protocolModeRef.current = "unknown";
+    callbacks.setProtocolMode("unknown");
+    callbacks.setConnecting(false);
+    callbacks.setConnected(false);
+    callbacks.setWarning("Display stream connection interrupted.");
+  };
+  ws.onclose = () => {
+    if (isStale()) return;
+    protocolModeRef.current = "unknown";
+    callbacks.setProtocolMode("unknown");
+    callbacks.setConnecting(false);
+    callbacks.setConnected(false);
+  };
+}
+
 function useComputerStream(
   agentId: string,
   displayNumber: number | null | undefined
 ) {
   const {
     mode,
+    authIdentityKey,
     persistentComputer,
     createDisplayTicket,
     readOnly,
@@ -115,6 +177,15 @@ function useComputerStream(
   const protocolModeRef = useRef<"unknown" | "rfb" | "json">("unknown");
   const connectSeqRef = useRef(0);
   const unmountedRef = useRef(false);
+  const authIdentityKeyRef = useRef(authIdentityKey);
+  authIdentityKeyRef.current = authIdentityKey;
+
+  useEffect(() => {
+    setFrameSrc(null);
+    setWarning(null);
+    setConnected(false);
+    setInteractive(false);
+  }, [authIdentityKey]);
 
   useEffect(() => {
     setLiveStatus(persistentComputer.sandboxStatus);
@@ -128,10 +199,17 @@ function useComputerStream(
 
   const connectStream = useCallback(
     async (ticketMode: "watch" | "control" = "watch") => {
+      const expectedIdentity = authIdentityKey;
       const seq = ++connectSeqRef.current;
+      const isStale = () =>
+        unmountedRef.current ||
+        connectSeqRef.current !== seq ||
+        authIdentityKeyRef.current !== expectedIdentity;
+
       protocolModeRef.current = "unknown";
       setProtocolMode("unknown");
       setConnected(false);
+      setFrameSrc(null);
 
       if (mode === "preview") {
         setLiveStatus(persistentComputer.sandboxStatus);
@@ -148,7 +226,7 @@ function useComputerStream(
       setWarning(null);
       try {
         const issued = await createDisplayTicket(agentId, ticketMode);
-        if (unmountedRef.current || connectSeqRef.current !== seq) return;
+        if (isStale()) return;
         if (!issued || !issued.wsUrl) {
           setConnecting(false);
           return;
@@ -159,58 +237,23 @@ function useComputerStream(
 
         const ws = new WebSocket(issued.wsUrl, ["binary"]);
         ws.binaryType = "arraybuffer";
-        if (unmountedRef.current || connectSeqRef.current !== seq) {
+        if (isStale()) {
           ws.close();
           return;
         }
         wsRef.current = ws;
-
-        ws.onopen = () => {
-          if (unmountedRef.current || connectSeqRef.current !== seq) {
-            ws.close();
-            return;
-          }
-          setConnecting(false);
-          setConnected(true);
-          setLiveStatus("running");
-          setWarning(null);
-        };
-        ws.onmessage = (ev) => {
-          if (unmountedRef.current || connectSeqRef.current !== seq) return;
-          if (typeof ev.data !== "string") {
-            protocolModeRef.current = "rfb";
-            setProtocolMode("rfb");
-            setLiveStatus("running");
-            setWarning(null);
-            return;
-          }
-          protocolModeRef.current = "json";
-          setProtocolMode("json");
-          handleJsonStreamMessage(ev.data, {
-            setFrameSrc,
-            setLiveStatus,
-            setLiveDisplayNumber,
-            setInteractive,
-            setWarning,
-          });
-        };
-        ws.onerror = () => {
-          if (unmountedRef.current || connectSeqRef.current !== seq) return;
-          protocolModeRef.current = "unknown";
-          setProtocolMode("unknown");
-          setConnecting(false);
-          setConnected(false);
-          setWarning("Display stream connection interrupted.");
-        };
-        ws.onclose = () => {
-          if (unmountedRef.current || connectSeqRef.current !== seq) return;
-          protocolModeRef.current = "unknown";
-          setProtocolMode("unknown");
-          setConnecting(false);
-          setConnected(false);
-        };
+        attachDisplayWebSocketHandlers(ws, isStale, protocolModeRef, {
+          setProtocolMode,
+          setConnecting,
+          setConnected,
+          setFrameSrc,
+          setLiveStatus,
+          setLiveDisplayNumber,
+          setInteractive,
+          setWarning,
+        });
       } catch (err) {
-        if (unmountedRef.current || connectSeqRef.current !== seq) return;
+        if (isStale()) return;
         setConnecting(false);
         setWarning(
           err instanceof Error ? err.message : "Failed to connect to display."
@@ -219,6 +262,7 @@ function useComputerStream(
     },
     [
       agentId,
+      authIdentityKey,
       createDisplayTicket,
       displayNumber,
       mode,

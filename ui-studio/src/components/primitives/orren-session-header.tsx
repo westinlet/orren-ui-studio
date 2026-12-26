@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import {
   Archive,
   ArchiveRestore,
@@ -128,23 +128,48 @@ function SessionArtifactsPopover({
   openArtifact,
   closeArtifact,
 }: SessionArtifactsPopoverProps) {
+  const { authIdentityKey } = useOrren();
   const [artifactsOpen, setArtifactsOpen] = useState(false);
   const [artifactsList, setArtifactsList] = useState<OrrenArtifactSummary[]>(
     []
   );
   const [sharedList, setSharedList] = useState<OrrenArtifactSummary[]>([]);
   const [loadingArtifacts, setLoadingArtifacts] = useState(false);
+  const authIdentityKeyRef = useRef(authIdentityKey);
+  authIdentityKeyRef.current = authIdentityKey;
+  const loadSeqRef = useRef(0);
+
+  useEffect(() => {
+    loadSeqRef.current += 1;
+    setArtifactsOpen(false);
+    setArtifactsList([]);
+    setSharedList([]);
+    setLoadingArtifacts(false);
+  }, [authIdentityKey]);
 
   const loadArtifactsPicker = async () => {
+    const expectedIdentity = authIdentityKeyRef.current;
+    const seq = ++loadSeqRef.current;
     setLoadingArtifacts(true);
     try {
       const ws = await client.listArtifactsWorkspace();
+      if (
+        authIdentityKeyRef.current !== expectedIdentity ||
+        loadSeqRef.current !== seq
+      ) {
+        return;
+      }
       setArtifactsList(ws.artifacts.slice(0, 20));
       setSharedList(ws.sharedWithMe.slice(0, 20));
     } catch {
       // ignore
     } finally {
-      setLoadingArtifacts(false);
+      if (
+        authIdentityKeyRef.current === expectedIdentity &&
+        loadSeqRef.current === seq
+      ) {
+        setLoadingArtifacts(false);
+      }
     }
   };
 
@@ -176,10 +201,12 @@ function SessionArtifactsPopover({
                 type="button"
                 className="orren-subtle-btn"
                 onClick={async () => {
+                  const expectedIdentity = authIdentityKeyRef.current;
                   const created = await client.createArtifactPage({
                     title: "Untitled Page",
                     content: "# Untitled Page\n\n",
                   });
+                  if (authIdentityKeyRef.current !== expectedIdentity) return;
                   setArtifactsOpen(false);
                   openArtifact(created.artifact._id);
                 }}

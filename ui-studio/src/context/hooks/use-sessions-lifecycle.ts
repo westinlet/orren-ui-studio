@@ -115,11 +115,15 @@ function useSessionSyncEffects(
   sessionSearch: string,
   archivedSessionsExpanded: boolean,
   setters: {
+    setSessionsLoading: React.Dispatch<React.SetStateAction<boolean>>;
+    setSessionsLoadingMore: React.Dispatch<React.SetStateAction<boolean>>;
     setSessionsNextCursor: React.Dispatch<React.SetStateAction<string | null>>;
     setGatewaySessionsHasMore: React.Dispatch<React.SetStateAction<boolean>>;
     setPreviewActiveLimit: React.Dispatch<React.SetStateAction<number>>;
     setArchivedSessions: React.Dispatch<React.SetStateAction<OrrenSession[]>>;
     setArchivedSessionsExpanded: React.Dispatch<React.SetStateAction<boolean>>;
+    setArchivedSessionsLoading: React.Dispatch<React.SetStateAction<boolean>>;
+    setArchivedSessionsLoadingMore: React.Dispatch<React.SetStateAction<boolean>>;
     setArchivedNextCursor: React.Dispatch<React.SetStateAction<string | null>>;
     setArchivedSessionsHasMore: React.Dispatch<React.SetStateAction<boolean>>;
     setPreviewArchivedLimit: React.Dispatch<React.SetStateAction<number>>;
@@ -163,11 +167,15 @@ function useSessionSyncEffects(
     p.setSessionFeedbackList([]);
     p.setPendingAttachments([]);
     p.setSessionFiles([]);
+    setters.setSessionsLoading(false);
+    setters.setSessionsLoadingMore(false);
     setters.setSessionsNextCursor(null);
     setters.setGatewaySessionsHasMore(false);
     setters.setPreviewActiveLimit(SESSIONS_PAGE_SIZE);
     setters.setArchivedSessions([]);
     setters.setArchivedSessionsExpanded(false);
+    setters.setArchivedSessionsLoading(false);
+    setters.setArchivedSessionsLoadingMore(false);
     setters.setArchivedNextCursor(null);
     setters.setArchivedSessionsHasMore(false);
     setters.setPreviewArchivedLimit(SESSIONS_PAGE_SIZE);
@@ -312,6 +320,7 @@ function useArchivedSessionsList(
       ) {
         return;
       }
+      const epoch = p.sessionEpoch.current;
       if (append) {
         if (!archivedNextCursor || archivedSessionsLoadingMore) return;
         setArchivedSessionsLoadingMore(true);
@@ -325,6 +334,7 @@ function useArchivedSessionsList(
           limit: SESSIONS_PAGE_SIZE,
           cursor: append ? archivedNextCursor : null,
         });
+        if (p.sessionEpoch.current !== epoch) return;
         const incoming = res.sessions ?? [];
         setArchivedSessions((prev) =>
           append ? mergeUniqueSessions(prev, incoming) : incoming
@@ -332,12 +342,16 @@ function useArchivedSessionsList(
         setArchivedNextCursor(res.nextCursor ?? null);
         setArchivedSessionsHasMore(!res.isDone && Boolean(res.nextCursor));
       } catch (err) {
-        p.setError(
-          err instanceof Error ? err.message : "Failed to load archived sessions."
-        );
+        if (p.sessionEpoch.current === epoch) {
+          p.setError(
+            err instanceof Error ? err.message : "Failed to load archived sessions."
+          );
+        }
       } finally {
-        if (append) setArchivedSessionsLoadingMore(false);
-        else setArchivedSessionsLoading(false);
+        if (p.sessionEpoch.current === epoch) {
+          if (append) setArchivedSessionsLoadingMore(false);
+          else setArchivedSessionsLoading(false);
+        }
       }
     },
     [archivedNextCursor, archivedSessionsLoadingMore, paramsRef, previewAllSessions, previewArchivedLimit, sessionSearch]
@@ -360,7 +374,9 @@ function useArchivedSessionsList(
     archivedSessionsExpanded,
     setArchivedSessionsExpanded,
     archivedSessionsLoading,
+    setArchivedSessionsLoading,
     archivedSessionsLoadingMore,
+    setArchivedSessionsLoadingMore,
     archivedSessionsHasMore,
     setArchivedNextCursor,
     setArchivedSessionsHasMore,
@@ -581,6 +597,7 @@ export function useSessionsLifecycle(params: UseSessionsLifecycleParams) {
         persistentMode: p.persistentMode, hasClient: true, hasLiveCredentials: p.hasLiveCredentials,
       })
     ) return;
+    const epoch = p.sessionEpoch.current;
     setSessionsLoadingMore(true);
     try {
       const res = await client.listSessions({
@@ -589,13 +606,18 @@ export function useSessionsLifecycle(params: UseSessionsLifecycleParams) {
         limit: SESSIONS_PAGE_SIZE,
         cursor: sessionsNextCursor,
       });
+      if (p.sessionEpoch.current !== epoch) return;
       p.setSessions((prev) => mergeUniqueSessions(prev, res.sessions ?? []));
       setSessionsNextCursor(res.nextCursor ?? null);
       setGatewaySessionsHasMore(!res.isDone && Boolean(res.nextCursor));
     } catch (err) {
-      p.setError(err instanceof Error ? err.message : "Failed to load more sessions.");
+      if (p.sessionEpoch.current === epoch) {
+        p.setError(err instanceof Error ? err.message : "Failed to load more sessions.");
+      }
     } finally {
-      setSessionsLoadingMore(false);
+      if (p.sessionEpoch.current === epoch) {
+        setSessionsLoadingMore(false);
+      }
     }
   }, [hasHostList, sessionArchiveFilter, sessionSearch, sessionsLoadingMore, sessionsNextCursor]);
 
@@ -607,11 +629,15 @@ export function useSessionsLifecycle(params: UseSessionsLifecycleParams) {
     sessionSearch,
     archived.archivedSessionsExpanded,
     {
+      setSessionsLoading,
+      setSessionsLoadingMore,
       setSessionsNextCursor,
       setGatewaySessionsHasMore,
       setPreviewActiveLimit,
       setArchivedSessions: archived.setArchivedSessions,
       setArchivedSessionsExpanded: archived.setArchivedSessionsExpanded,
+      setArchivedSessionsLoading: archived.setArchivedSessionsLoading,
+      setArchivedSessionsLoadingMore: archived.setArchivedSessionsLoadingMore,
       setArchivedNextCursor: archived.setArchivedNextCursor,
       setArchivedSessionsHasMore: archived.setArchivedSessionsHasMore,
       setPreviewArchivedLimit: archived.setPreviewArchivedLimit,
