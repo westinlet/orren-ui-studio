@@ -1555,3 +1555,222 @@ test("Web SDK SessionArtifactsPopover and OrrenComputerViewer reset secondary st
   assert.ok(streamSlice.includes("authIdentityKey"));
   assert.ok(streamSlice.includes("setFrameSrc(null)"));
 });
+
+test("deriveTrustedOAuthOrigins derives gateway apex origin, blocks public TLD stripping, enforces HTTPS/loopback, and wires Web + RN clients", async () => {
+  const { deriveTrustedOAuthOrigins, isSafeMcpConnectUrl } = await import(
+    pathToFileURL(coreDistEsm).href
+  );
+  const { OrrenRestClient } = await import(pathToFileURL(webDistEsm).href);
+
+  // 1. Standard gateway.<domain> derives apex origin (with and without explicit port)
+  const standard = deriveTrustedOAuthOrigins({
+    gatewayUrl: "https://gateway.orren.so",
+    browserOrigin: "https://customer.example",
+  });
+  assert.ok(standard.includes("https://gateway.orren.so"));
+  assert.ok(standard.includes("https://orren.so"));
+  assert.ok(standard.includes("https://customer.example"));
+  assert.equal(
+    isSafeMcpConnectUrl("https://orren.so/api/mcp-oauth/connect?token=abc", {
+      allowedOrigins: standard,
+    }),
+    true
+  );
+
+  const withPort = deriveTrustedOAuthOrigins({
+    gatewayUrl: "https://gateway.example.com:8443",
+  });
+  assert.ok(withPort.includes("https://gateway.example.com:8443"));
+  assert.ok(withPort.includes("https://example.com:8443"));
+
+  // 2. Never strips a 2-label gateway.<tld> host down to a public TLD
+  const publicTld = deriveTrustedOAuthOrigins({
+    gatewayUrl: "https://gateway.com",
+  });
+  assert.deepEqual(publicTld, ["https://gateway.com"]);
+
+  // 3. Rejects non-loopback http:, javascript:, data:, and credentialed URLs; allows localhost http:
+  const mixed = deriveTrustedOAuthOrigins({
+    gatewayUrl: "http://gateway.insecure.example",
+    appOrigin: "https://app.selfhosted.example/dashboard",
+    allowedOAuthOrigins: [
+      "https://oauth.partner.example/callback",
+      "http://evil.example",
+      "http://localhost:3000",
+      "http://127.0.0.1:8787",
+      "javascript:alert(1)",
+      "https://user:pass@evil.example",
+    ],
+  });
+  assert.ok(mixed.includes("https://app.selfhosted.example"));
+  assert.ok(mixed.includes("https://oauth.partner.example"));
+  assert.ok(mixed.includes("http://localhost:3000"));
+  assert.ok(mixed.includes("http://127.0.0.1:8787"));
+  assert.equal(mixed.includes("http://gateway.insecure.example"), false);
+  assert.equal(mixed.includes("http://evil.example"), false);
+  assert.equal(mixed.some((o) => o.includes("javascript:")), false);
+  assert.equal(mixed.some((o) => o.includes("user:pass")), false);
+
+  // 4. Web OrrenRestClient trusts derived apex origin on third-party embed and honors appOrigin/allowedOAuthOrigins
+  const origWindow = globalThis.window;
+  try {
+    globalThis.window = { location: { origin: "https://customer.example" } };
+    const webClient = new OrrenRestClient({
+      gatewayUrl: "https://gateway.orren.so",
+      appOrigin: "https://console.custom.example",
+      allowedOAuthOrigins: ["https://auth.custom.example"],
+    });
+    const webOrigins = webClient.getTrustedOrigins();
+    assert.ok(webOrigins.includes("https://orren.so"));
+    assert.ok(webOrigins.includes("https://gateway.orren.so"));
+    assert.ok(webOrigins.includes("https://customer.example"));
+    assert.ok(webOrigins.includes("https://console.custom.example"));
+    assert.ok(webOrigins.includes("https://auth.custom.example"));
+
+    webClient.updateOptions({
+      gatewayUrl: "https://gateway.newtenant.example",
+      appOrigin: "https://app.newtenant.example",
+    });
+    const updatedOrigins = webClient.getTrustedOrigins();
+    assert.ok(updatedOrigins.includes("https://newtenant.example"));
+    assert.ok(updatedOrigins.includes("https://app.newtenant.example"));
+    assert.equal(updatedOrigins.includes("https://orren.so"), false);
+  } finally {
+    globalThis.window = origWindow;
+  }
+
+  // 5. RN OrrenNativeClient derives apex origin without browser window and supports custom origins
+  const rnClientSrcPath = path.join(
+    rootDir,
+    "ui-studio-react-native",
+    "src",
+    "client",
+    "orren-native-client.ts"
+  );
+  const { build } = await import("esbuild");
+  const built = await build({
+    entryPoints: [rnClientSrcPath],
+    bundle: true,
+    write: false,
+    format: "esm",
+    platform: "node",
+    plugins: [createRnTestStubPlugin()],
+  });
+  const modUrl = `data:text/javascript;base64,${Buffer.from(built.outputFiles[0].text).toString("base64")}`;
+  const { OrrenNativeClient } = await import(modUrl);
+
+  const rnClient = new OrrenNativeClient({
+    gatewayUrl: "https://gateway.orren.so",
+    appOrigin: "https://mobile-app.example.com",
+    allowedOAuthOrigins: ["https://oauth.example.com"],
+  });
+  const rnOrigins = rnClient.getTrustedOrigins();
+  assert.ok(rnOrigins.includes("https://orren.so"));
+  assert.ok(rnOrigins.includes("https://gateway.orren.so"));
+  assert.ok(rnOrigins.includes("https://mobile-app.example.com"));
+  assert.ok(rnOrigins.includes("https://oauth.example.com"));
+  assert.equal(
+    isSafeMcpConnectUrl("https://orren.so/api/mcp-oauth/connect?token=xyz", {
+      allowRelativePath: false,
+      allowPreviewHash: false,
+      allowedOrigins: rnOrigins,
+    }),
+    true
+  );
+});
+
+test("Secondary SDK panels subscribe to authIdentityKey, guard async fetches, and avoid stale memoization", async () => {
+  const fs = await import("node:fs");
+
+  // 1. Web OrrenMessageList does not memoize allowedMcpOrigins strictly on [client] alone
+  const msgListSrc = fs.readFileSync(
+    path.join(
+      rootDir,
+      "ui-studio",
+      "src",
+      "components",
+      "primitives",
+      "orren-message-list.tsx"
+    ),
+    "utf8"
+  );
+  assert.ok(msgListSrc.includes("allowedMcpOriginsKey"));
+
+  // 2. Web OrrenDatabasePanel & OrrenDatabaseCollection subscribe to authIdentityKey, sequence-guard, and drop selectedId from list deps
+  const dbSrc = fs.readFileSync(
+    path.join(
+      rootDir,
+      "ui-studio",
+      "src",
+      "components",
+      "primitives",
+      "orren-databases.tsx"
+    ),
+    "utf8"
+  );
+  assert.ok(dbSrc.includes("authIdentityKey"));
+  assert.ok(dbSrc.includes("dbReqSeqRef"));
+  assert.ok(dbSrc.includes("snapshotReqSeqRef"));
+  assert.ok(dbSrc.includes("listReqSeqRef"));
+  assert.equal(
+    /\},\s*\[client,\s*scope,\s*selectedId\]\)/.test(dbSrc),
+    false,
+    "OrrenDatabaseCollection must not re-fetch listDatabases on selectedId changes"
+  );
+
+  // 3. Web OrrenArtifactCollection subscribes to authIdentityKey and sequence-guards workspace & search
+  const artColSrc = fs.readFileSync(
+    path.join(
+      rootDir,
+      "ui-studio",
+      "src",
+      "components",
+      "primitives",
+      "orren-artifact-collection.tsx"
+    ),
+    "utf8"
+  );
+  assert.ok(artColSrc.includes("authIdentityKey"));
+  assert.ok(artColSrc.includes("workspaceReqSeqRef"));
+  assert.ok(artColSrc.includes("searchReqSeqRef"));
+
+  // 4. RN OrrenContextValue exposes authIdentityKey and RN OrrenArtifactCollection / Viewer reset + sequence-guard
+  const rnTypesSrc = fs.readFileSync(
+    path.join(
+      rootDir,
+      "ui-studio-react-native",
+      "src",
+      "context",
+      "provider-types.ts"
+    ),
+    "utf8"
+  );
+  assert.ok(rnTypesSrc.includes("authIdentityKey: string;"));
+
+  const rnProviderSrc = fs.readFileSync(
+    path.join(
+      rootDir,
+      "ui-studio-react-native",
+      "src",
+      "context",
+      "orren-provider.tsx"
+    ),
+    "utf8"
+  );
+  assert.ok(rnProviderSrc.includes("authIdentityKey,"));
+
+  const rnArtSrc = fs.readFileSync(
+    path.join(
+      rootDir,
+      "ui-studio-react-native",
+      "src",
+      "components",
+      "primitives",
+      "orren-artifacts.tsx"
+    ),
+    "utf8"
+  );
+  assert.ok(rnArtSrc.includes("authIdentityKey"));
+  assert.ok(rnArtSrc.includes("reqSeqRef"));
+  assert.ok(rnArtSrc.includes("setErrorMsg"));
+});

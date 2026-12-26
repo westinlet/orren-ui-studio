@@ -1,7 +1,7 @@
 import {
   ORREN_LIMIT_ERROR_CODES,
   decodeJwtExpiryMs,
-  deriveTrustedOrigins,
+  deriveTrustedOAuthOrigins,
   flushSseJsonBuffer,
   mapLimitCodeToStatus,
   parseSseJsonChunk,
@@ -48,6 +48,10 @@ export interface OrrenNativeClientOptions {
   gatewayUrl?: string;
   /** Optional customer backend proxy base URL (e.g. https://api.myapp.com/orren). */
   proxyUrl?: string;
+  /** Optional application origin hosting `/api/mcp-oauth/*` for custom or self-hosted deployments. */
+  appOrigin?: string;
+  /** Optional additional trusted origins permitted for MCP OAuth connect redirects. */
+  allowedOAuthOrigins?: string[];
   /** Async callback returning a short-lived server-minted `orren_emb_...` token. Receives attested `mobileDeviceKeyId` when attestation is enabled. */
   getClientToken?: (ctx?: {
     mobileDeviceKeyId?: string;
@@ -224,7 +228,12 @@ export class OrrenNativeClient {
   }
 
   public getTrustedOrigins(): string[] {
-    return deriveTrustedOrigins([this.opts.gatewayUrl, this.opts.proxyUrl]);
+    return deriveTrustedOAuthOrigins({
+      gatewayUrl: this.opts.gatewayUrl,
+      proxyUrl: this.opts.proxyUrl,
+      appOrigin: this.opts.appOrigin,
+      allowedOAuthOrigins: this.opts.allowedOAuthOrigins,
+    });
   }
 
   public updateOptions(next: OrrenNativeClientOptions): void {

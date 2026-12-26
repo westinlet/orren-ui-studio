@@ -1,7 +1,7 @@
 import {
   ORREN_LIMIT_ERROR_CODES,
   decodeJwtExpiryMs,
-  deriveTrustedOrigins,
+  deriveTrustedOAuthOrigins,
   flushSseJsonBuffer,
   mapLimitCodeToStatus,
   parseSseJsonChunk,
@@ -64,6 +64,10 @@ export interface OrrenRestClientOptions {
   gatewayUrl?: string;
   /** Optional customer backend proxy base URL (e.g. /api/orren) that injects Authorization server-side. */
   proxyUrl?: string;
+  /** Optional application origin hosting `/api/mcp-oauth/*` for custom or self-hosted deployments. */
+  appOrigin?: string;
+  /** Optional additional trusted origins permitted for MCP OAuth connect redirects. */
+  allowedOAuthOrigins?: string[];
   /** Async callback returning a short-lived server-minted `orren_emb_...` client token. */
   getClientToken?: () => Promise<string | OrrenClientTokenResult>;
   /** Direct bearer token (e.g. pre-minted `orren_emb_...` client token). */
@@ -324,13 +328,13 @@ export class OrrenRestClient {
       typeof window !== "undefined" && window.location?.origin
         ? window.location.origin
         : null;
-    return deriveTrustedOrigins(
-      [
-        this.opts.gatewayUrl || "https://gateway.orren.so",
-        this.opts.proxyUrl,
-      ],
-      browserOrigin
-    );
+    return deriveTrustedOAuthOrigins({
+      gatewayUrl: this.opts.gatewayUrl || "https://gateway.orren.so",
+      proxyUrl: this.opts.proxyUrl,
+      appOrigin: this.opts.appOrigin,
+      allowedOAuthOrigins: this.opts.allowedOAuthOrigins,
+      browserOrigin,
+    });
   }
 
   updateOptions(opts: OrrenRestClientOptions) {

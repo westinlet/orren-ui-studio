@@ -1,8 +1,9 @@
 "use client";
 
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Loader2 } from "lucide-react";
 import { cn } from "../../lib/utils";
+import { useOptionalOrren } from "../../context/orren-provider";
 import { OrrenArtifactPanel } from "./orren-artifact-panel";
 import type { OrrenRestClient } from "../../client/orren-client";
 import type {
@@ -20,13 +21,122 @@ export interface OrrenArtifactCollectionProps {
   client: OrrenRestClient;
   initialArtifactId?: string | null;
   publicShareOrigin?: string;
+  authIdentityKey?: string;
   onOpenInChat?: (artifactId: string) => void;
   className?: string;
 }
 
+function useArtifactCollectionActions(params: {
+  client: OrrenRestClient;
+  selectedFolderId: string | null;
+  selectedArtifactId: string | null;
+  newFolderName: string;
+  loadWorkspace: () => Promise<void>;
+  setError: React.Dispatch<React.SetStateAction<string | null>>;
+  setCreatingPage: React.Dispatch<React.SetStateAction<boolean>>;
+  setSelectedArtifactId: React.Dispatch<React.SetStateAction<string | null>>;
+  setView: React.Dispatch<React.SetStateAction<ArtifactCollectionView>>;
+  setNewFolderName: React.Dispatch<React.SetStateAction<string>>;
+  setCreatingFolder: React.Dispatch<React.SetStateAction<boolean>>;
+}) {
+  const {
+    client,
+    selectedFolderId,
+    selectedArtifactId,
+    newFolderName,
+    loadWorkspace,
+    setError,
+    setCreatingPage,
+    setSelectedArtifactId,
+    setView,
+    setNewFolderName,
+    setCreatingFolder,
+  } = params;
+
+  const handleCreatePage = async () => {
+    setCreatingPage(true);
+    setError(null);
+    try {
+      const res = await client.createArtifactPage({
+        title: "Untitled Page",
+        content: "# Untitled Page\n\n",
+        folderId: selectedFolderId ?? undefined,
+      });
+      await loadWorkspace();
+      setSelectedArtifactId(res.artifact._id);
+      setView("mine");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to create page.");
+    } finally {
+      setCreatingPage(false);
+    }
+  };
+
+  const handleCreateFolder = async () => {
+    const name = newFolderName.trim();
+    if (!name) return;
+    setError(null);
+    try {
+      await client.createArtifactFolder({
+        name,
+        parentFolderId: selectedFolderId ?? undefined,
+      });
+      setNewFolderName("");
+      setCreatingFolder(false);
+      await loadWorkspace();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to create folder.");
+    }
+  };
+
+  const handleRestore = async (artifactId: string) => {
+    setError(null);
+    try {
+      await client.restoreArtifact(artifactId);
+      await loadWorkspace();
+    } catch (err) {
+      setError(
+        err instanceof Error ? err.message : "Failed to restore artifact."
+      );
+    }
+  };
+
+  const handlePurge = async (artifactId: string) => {
+    setError(null);
+    try {
+      await client.trashArtifact(artifactId, true);
+      if (selectedArtifactId === artifactId) setSelectedArtifactId(null);
+      await loadWorkspace();
+    } catch (err) {
+      setError(
+        err instanceof Error ? err.message : "Failed to delete artifact."
+      );
+    }
+  };
+
+  const handleEmptyTrash = async () => {
+    setError(null);
+    try {
+      await client.emptyArtifactTrash();
+      await loadWorkspace();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to empty trash.");
+    }
+  };
+
+  return {
+    handleCreatePage,
+    handleCreateFolder,
+    handleRestore,
+    handlePurge,
+    handleEmptyTrash,
+  };
+}
+
 function useArtifactCollectionState(
   client: OrrenRestClient,
-  initialArtifactId: string | null
+  initialArtifactId: string | null,
+  authIdentityKey: string
 ) {
   const [workspace, setWorkspace] = useState<OrrenArtifactWorkspace | null>(
     null
@@ -49,26 +159,63 @@ function useArtifactCollectionState(
   const [creatingFolder, setCreatingFolder] = useState(false);
   const [newFolderName, setNewFolderName] = useState("");
   const [creatingPage, setCreatingPage] = useState(false);
+  const workspaceReqSeqRef = useRef(0);
+  const searchReqSeqRef = useRef(0);
+  const prevIdentityRef = useRef(authIdentityKey);
+
+  useEffect(() => {
+    if (prevIdentityRef.current === authIdentityKey) return;
+    prevIdentityRef.current = authIdentityKey;
+    workspaceReqSeqRef.current += 1;
+    searchReqSeqRef.current += 1;
+    setWorkspace(null);
+    setLoading(true);
+    setError(null);
+    setView("mine");
+    setSelectedFolderId(null);
+    setSelectedTag(null);
+    setTypeFilter("all");
+    setSearchQuery("");
+    setSearchResults(null);
+    setSelectedArtifactId(initialArtifactId);
+    setCreatingFolder(false);
+    setNewFolderName("");
+  }, [authIdentityKey, initialArtifactId]);
 
   const loadWorkspace = useCallback(async () => {
+    const seq = ++workspaceReqSeqRef.current;
+    const expectedIdentity = authIdentityKey;
     setError(null);
     try {
       const ws = await client.listArtifactsWorkspace();
+      if (
+        workspaceReqSeqRef.current !== seq ||
+        expectedIdentity !== authIdentityKey
+      ) {
+        return;
+      }
       setWorkspace(ws);
     } catch (err) {
+      if (workspaceReqSeqRef.current !== seq) return;
       setError(
         err instanceof Error ? err.message : "Failed to load artifacts."
       );
     } finally {
-      setLoading(false);
+      if (workspaceReqSeqRef.current === seq) {
+        setLoading(false);
+      }
     }
-  }, [client]);
+  }, [authIdentityKey, client]);
 
   useEffect(() => {
     void loadWorkspace();
+    return () => {
+      workspaceReqSeqRef.current += 1;
+    };
   }, [loadWorkspace]);
 
   useEffect(() => {
+    const seq = ++searchReqSeqRef.current;
     const q = searchQuery.trim();
     if (!q) {
       setSearchResults(null);
@@ -82,55 +229,36 @@ function useArtifactCollectionState(
           tag: selectedTag ?? undefined,
           includeShared: true,
         })
-        .then((res) => setSearchResults(res.results))
-        .catch(() => {});
+        .then((res) => {
+          if (searchReqSeqRef.current !== seq) return;
+          setSearchResults(res.results);
+        })
+        .catch((err) => {
+          if (searchReqSeqRef.current !== seq) return;
+          setError(
+            err instanceof Error ? err.message : "Failed to search artifacts."
+          );
+        });
     }, 220);
-    return () => clearTimeout(timer);
-  }, [client, searchQuery, selectedTag, typeFilter]);
+    return () => {
+      clearTimeout(timer);
+      searchReqSeqRef.current += 1;
+    };
+  }, [authIdentityKey, client, searchQuery, selectedTag, typeFilter]);
 
-  const handleCreatePage = async () => {
-    setCreatingPage(true);
-    try {
-      const res = await client.createArtifactPage({
-        title: "Untitled Page",
-        content: "# Untitled Page\n\n",
-        folderId: selectedFolderId ?? undefined,
-      });
-      await loadWorkspace();
-      setSelectedArtifactId(res.artifact._id);
-      setView("mine");
-    } finally {
-      setCreatingPage(false);
-    }
-  };
-
-  const handleCreateFolder = async () => {
-    const name = newFolderName.trim();
-    if (!name) return;
-    await client.createArtifactFolder({
-      name,
-      parentFolderId: selectedFolderId ?? undefined,
-    });
-    setNewFolderName("");
-    setCreatingFolder(false);
-    await loadWorkspace();
-  };
-
-  const handleRestore = async (artifactId: string) => {
-    await client.restoreArtifact(artifactId);
-    await loadWorkspace();
-  };
-
-  const handlePurge = async (artifactId: string) => {
-    await client.trashArtifact(artifactId, true);
-    if (selectedArtifactId === artifactId) setSelectedArtifactId(null);
-    await loadWorkspace();
-  };
-
-  const handleEmptyTrash = async () => {
-    await client.emptyArtifactTrash();
-    await loadWorkspace();
-  };
+  const actions = useArtifactCollectionActions({
+    client,
+    selectedFolderId,
+    selectedArtifactId,
+    newFolderName,
+    loadWorkspace,
+    setError,
+    setCreatingPage,
+    setSelectedArtifactId,
+    setView,
+    setNewFolderName,
+    setCreatingFolder,
+  });
 
   const displayedArtifacts = useMemo(() => {
     if (searchResults !== null) return searchResults;
@@ -184,11 +312,7 @@ function useArtifactCollectionState(
     creatingPage,
     displayedArtifacts,
     loadWorkspace,
-    handleCreatePage,
-    handleCreateFolder,
-    handleRestore,
-    handlePurge,
-    handleEmptyTrash,
+    ...actions,
   };
 }
 
@@ -196,10 +320,17 @@ export function OrrenArtifactCollection({
   client,
   initialArtifactId = null,
   publicShareOrigin,
+  authIdentityKey: propAuthIdentityKey,
   onOpenInChat,
   className,
 }: OrrenArtifactCollectionProps) {
-  const state = useArtifactCollectionState(client, initialArtifactId);
+  const orrenCtx = useOptionalOrren();
+  const authIdentityKey = propAuthIdentityKey ?? orrenCtx?.authIdentityKey ?? "";
+  const state = useArtifactCollectionState(
+    client,
+    initialArtifactId,
+    authIdentityKey
+  );
 
   if (state.loading && !state.workspace) {
     return (

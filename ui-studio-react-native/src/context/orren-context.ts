@@ -8,3 +8,7 @@ export function useOrren(): OrrenContextValue {
   if (!ctx) throw new Error("useOrren must be used inside <OrrenProvider>.");
   return ctx;
 }
+
+export function useOptionalOrren(): OrrenContextValue | null {
+  return useContext(OrrenContext);
+}

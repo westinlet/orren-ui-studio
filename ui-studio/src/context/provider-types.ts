@@ -59,6 +59,8 @@ export interface OrrenProviderProps {
   mode?: "live" | "preview";
   gatewayUrl?: string;
   proxyUrl?: string;
+  appOrigin?: string;
+  allowedOAuthOrigins?: string[];
   getClientToken?: () => Promise<string | OrrenClientTokenResult>;
   authToken?: string;
   publicEmbedId?: string;

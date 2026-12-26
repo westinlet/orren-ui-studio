@@ -592,14 +592,15 @@ export function OrrenMessageList({
     sendMessage,
   } = useOrren();
 
+  const rawAllowedMcpOrigins = client
+    ? client.getTrustedOrigins()
+    : typeof window !== "undefined" && window.location?.origin
+      ? [window.location.origin]
+      : [];
+  const allowedMcpOriginsKey = rawAllowedMcpOrigins.join("|");
   const allowedMcpOrigins = useMemo(
-    () =>
-      client
-        ? client.getTrustedOrigins()
-        : typeof window !== "undefined" && window.location?.origin
-          ? [window.location.origin]
-          : [],
-    [client]
+    () => (allowedMcpOriginsKey ? allowedMcpOriginsKey.split("|") : []),
+    [allowedMcpOriginsKey]
   );
 
   const grouped = useMemo(() => groupStepsIntoTurns(steps), [steps]);

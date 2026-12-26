@@ -52,10 +52,17 @@ function useNativeClientSync(clientOpts: OrrenNativeClientOptions): OrrenNativeC
     return () => getTraceHeadersRef.current?.();
   }, [hasGetTraceHeaders]);
 
+  const allowedOAuthOriginsKey = clientOpts.allowedOAuthOrigins?.join("|") ?? "";
+  const normalizedAllowedOAuthOrigins = useMemo(
+    () => (allowedOAuthOriginsKey ? allowedOAuthOriginsKey.split("|") : undefined),
+    [allowedOAuthOriginsKey]
+  );
   const normalizedClientOpts = useMemo<OrrenNativeClientOptions>(
     () => ({
       gatewayUrl: clientOpts.gatewayUrl,
       proxyUrl: clientOpts.proxyUrl,
+      appOrigin: clientOpts.appOrigin,
+      allowedOAuthOrigins: normalizedAllowedOAuthOrigins,
       getClientToken: stableGetClientToken,
       authToken: clientOpts.authToken,
       embedId: clientOpts.embedId,
@@ -78,6 +85,8 @@ function useNativeClientSync(clientOpts: OrrenNativeClientOptions): OrrenNativeC
     [
       clientOpts.gatewayUrl,
       clientOpts.proxyUrl,
+      clientOpts.appOrigin,
+      normalizedAllowedOAuthOrigins,
       stableGetClientToken,
       clientOpts.authToken,
       clientOpts.embedId,

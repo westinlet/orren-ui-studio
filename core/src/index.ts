@@ -6,6 +6,7 @@ export {
 
 // URL safety & MCP connect validation
 export {
+  deriveTrustedOAuthOrigins,
   deriveTrustedOrigins,
   isSafeExternalUrl,
   isSafeImageDownloadUrl,
@@ -13,6 +14,7 @@ export {
   parseMcpConnectToolResult,
   type OrrenMcpConnectPayload,
   type OrrenSafeMcpUrlOptions,
+  type OrrenTrustedOAuthOriginsParams,
 } from "./url-safety";
 
 // Shared wire protocol types & limit classification

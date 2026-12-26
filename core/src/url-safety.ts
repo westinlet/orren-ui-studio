@@ -18,10 +18,76 @@ export interface OrrenSafeMcpUrlOptions {
   allowedOrigins?: string[];
 }
 
+export interface OrrenTrustedOAuthOriginsParams {
+  /** Configured Orren Agent Gateway URL (e.g. `https://gateway.orren.so`). */
+  gatewayUrl?: string | null;
+  /** Optional customer backend proxy URL (absolute or relative to `browserOrigin`). */
+  proxyUrl?: string | null;
+  /** Optional explicit application origin hosting `/api/mcp-oauth/*` (e.g. `https://app.example.com`). */
+  appOrigin?: string | null;
+  /** Optional additional trusted origins permitted for MCP OAuth redirects. */
+  allowedOAuthOrigins?: string[] | null;
+  /** Optional current browser origin (`window.location.origin`). */
+  browserOrigin?: string | null;
+}
+
 const ALLOWED_EXTERNAL_PROTOCOLS = new Set(["https:", "http:", "mailto:"]);
 const ENCODED_TRAVERSAL_RE = /%(?:2e|2f|5c)/i;
 const SAFE_IMAGE_DOWNLOAD_DATA_URI_RE =
   /^data:image\/(?:png|jpeg|jpg|gif|webp);base64,[a-z0-9+/=]+$/i;
+const HOST_LABEL_RE = /^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/;
+
+function isLoopbackHostname(hostname: string): boolean {
+  const lower = hostname.toLowerCase();
+  return (
+    lower === "localhost" ||
+    lower === "127.0.0.1" ||
+    lower === "::1" ||
+    lower === "[::1]" ||
+    lower.endsWith(".localhost")
+  );
+}
+
+function parseStrictOAuthOrigin(
+  raw: string | null | undefined,
+  baseOrigin?: string | null
+): URL | null {
+  if (typeof raw !== "string") return null;
+  const trimmed = raw.trim();
+  if (!trimmed || /[\x00-\x1f\x7f]/.test(trimmed)) return null;
+  try {
+    const parsed = baseOrigin ? new URL(trimmed, baseOrigin) : new URL(trimmed);
+    if (parsed.username || parsed.password) return null;
+    const protocol = parsed.protocol.toLowerCase();
+    if (protocol === "https:") {
+      return parsed.hostname.trim().length > 0 ? parsed : null;
+    }
+    if (protocol === "http:" && isLoopbackHostname(parsed.hostname)) {
+      return parsed;
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+function deriveGatewayApexOrigin(gatewayParsed: URL): string | null {
+  const normalizedHost = gatewayParsed.hostname
+    .toLowerCase()
+    .replace(/\.+$/, "");
+  if (!normalizedHost.startsWith("gateway.")) return null;
+  const apexHost = normalizedHost.slice("gateway.".length);
+  const rawLabels = apexHost.split(".");
+  if (rawLabels.length < 2) return null;
+  if (!rawLabels.every((label) => HOST_LABEL_RE.test(label))) return null;
+  const portSuffix = gatewayParsed.port ? `:${gatewayParsed.port}` : "";
+  try {
+    const apexUrl = new URL(`${gatewayParsed.protocol}//${apexHost}${portSuffix}`);
+    return apexUrl.origin;
+  } catch {
+    return null;
+  }
+}
 
 function hasUnsafePathSegment(rawPath: string): boolean {
   if (ENCODED_TRAVERSAL_RE.test(rawPath) || rawPath.includes("\\")) {
@@ -55,6 +121,64 @@ export function isSafeImageDownloadUrl(rawUrl: unknown): rawUrl is string {
   if (!trimmed || /[\x00-\x1f\x7f]/.test(trimmed)) return false;
   if (trimmed.startsWith("blob:")) return true;
   return SAFE_IMAGE_DOWNLOAD_DATA_URI_RE.test(trimmed);
+}
+
+/**
+ * Derives a deduplicated list of strictly validated trusted origins for MCP OAuth
+ * connect flows. Only `https:` origins (or `http:` for loopback hosts) are admitted.
+ *
+ * When `gatewayUrl` uses a `gateway.<domain>` hostname with at least two domain
+ * labels (e.g. `gateway.orren.so` -> `https://orren.so`), the corresponding apex
+ * app origin is included automatically while preserving any explicit port.
+ */
+export function deriveTrustedOAuthOrigins(
+  params: OrrenTrustedOAuthOriginsParams
+): string[] {
+  const origins = new Set<string>();
+  const browserParsed = parseStrictOAuthOrigin(params.browserOrigin);
+  const validBrowserOrigin = browserParsed ? browserParsed.origin : null;
+  if (validBrowserOrigin) {
+    origins.add(validBrowserOrigin);
+  }
+
+  const gatewayParsed = parseStrictOAuthOrigin(
+    params.gatewayUrl,
+    validBrowserOrigin
+  );
+  if (gatewayParsed) {
+    origins.add(gatewayParsed.origin);
+    const apexOrigin = deriveGatewayApexOrigin(gatewayParsed);
+    if (apexOrigin) {
+      origins.add(apexOrigin);
+    }
+  }
+
+  const proxyParsed = parseStrictOAuthOrigin(
+    params.proxyUrl,
+    validBrowserOrigin
+  );
+  if (proxyParsed) {
+    origins.add(proxyParsed.origin);
+  }
+
+  const appParsed = parseStrictOAuthOrigin(
+    params.appOrigin,
+    validBrowserOrigin
+  );
+  if (appParsed) {
+    origins.add(appParsed.origin);
+  }
+
+  if (Array.isArray(params.allowedOAuthOrigins)) {
+    for (const entry of params.allowedOAuthOrigins) {
+      const parsed = parseStrictOAuthOrigin(entry);
+      if (parsed) {
+        origins.add(parsed.origin);
+      }
+    }
+  }
+
+  return Array.from(origins);
 }
 
 /**

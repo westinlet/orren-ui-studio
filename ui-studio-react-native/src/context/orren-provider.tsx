@@ -6,7 +6,7 @@ import React, {
 } from "react";
 import { deriveAuthIdentityKey } from "@westinlet/orren-core";
 import { OrrenLimitBanner } from "../components/primitives/orren-limit-banner";
-import { OrrenContext, useOrren } from "./orren-context";
+import { OrrenContext, useOptionalOrren, useOrren } from "./orren-context";
 import type {
   OrrenAgentInfo,
   OrrenEmbedConfig,
@@ -36,7 +36,7 @@ export type {
   OrrenProviderProps,
 } from "./provider-types";
 
-export { useOrren };
+export { useOptionalOrren, useOrren };
 
 function buildNativeIdentities(
   agents: OrrenAgentInfo[],
@@ -190,6 +190,7 @@ export function OrrenProvider(props: OrrenProviderProps) {
   );
 
   const value: OrrenContextValue = {
+    authIdentityKey,
     ...env, ...sess, ...stream, ...queueApi, ...interactions, ...identities,
     readOnly, designPreview, agents, selectedAgentId, activeSession, activeSessionId,
     steps, isStreaming, error, clearError: () => setError(null),

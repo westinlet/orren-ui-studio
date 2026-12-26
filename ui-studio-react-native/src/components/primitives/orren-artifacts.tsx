@@ -10,6 +10,7 @@ import {
   View,
 } from "react-native";
 import type { OrrenNativeClient } from "../../client/orren-native-client";
+import { useOptionalOrren } from "../../context/orren-context";
 import type {
   OrrenArtifactCardPayload,
   OrrenArtifactDetail,
@@ -44,6 +45,7 @@ export function OrrenArtifactCard({ artifact, onPress }: OrrenArtifactCardProps)
 export interface OrrenArtifactViewerProps {
   artifactId: string;
   client: OrrenNativeClient;
+  authIdentityKey?: string;
   onClose?: () => void;
 }
 
@@ -91,8 +93,11 @@ function ArtifactCommentsSection({
 export function OrrenArtifactViewer({
   artifactId,
   client,
+  authIdentityKey: propAuthIdentityKey,
   onClose,
 }: OrrenArtifactViewerProps) {
+  const orrenCtx = useOptionalOrren();
+  const authIdentityKey = propAuthIdentityKey ?? orrenCtx?.authIdentityKey ?? "";
   const [artifact, setArtifact] = useState<OrrenArtifactDetail | null>(null);
   const [loading, setLoading] = useState(true);
   const [editing, setEditing] = useState(false);
@@ -104,10 +109,25 @@ export function OrrenArtifactViewer({
   const editingRef = useRef(editing);
   editingRef.current = editing;
   const loadedArtifactIdRef = useRef<string | null>(null);
+  const prevIdentityRef = useRef(authIdentityKey);
+
+  useEffect(() => {
+    if (prevIdentityRef.current === authIdentityKey) return;
+    prevIdentityRef.current = authIdentityKey;
+    loadEpochRef.current += 1;
+    loadedArtifactIdRef.current = null;
+    setArtifact(null);
+    setEditing(false);
+    setDraft("");
+    setCommentText("");
+    setErrorMsg(null);
+    setLoading(true);
+  }, [authIdentityKey]);
 
   const load = useCallback(
     async (options?: { forceResetDraft?: boolean }) => {
       const epoch = ++loadEpochRef.current;
+      const expectedIdentity = authIdentityKey;
       const switchingArtifact = loadedArtifactIdRef.current !== artifactId;
       if (switchingArtifact) {
         setArtifact(null);
@@ -118,7 +138,9 @@ export function OrrenArtifactViewer({
       setErrorMsg(null);
       try {
         const res = await client.getArtifact(artifactId);
-        if (loadEpochRef.current !== epoch) return;
+        if (loadEpochRef.current !== epoch || expectedIdentity !== authIdentityKey) {
+          return;
+        }
         loadedArtifactIdRef.current = artifactId;
         setArtifact(res.artifact);
         if (switchingArtifact || options?.forceResetDraft || !editingRef.current) {
@@ -135,7 +157,7 @@ export function OrrenArtifactViewer({
         }
       }
     },
-    [artifactId, client]
+    [artifactId, authIdentityKey, client]
   );
 
   useEffect(() => {
@@ -270,26 +292,62 @@ export function OrrenArtifactViewer({
 
 export interface OrrenArtifactCollectionProps {
   client: OrrenNativeClient;
+  authIdentityKey?: string;
 }
 
-export function OrrenArtifactCollection({ client }: OrrenArtifactCollectionProps) {
+export function OrrenArtifactCollection({
+  client,
+  authIdentityKey: propAuthIdentityKey,
+}: OrrenArtifactCollectionProps) {
+  const orrenCtx = useOptionalOrren();
+  const authIdentityKey = propAuthIdentityKey ?? orrenCtx?.authIdentityKey ?? "";
   const [workspace, setWorkspace] = useState<OrrenArtifactWorkspace | null>(null);
   const [loading, setLoading] = useState(true);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [tab, setTab] = useState<"mine" | "shared">("mine");
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const reqSeqRef = useRef(0);
+  const prevIdentityRef = useRef(authIdentityKey);
+
+  useEffect(() => {
+    if (prevIdentityRef.current === authIdentityKey) return;
+    prevIdentityRef.current = authIdentityKey;
+    reqSeqRef.current += 1;
+    setWorkspace(null);
+    setSelectedId(null);
+    setTab("mine");
+    setErrorMsg(null);
+    setLoading(true);
+  }, [authIdentityKey]);
 
   const load = useCallback(async () => {
+    const seq = ++reqSeqRef.current;
+    const expectedIdentity = authIdentityKey;
     setLoading(true);
+    setErrorMsg(null);
     try {
       const ws = await client.listArtifactsWorkspace();
+      if (reqSeqRef.current !== seq || expectedIdentity !== authIdentityKey) {
+        return;
+      }
       setWorkspace(ws);
+    } catch (err) {
+      if (reqSeqRef.current !== seq) return;
+      setErrorMsg(
+        err instanceof Error ? err.message : "Failed to load artifacts."
+      );
     } finally {
-      setLoading(false);
+      if (reqSeqRef.current === seq) {
+        setLoading(false);
+      }
     }
-  }, [client]);
+  }, [authIdentityKey, client]);
 
   useEffect(() => {
     void load();
+    return () => {
+      reqSeqRef.current += 1;
+    };
   }, [load]);
 
   if (selectedId) {
@@ -297,6 +355,7 @@ export function OrrenArtifactCollection({ client }: OrrenArtifactCollectionProps
       <OrrenArtifactViewer
         artifactId={selectedId}
         client={client}
+        authIdentityKey={authIdentityKey}
         onClose={() => {
           setSelectedId(null);
           void load();
@@ -338,6 +397,12 @@ export function OrrenArtifactCollection({ client }: OrrenArtifactCollectionProps
           </Text>
         </Pressable>
       </View>
+
+      {errorMsg ? (
+        <View style={styles.errorBanner}>
+          <Text style={styles.errorText}>{errorMsg}</Text>
+        </View>
+      ) : null}
 
       <ScrollView style={styles.scroll} contentContainerStyle={styles.scrollInner}>
         {list.length === 0 ? (

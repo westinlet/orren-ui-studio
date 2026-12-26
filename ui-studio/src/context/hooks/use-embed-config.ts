@@ -190,6 +190,8 @@ function useOrrenRestClientSync(
   const {
     gatewayUrl,
     proxyUrl,
+    appOrigin,
+    allowedOAuthOrigins,
     getClientToken,
     authToken,
     publicEmbedId,
@@ -224,10 +226,13 @@ function useOrrenRestClientSync(
     return () => getTraceHeadersRef.current?.();
   }, [hasGetTraceHeaders]);
 
+  const allowedOAuthOriginsKey = allowedOAuthOrigins?.join("|") ?? "";
   const clientRef = useRef<OrrenRestClient | null>(null);
   const clientOptions = {
     gatewayUrl,
     proxyUrl,
+    appOrigin,
+    allowedOAuthOrigins,
     getClientToken: stableGetClientToken,
     authToken,
     publicEmbedId,
@@ -252,6 +257,8 @@ function useOrrenRestClientSync(
   }, [
     gatewayUrl,
     proxyUrl,
+    appOrigin,
+    allowedOAuthOriginsKey,
     stableGetClientToken,
     authToken,
     publicEmbedId,
