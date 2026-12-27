@@ -131,6 +131,49 @@ export interface OrrenStreamEvent {
   title?: string;
 }
 
+const boundNativeAuthSignals = new WeakMap<AbortSignal, AbortSignal>();
+
+function combineAbortSignals(
+  authSignal: AbortSignal,
+  callerSignal?: AbortSignal
+): { signal: AbortSignal; cleanup: () => void } {
+  if (!callerSignal || callerSignal === authSignal) {
+    return { signal: authSignal, cleanup: () => {} };
+  }
+  if (boundNativeAuthSignals.get(callerSignal) === authSignal) {
+    return { signal: callerSignal, cleanup: () => {} };
+  }
+  const controller = new AbortController();
+  boundNativeAuthSignals.set(controller.signal, authSignal);
+  const abortWithReason = (source: AbortSignal) => {
+    if (controller.signal.aborted) return;
+    if (source.reason !== undefined) {
+      controller.abort(source.reason);
+    } else {
+      controller.abort();
+    }
+  };
+  if (authSignal.aborted) {
+    abortWithReason(authSignal);
+    return { signal: controller.signal, cleanup: () => {} };
+  }
+  if (callerSignal.aborted) {
+    abortWithReason(callerSignal);
+    return { signal: controller.signal, cleanup: () => {} };
+  }
+  const onAuthAbort = () => abortWithReason(authSignal);
+  const onCallerAbort = () => abortWithReason(callerSignal);
+  authSignal.addEventListener("abort", onAuthAbort, { once: true });
+  callerSignal.addEventListener("abort", onCallerAbort, { once: true });
+  return {
+    signal: controller.signal,
+    cleanup: () => {
+      authSignal.removeEventListener("abort", onAuthAbort);
+      callerSignal.removeEventListener("abort", onCallerAbort);
+    },
+  };
+}
+
 function parseSseChunk(
   chunk: string,
   bufferRef: { value: string },
@@ -221,6 +264,7 @@ export class OrrenNativeClient {
   private authEpoch = 0;
   private tokenFetchEpoch = 0;
   private authInvalidated = false;
+  private authAbortController = new AbortController();
 
   constructor(opts: OrrenNativeClientOptions) {
     this.opts = opts;
@@ -241,6 +285,9 @@ export class OrrenNativeClient {
     this.tokenRequiresPoP = false;
     this.pendingTokenPromise = null;
     this.remoteConfigCache = null;
+    if (!this.authAbortController.signal.aborted) {
+      this.authAbortController.abort(this.createAuthEpochAbortError());
+    }
   }
 
   private assertAuthEpoch(expectedEpoch: number): void {
@@ -287,6 +334,12 @@ export class OrrenNativeClient {
         this.attestedKeyId = null;
         this.attestedDone = false;
       }
+      if (!this.authAbortController.signal.aborted) {
+        this.authAbortController.abort(this.createAuthEpochAbortError());
+      }
+      if (!this.authInvalidated) {
+        this.authAbortController = new AbortController();
+      }
     }
   }
 
@@ -317,13 +370,21 @@ export class OrrenNativeClient {
   ): Promise<OrrenRemoteEmbedConfigResponse | null> {
     const requestEpoch = expectedEpoch ?? this.authEpoch;
     this.assertAuthEpoch(requestEpoch);
+    const authSignal = this.authAbortController.signal;
     const embedId = this.getEmbedId();
     const apiBase = this.getApiBaseUrl();
     if (!embedId || !apiBase) return null;
     if (!force && this.remoteConfigCache) return this.remoteConfigCache;
-    const res = await fetch(
-      `${apiBase}/embed/configs/${encodeURIComponent(embedId)}`
-    );
+    let res: Response;
+    try {
+      res = await fetch(
+        `${apiBase}/embed/configs/${encodeURIComponent(embedId)}`,
+        { signal: authSignal }
+      );
+    } catch (err) {
+      this.assertAuthEpoch(requestEpoch);
+      throw err;
+    }
     this.assertAuthEpoch(requestEpoch);
     if (!res.ok) {
       const body = await res.json().catch(() => ({}));
@@ -353,6 +414,7 @@ export class OrrenNativeClient {
   }> {
     const requestEpoch = options?.expectedEpoch ?? this.authEpoch;
     this.assertAuthEpoch(requestEpoch);
+    const authSignal = this.authAbortController.signal;
     const embedId = this.getEmbedId();
     if (!embedId) {
       throw new Error("embedId or mobileEmbedId is required for Mobile App Attestation.");
@@ -399,18 +461,25 @@ export class OrrenNativeClient {
       remoteCfg?.mobile?.androidCloudProjectNumber;
 
     // 1. Request single-use challenge
-    const chalRes = await fetch(
-      `${base}/v1/embed/mobile/${encodeURIComponent(embedId)}/challenge`,
-      {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          platform: provider.platform,
-          purpose: "attest",
-          keyId: keyInfo.keyId,
-        }),
-      }
-    );
+    let chalRes: Response;
+    try {
+      chalRes = await fetch(
+        `${base}/v1/embed/mobile/${encodeURIComponent(embedId)}/challenge`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            platform: provider.platform,
+            purpose: "attest",
+            keyId: keyInfo.keyId,
+          }),
+          signal: authSignal,
+        }
+      );
+    } catch (err) {
+      this.assertAuthEpoch(requestEpoch);
+      throw err;
+    }
     this.assertAuthEpoch(requestEpoch);
     if (!chalRes.ok) {
       const errBody = await chalRes.json().catch(() => ({}));
@@ -434,19 +503,26 @@ export class OrrenNativeClient {
     this.assertAuthEpoch(requestEpoch);
 
     // 3. Submit attestation to Gateway
-    const attRes = await fetch(
-      `${base}/v1/embed/mobile/${encodeURIComponent(embedId)}/attest`,
-      {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          platform: provider.platform,
-          challenge,
-          keyId: keyInfo.keyId,
-          ...proof,
-        }),
-      }
-    );
+    let attRes: Response;
+    try {
+      attRes = await fetch(
+        `${base}/v1/embed/mobile/${encodeURIComponent(embedId)}/attest`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            platform: provider.platform,
+            challenge,
+            keyId: keyInfo.keyId,
+            ...proof,
+          }),
+          signal: authSignal,
+        }
+      );
+    } catch (err) {
+      this.assertAuthEpoch(requestEpoch);
+      throw err;
+    }
     this.assertAuthEpoch(requestEpoch);
     if (!attRes.ok) {
       const errBody = await attRes.json().catch(() => ({}));
@@ -487,6 +563,7 @@ export class OrrenNativeClient {
   private async refreshAttestedMobileToken(): Promise<string> {
     const requestEpoch = this.authEpoch;
     this.assertAuthEpoch(requestEpoch);
+    const authSignal = this.authAbortController.signal;
     const embedId = this.getEmbedId();
     const base = this.getBaseUrl();
     if (!embedId || !base) {
@@ -504,18 +581,25 @@ export class OrrenNativeClient {
     }
 
     // Request assertion challenge for token refresh
-    const chalRes = await fetch(
-      `${base}/v1/embed/mobile/${encodeURIComponent(embedId)}/challenge`,
-      {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          platform: provider.platform,
-          purpose: "assertion",
-          keyId: ensured.keyId,
-        }),
-      }
-    );
+    let chalRes: Response;
+    try {
+      chalRes = await fetch(
+        `${base}/v1/embed/mobile/${encodeURIComponent(embedId)}/challenge`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            platform: provider.platform,
+            purpose: "assertion",
+            keyId: ensured.keyId,
+          }),
+          signal: authSignal,
+        }
+      );
+    } catch (err) {
+      this.assertAuthEpoch(requestEpoch);
+      throw err;
+    }
     this.assertAuthEpoch(requestEpoch);
     if (!chalRes.ok) {
       const errBody = await chalRes.json().catch(() => ({}));
@@ -535,19 +619,26 @@ export class OrrenNativeClient {
     });
     this.assertAuthEpoch(requestEpoch);
 
-    const tokRes = await fetch(
-      `${base}/v1/embed/mobile/${encodeURIComponent(embedId)}/token`,
-      {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          platform: provider.platform,
-          challenge,
-          keyId: ensured.keyId,
-          assertion,
-        }),
-      }
-    );
+    let tokRes: Response;
+    try {
+      tokRes = await fetch(
+        `${base}/v1/embed/mobile/${encodeURIComponent(embedId)}/token`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            platform: provider.platform,
+            challenge,
+            keyId: ensured.keyId,
+            assertion,
+          }),
+          signal: authSignal,
+        }
+      );
+    } catch (err) {
+      this.assertAuthEpoch(requestEpoch);
+      throw err;
+    }
     this.assertAuthEpoch(requestEpoch);
     if (tokRes.status === 401) {
       const errBody = (await tokRes.json().catch(() => ({}))) as {
@@ -783,6 +874,7 @@ export class OrrenNativeClient {
   ): Promise<T> {
     const requestEpoch = expectedEpoch ?? this.authEpoch;
     this.assertAuthEpoch(requestEpoch);
+    const authSignal = this.authAbortController.signal;
     const apiBase = this.getApiBaseUrl();
     const url = `${apiBase}${path}`;
     const execute = async (forceRefresh: boolean) => {
@@ -794,13 +886,19 @@ export class OrrenNativeClient {
         requestEpoch
       );
       this.assertAuthEpoch(requestEpoch);
-      const response = await fetch(url, {
-        method,
-        headers,
-        body: body !== undefined ? JSON.stringify(body) : undefined,
-      });
-      this.assertAuthEpoch(requestEpoch);
-      return response;
+      try {
+        const response = await fetch(url, {
+          method,
+          headers,
+          body: body !== undefined ? JSON.stringify(body) : undefined,
+          signal: authSignal,
+        });
+        this.assertAuthEpoch(requestEpoch);
+        return response;
+      } catch (err) {
+        this.assertAuthEpoch(requestEpoch);
+        throw err;
+      }
     };
 
     let res = await execute(false);
@@ -875,6 +973,10 @@ export class OrrenNativeClient {
         this.authInvalidated || this.authEpoch !== requestEpoch;
 
       const onAbort = () => {
+        if (isEpochStale()) {
+          abortAndReject(this.createAuthEpochAbortError());
+          return;
+        }
         try {
           xhr.abort();
         } catch {
@@ -1059,12 +1161,18 @@ export class OrrenNativeClient {
     requestEpoch: number,
     signal?: AbortSignal
   ): Promise<void> {
-    const res = await fetch(url, {
-      method,
-      headers,
-      body: body !== undefined ? JSON.stringify(body) : undefined,
-      signal,
-    });
+    let res: Response;
+    try {
+      res = await fetch(url, {
+        method,
+        headers,
+        body: body !== undefined ? JSON.stringify(body) : undefined,
+        signal,
+      });
+    } catch (err) {
+      this.assertAuthEpoch(requestEpoch);
+      throw err;
+    }
     this.assertAuthEpoch(requestEpoch);
     if (!res.ok) {
       const errData = (await res.json().catch(() => ({}))) as Record<
@@ -1097,6 +1205,16 @@ export class OrrenNativeClient {
       this.assertAuthEpoch(requestEpoch);
       onEvent(event);
     };
+    const onAbort = () => {
+      void reader.cancel().catch(() => {});
+    };
+    if (signal) {
+      if (signal.aborted) {
+        onAbort();
+      } else {
+        signal.addEventListener("abort", onAbort, { once: true });
+      }
+    }
     try {
       while (true) {
         this.assertAuthEpoch(requestEpoch);
@@ -1123,8 +1241,10 @@ export class OrrenNativeClient {
       if (this.authInvalidated || this.authEpoch !== requestEpoch) {
         void reader.cancel().catch(() => {});
       }
+      this.assertAuthEpoch(requestEpoch);
       throw err;
     } finally {
+      signal?.removeEventListener("abort", onAbort);
       try {
         reader.releaseLock();
       } catch {
@@ -1144,6 +1264,7 @@ export class OrrenNativeClient {
   ): Promise<void> {
     const requestEpoch = expectedEpoch ?? this.authEpoch;
     this.assertAuthEpoch(requestEpoch);
+    const authSignal = this.authAbortController.signal;
     const apiBase = this.getApiBaseUrl();
     const url = `${apiBase}${path}`;
     const headers = await this.buildRequestHeaders(
@@ -1158,28 +1279,33 @@ export class OrrenNativeClient {
     );
     this.assertAuthEpoch(requestEpoch);
 
-    if (typeof XMLHttpRequest !== "undefined") {
-      await this.streamSseViaXhr(
+    const combined = combineAbortSignals(authSignal, signal);
+    try {
+      if (typeof XMLHttpRequest !== "undefined") {
+        await this.streamSseViaXhr(
+          method,
+          url,
+          headers,
+          body,
+          onEvent,
+          requestEpoch,
+          combined.signal
+        );
+        return;
+      }
+
+      await this.streamSseViaFetch(
         method,
         url,
         headers,
         body,
         onEvent,
         requestEpoch,
-        signal
+        combined.signal
       );
-      return;
+    } finally {
+      combined.cleanup();
     }
-
-    await this.streamSseViaFetch(
-      method,
-      url,
-      headers,
-      body,
-      onEvent,
-      requestEpoch,
-      signal
-    );
   }
 
   /**
@@ -1632,8 +1758,15 @@ export class OrrenNativeClient {
   ): Promise<OrrenUploadedFile> {
     const requestEpoch = this.authEpoch;
     this.assertAuthEpoch(requestEpoch);
+    const authSignal = this.authAbortController.signal;
     const mimeType = file.type || "application/octet-stream";
-    const fileRes = await fetch(file.uri);
+    let fileRes: Response;
+    try {
+      fileRes = await fetch(file.uri, { signal: authSignal });
+    } catch (err) {
+      this.assertAuthEpoch(requestEpoch);
+      throw err;
+    }
     this.assertAuthEpoch(requestEpoch);
     const blob = await fileRes.blob();
     this.assertAuthEpoch(requestEpoch);
@@ -1654,11 +1787,18 @@ export class OrrenNativeClient {
     );
     this.assertAuthEpoch(requestEpoch);
 
-    const uploadRes = await fetch(init.uploadUrl, {
-      method: "POST",
-      headers: { "Content-Type": mimeType },
-      body: blob,
-    });
+    let uploadRes: Response;
+    try {
+      uploadRes = await fetch(init.uploadUrl, {
+        method: "POST",
+        headers: { "Content-Type": mimeType },
+        body: blob,
+        signal: authSignal,
+      });
+    } catch (err) {
+      this.assertAuthEpoch(requestEpoch);
+      throw err;
+    }
     this.assertAuthEpoch(requestEpoch);
     if (!uploadRes.ok) {
       throw new Error(`File upload failed (${uploadRes.status})`);
@@ -1851,6 +1991,7 @@ export class OrrenNativeClient {
   }> {
     const requestEpoch = this.authEpoch;
     this.assertAuthEpoch(requestEpoch);
+    const authSignal = this.authAbortController.signal;
     const apiBase = this.getApiBaseUrl();
     const path = `/artifacts/${encodeURIComponent(artifactId)}`;
     const url = `${apiBase}${path}`;
@@ -1863,13 +2004,19 @@ export class OrrenNativeClient {
         requestEpoch
       );
       this.assertAuthEpoch(requestEpoch);
-      const response = await fetch(url, {
-        method: "PATCH",
-        headers,
-        body: JSON.stringify(payload),
-      });
-      this.assertAuthEpoch(requestEpoch);
-      return response;
+      try {
+        const response = await fetch(url, {
+          method: "PATCH",
+          headers,
+          body: JSON.stringify(payload),
+          signal: authSignal,
+        });
+        this.assertAuthEpoch(requestEpoch);
+        return response;
+      } catch (err) {
+        this.assertAuthEpoch(requestEpoch);
+        throw err;
+      }
     };
 
     let res = await execute(false);

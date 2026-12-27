@@ -221,10 +221,54 @@ function getOrCreateVisitorId(publicEmbedId: string): string {
   return `v_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 12)}`;
 }
 
+const boundAuthSignals = new WeakMap<AbortSignal, AbortSignal>();
+
+function combineAbortSignals(
+  authSignal: AbortSignal,
+  callerSignal?: AbortSignal
+): { signal: AbortSignal; cleanup: () => void } {
+  if (!callerSignal || callerSignal === authSignal) {
+    return { signal: authSignal, cleanup: () => {} };
+  }
+  if (boundAuthSignals.get(callerSignal) === authSignal) {
+    return { signal: callerSignal, cleanup: () => {} };
+  }
+  const controller = new AbortController();
+  boundAuthSignals.set(controller.signal, authSignal);
+  const abortWithReason = (source: AbortSignal) => {
+    if (controller.signal.aborted) return;
+    if (source.reason !== undefined) {
+      controller.abort(source.reason);
+    } else {
+      controller.abort();
+    }
+  };
+  if (authSignal.aborted) {
+    abortWithReason(authSignal);
+    return { signal: controller.signal, cleanup: () => {} };
+  }
+  if (callerSignal.aborted) {
+    abortWithReason(callerSignal);
+    return { signal: controller.signal, cleanup: () => {} };
+  }
+  const onAuthAbort = () => abortWithReason(authSignal);
+  const onCallerAbort = () => abortWithReason(callerSignal);
+  authSignal.addEventListener("abort", onAuthAbort, { once: true });
+  callerSignal.addEventListener("abort", onCallerAbort, { once: true });
+  return {
+    signal: controller.signal,
+    cleanup: () => {
+      authSignal.removeEventListener("abort", onAuthAbort);
+      callerSignal.removeEventListener("abort", onCallerAbort);
+    },
+  };
+}
+
 async function consumeSseResponse(
   res: Response,
   onEvent: (event: OrrenStreamEvent) => void,
-  assertEpoch?: () => void
+  assertEpoch?: () => void,
+  signal?: AbortSignal
 ): Promise<void> {
   assertEpoch?.();
   if (!res.body) return;
@@ -235,6 +279,16 @@ async function consumeSseResponse(
     assertEpoch?.();
     onEvent(event);
   };
+  const onAbort = () => {
+    void reader.cancel().catch(() => {});
+  };
+  if (signal) {
+    if (signal.aborted) {
+      onAbort();
+    } else {
+      signal.addEventListener("abort", onAbort, { once: true });
+    }
+  }
 
   try {
     while (true) {
@@ -257,8 +311,10 @@ async function consumeSseResponse(
     flushSseJsonBuffer(bufferRef, guardedOnEvent);
   } catch (err) {
     void reader.cancel().catch(() => {});
+    assertEpoch?.();
     throw err;
   } finally {
+    signal?.removeEventListener("abort", onAbort);
     try {
       reader.releaseLock();
     } catch {
@@ -344,6 +400,7 @@ export class OrrenRestClient {
   private authEpoch = 0;
   private tokenFetchEpoch = 0;
   private authInvalidated = false;
+  private authAbortController = new AbortController();
 
   constructor(opts: OrrenRestClientOptions) {
     this.opts = opts;
@@ -360,6 +417,9 @@ export class OrrenRestClient {
     this.cachedToken = null;
     this.cachedTokenExpiresAt = 0;
     this.inflightTokenPromise = null;
+    if (!this.authAbortController.signal.aborted) {
+      this.authAbortController.abort(this.createAuthEpochAbortError());
+    }
   }
 
   private assertAuthEpoch(expectedEpoch: number): void {
@@ -398,6 +458,12 @@ export class OrrenRestClient {
       this.cachedToken = null;
       this.cachedTokenExpiresAt = 0;
       this.inflightTokenPromise = null;
+      if (!this.authAbortController.signal.aborted) {
+        this.authAbortController.abort(this.createAuthEpochAbortError());
+      }
+      if (!this.authInvalidated) {
+        this.authAbortController = new AbortController();
+      }
     }
   }
 
@@ -441,6 +507,7 @@ export class OrrenRestClient {
 
     const epoch = this.authEpoch;
     const fetchEpoch = this.tokenFetchEpoch;
+    const authSignal = this.authAbortController.signal;
     const getClientTokenFn = this.opts.getClientToken;
     const publicEmbedId = this.opts.publicEmbedId;
     const gatewayUrl = this.opts.gatewayUrl;
@@ -476,14 +543,26 @@ export class OrrenRestClient {
           ""
         );
         const visitorId = getOrCreateVisitorId(publicEmbedId);
-        const response = await fetch(
-          `${gw}/v1/embed/public/${encodeURIComponent(publicEmbedId)}/token`,
-          {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ visitorId }),
+        let response: Response;
+        try {
+          response = await fetch(
+            `${gw}/v1/embed/public/${encodeURIComponent(publicEmbedId)}/token`,
+            {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ visitorId }),
+              signal: authSignal,
+            }
+          );
+        } catch (err) {
+          if (this.authInvalidated) {
+            throw this.createAuthEpochAbortError();
           }
-        );
+          if (this.authEpoch !== epoch) {
+            return this.resolveBearerToken(forceRefresh);
+          }
+          throw err;
+        }
         const data = await response.json().catch(() => ({}));
         if (this.authInvalidated) {
           throw this.createAuthEpochAbortError();
@@ -593,6 +672,7 @@ export class OrrenRestClient {
   ): Promise<Response> {
     const requestEpoch = expectedEpoch ?? this.authEpoch;
     this.assertAuthEpoch(requestEpoch);
+    const authSignal = this.authAbortController.signal;
     const baseUrl = this.getBaseUrl();
     const headers = await this.buildHeaders(
       extraHeaders,
@@ -600,15 +680,24 @@ export class OrrenRestClient {
       requestEpoch
     );
     this.assertAuthEpoch(requestEpoch);
-    const res = await fetch(`${baseUrl}${path}`, {
-      ...init,
-      headers: {
-        ...headers,
-        ...(init.headers as Record<string, string> | undefined),
-      },
-    });
-    this.assertAuthEpoch(requestEpoch);
-    return res;
+    const combined = combineAbortSignals(authSignal, init.signal ?? undefined);
+    try {
+      const res = await fetch(`${baseUrl}${path}`, {
+        ...init,
+        signal: combined.signal,
+        headers: {
+          ...headers,
+          ...(init.headers as Record<string, string> | undefined),
+        },
+      });
+      this.assertAuthEpoch(requestEpoch);
+      return res;
+    } catch (err) {
+      this.assertAuthEpoch(requestEpoch);
+      throw err;
+    } finally {
+      combined.cleanup();
+    }
   }
 
   private async requestJson<T>(
@@ -797,6 +886,8 @@ export class OrrenRestClient {
     signal?: AbortSignal
   ): Promise<void> {
     const requestEpoch = this.authEpoch;
+    this.assertAuthEpoch(requestEpoch);
+    const combined = combineAbortSignals(this.authAbortController.signal, signal);
     const path = `/sessions/${encodeURIComponent(sessionId)}/approvals/${encodeURIComponent(approvalId)}`;
     const doFetch = (forceRefresh: boolean) =>
       this.fetchWithAuthSnapshot(
@@ -807,7 +898,7 @@ export class OrrenRestClient {
             ...payload,
             stream: true,
           }),
-          signal,
+          signal: combined.signal,
         },
         {
           "Content-Type": "application/json",
@@ -817,29 +908,36 @@ export class OrrenRestClient {
         requestEpoch
       );
 
-    let res = await doFetch(false);
-    this.assertAuthEpoch(requestEpoch);
-    if (res.status === 401 && !this.opts.proxyUrl) {
-      res = await doFetch(true);
+    try {
+      let res = await doFetch(false);
       this.assertAuthEpoch(requestEpoch);
-    }
+      if (res.status === 401 && !this.opts.proxyUrl) {
+        res = await doFetch(true);
+        this.assertAuthEpoch(requestEpoch);
+      }
 
-    if (!res.ok) {
-      const errData = await res.json().catch(() => ({}));
-      this.assertAuthEpoch(requestEpoch);
-      throw new Error(
-        (errData as { error?: string }).error ||
-          `Failed to resolve approval (${res.status})`
+      if (!res.ok) {
+        const errData = await res.json().catch(() => ({}));
+        this.assertAuthEpoch(requestEpoch);
+        throw new Error(
+          (errData as { error?: string }).error ||
+            `Failed to resolve approval (${res.status})`
+        );
+      }
+
+      const contentType = res.headers.get("content-type") || "";
+      if (!contentType.includes("text/event-stream") || !res.body) {
+        return;
+      }
+      await consumeSseResponse(
+        res,
+        onEvent,
+        () => this.assertAuthEpoch(requestEpoch),
+        combined.signal
       );
+    } finally {
+      combined.cleanup();
     }
-
-    const contentType = res.headers.get("content-type") || "";
-    if (!contentType.includes("text/event-stream") || !res.body) {
-      return;
-    }
-    await consumeSseResponse(res, onEvent, () =>
-      this.assertAuthEpoch(requestEpoch)
-    );
   }
 
   async listToolApprovalPreferences(
@@ -895,25 +993,34 @@ export class OrrenRestClient {
     signal?: AbortSignal
   ): Promise<void> {
     const requestEpoch = this.authEpoch;
+    this.assertAuthEpoch(requestEpoch);
+    const combined = combineAbortSignals(this.authAbortController.signal, signal);
     const path = `/sessions/${encodeURIComponent(sessionId)}/runs/${encodeURIComponent(runId)}/events`;
     const doFetch = (forceRefresh: boolean) =>
       this.fetchWithAuthSnapshot(
         path,
-        { method: "GET", signal },
+        { method: "GET", signal: combined.signal },
         { Accept: "text/event-stream" },
         forceRefresh,
         requestEpoch
       );
-    let res = await doFetch(false);
-    this.assertAuthEpoch(requestEpoch);
-    if (res.status === 401 && !this.opts.proxyUrl) {
-      res = await doFetch(true);
+    try {
+      let res = await doFetch(false);
       this.assertAuthEpoch(requestEpoch);
+      if (res.status === 401 && !this.opts.proxyUrl) {
+        res = await doFetch(true);
+        this.assertAuthEpoch(requestEpoch);
+      }
+      if (!res.ok) return;
+      await consumeSseResponse(
+        res,
+        onEvent,
+        () => this.assertAuthEpoch(requestEpoch),
+        combined.signal
+      );
+    } finally {
+      combined.cleanup();
     }
-    if (!res.ok) return;
-    await consumeSseResponse(res, onEvent, () =>
-      this.assertAuthEpoch(requestEpoch)
-    );
   }
 
   async updateSessionContext(
@@ -951,6 +1058,8 @@ export class OrrenRestClient {
     signal?: AbortSignal
   ): Promise<void> {
     const requestEpoch = this.authEpoch;
+    this.assertAuthEpoch(requestEpoch);
+    const combined = combineAbortSignals(this.authAbortController.signal, signal);
     const path = `/sessions/${encodeURIComponent(sessionId)}/messages`;
     const doFetch = (forceRefresh: boolean) =>
       this.fetchWithAuthSnapshot(
@@ -987,7 +1096,7 @@ export class OrrenRestClient {
               : {}),
             stream: true,
           }),
-          signal,
+          signal: combined.signal,
         },
         {
           "Content-Type": "application/json",
@@ -997,44 +1106,51 @@ export class OrrenRestClient {
         requestEpoch
       );
 
-    let res = await doFetch(false);
-    this.assertAuthEpoch(requestEpoch);
-    if (res.status === 401 && !this.opts.proxyUrl) {
-      res = await doFetch(true);
+    try {
+      let res = await doFetch(false);
       this.assertAuthEpoch(requestEpoch);
-    }
-
-    if (!res.ok) {
-      const errData = await res.json().catch(() => ({}));
-      this.assertAuthEpoch(requestEpoch);
-      const payload =
-        errData && typeof errData === "object"
-          ? (errData as Record<string, unknown>)
-          : undefined;
-      throw new OrrenApiError(
-        (payload && typeof payload.error === "string" && payload.error) ||
-          `Failed to send message (${res.status})`,
-        res.status,
-        payload,
-        res.headers.get("Retry-After")
-      );
-    }
-
-    const contentType = res.headers.get("content-type") || "";
-    if (!contentType.includes("text/event-stream") || !res.body) {
-      const json = await res.json().catch(() => ({}));
-      this.assertAuthEpoch(requestEpoch);
-      if ((json as { steered?: boolean }).steered) {
-        onEvent({ type: "steer_injected", content: payload.content });
-      } else {
-        onEvent({ type: "turn_complete" });
+      if (res.status === 401 && !this.opts.proxyUrl) {
+        res = await doFetch(true);
+        this.assertAuthEpoch(requestEpoch);
       }
-      return;
-    }
 
-    await consumeSseResponse(res, onEvent, () =>
-      this.assertAuthEpoch(requestEpoch)
-    );
+      if (!res.ok) {
+        const errData = await res.json().catch(() => ({}));
+        this.assertAuthEpoch(requestEpoch);
+        const payload =
+          errData && typeof errData === "object"
+            ? (errData as Record<string, unknown>)
+            : undefined;
+        throw new OrrenApiError(
+          (payload && typeof payload.error === "string" && payload.error) ||
+            `Failed to send message (${res.status})`,
+          res.status,
+          payload,
+          res.headers.get("Retry-After")
+        );
+      }
+
+      const contentType = res.headers.get("content-type") || "";
+      if (!contentType.includes("text/event-stream") || !res.body) {
+        const json = await res.json().catch(() => ({}));
+        this.assertAuthEpoch(requestEpoch);
+        if ((json as { steered?: boolean }).steered) {
+          onEvent({ type: "steer_injected", content: payload.content });
+        } else {
+          onEvent({ type: "turn_complete" });
+        }
+        return;
+      }
+
+      await consumeSseResponse(
+        res,
+        onEvent,
+        () => this.assertAuthEpoch(requestEpoch),
+        combined.signal
+      );
+    } finally {
+      combined.cleanup();
+    }
   }
 
   async steerSession(
@@ -1345,6 +1461,7 @@ export class OrrenRestClient {
   async uploadFile(sessionId: string, file: File): Promise<OrrenUploadedFile> {
     const requestEpoch = this.authEpoch;
     this.assertAuthEpoch(requestEpoch);
+    const authSignal = this.authAbortController.signal;
     const init = await this.requestJson<{
       uploadUrl: string;
       uploadToken: string;
@@ -1363,13 +1480,20 @@ export class OrrenRestClient {
     );
     this.assertAuthEpoch(requestEpoch);
 
-    const uploadRes = await fetch(init.uploadUrl, {
-      method: "POST",
-      headers: {
-        "Content-Type": file.type || "application/octet-stream",
-      },
-      body: file,
-    });
+    let uploadRes: Response;
+    try {
+      uploadRes = await fetch(init.uploadUrl, {
+        method: "POST",
+        headers: {
+          "Content-Type": file.type || "application/octet-stream",
+        },
+        body: file,
+        signal: authSignal,
+      });
+    } catch (err) {
+      this.assertAuthEpoch(requestEpoch);
+      throw err;
+    }
     this.assertAuthEpoch(requestEpoch);
     if (!uploadRes.ok) {
       throw new Error(`Failed to upload "${file.name}" (${uploadRes.status}).`);
@@ -1483,6 +1607,8 @@ export class OrrenRestClient {
     signal?: AbortSignal
   ): Promise<void> {
     const requestEpoch = this.authEpoch;
+    this.assertAuthEpoch(requestEpoch);
+    const combined = combineAbortSignals(this.authAbortController.signal, signal);
     const path = `/sessions/${encodeURIComponent(sessionId)}/questions/${encodeURIComponent(questionId)}`;
     const doFetch = (forceRefresh: boolean) =>
       this.fetchWithAuthSnapshot(
@@ -1493,7 +1619,7 @@ export class OrrenRestClient {
             ...payload,
             stream: true,
           }),
-          signal,
+          signal: combined.signal,
         },
         {
           "Content-Type": "application/json",
@@ -1503,30 +1629,37 @@ export class OrrenRestClient {
         requestEpoch
       );
 
-    let res = await doFetch(false);
-    this.assertAuthEpoch(requestEpoch);
-    if (res.status === 401 && !this.opts.proxyUrl) {
-      res = await doFetch(true);
+    try {
+      let res = await doFetch(false);
       this.assertAuthEpoch(requestEpoch);
-    }
+      if (res.status === 401 && !this.opts.proxyUrl) {
+        res = await doFetch(true);
+        this.assertAuthEpoch(requestEpoch);
+      }
 
-    if (!res.ok) {
-      const errData = await res.json().catch(() => ({}));
-      this.assertAuthEpoch(requestEpoch);
-      throw new Error(
-        (errData as { error?: string }).error ||
-          `Failed to submit answer (${res.status})`
+      if (!res.ok) {
+        const errData = await res.json().catch(() => ({}));
+        this.assertAuthEpoch(requestEpoch);
+        throw new Error(
+          (errData as { error?: string }).error ||
+            `Failed to submit answer (${res.status})`
+        );
+      }
+
+      const contentType = res.headers.get("content-type") || "";
+      if (!contentType.includes("text/event-stream") || !res.body) {
+        return;
+      }
+
+      await consumeSseResponse(
+        res,
+        onEvent,
+        () => this.assertAuthEpoch(requestEpoch),
+        combined.signal
       );
+    } finally {
+      combined.cleanup();
     }
-
-    const contentType = res.headers.get("content-type") || "";
-    if (!contentType.includes("text/event-stream") || !res.body) {
-      return;
-    }
-
-    await consumeSseResponse(res, onEvent, () =>
-      this.assertAuthEpoch(requestEpoch)
-    );
   }
 
   async listSessionFeedback(
@@ -1575,6 +1708,8 @@ export class OrrenRestClient {
     signal?: AbortSignal
   ): Promise<void> {
     const requestEpoch = this.authEpoch;
+    this.assertAuthEpoch(requestEpoch);
+    const combined = combineAbortSignals(this.authAbortController.signal, signal);
     const path = `/sessions/${encodeURIComponent(sessionId)}/feedback`;
     const doFetch = (forceRefresh: boolean) =>
       this.fetchWithAuthSnapshot(
@@ -1585,7 +1720,7 @@ export class OrrenRestClient {
             ...payload,
             stream: true,
           }),
-          signal,
+          signal: combined.signal,
         },
         {
           "Content-Type": "application/json",
@@ -1595,27 +1730,34 @@ export class OrrenRestClient {
         requestEpoch
       );
 
-    let res = await doFetch(false);
-    this.assertAuthEpoch(requestEpoch);
-    if (res.status === 401 && !this.opts.proxyUrl) {
-      res = await doFetch(true);
+    try {
+      let res = await doFetch(false);
       this.assertAuthEpoch(requestEpoch);
-    }
-    if (!res.ok) {
-      const errData = await res.json().catch(() => ({}));
-      this.assertAuthEpoch(requestEpoch);
-      throw new Error(
-        (errData as { error?: string }).error ||
-          `Failed to submit feedback (${res.status})`
+      if (res.status === 401 && !this.opts.proxyUrl) {
+        res = await doFetch(true);
+        this.assertAuthEpoch(requestEpoch);
+      }
+      if (!res.ok) {
+        const errData = await res.json().catch(() => ({}));
+        this.assertAuthEpoch(requestEpoch);
+        throw new Error(
+          (errData as { error?: string }).error ||
+            `Failed to submit feedback (${res.status})`
+        );
+      }
+      const contentType = res.headers.get("content-type") || "";
+      if (!contentType.includes("text/event-stream") || !res.body) {
+        return;
+      }
+      await consumeSseResponse(
+        res,
+        onEvent,
+        () => this.assertAuthEpoch(requestEpoch),
+        combined.signal
       );
+    } finally {
+      combined.cleanup();
     }
-    const contentType = res.headers.get("content-type") || "";
-    if (!contentType.includes("text/event-stream") || !res.body) {
-      return;
-    }
-    await consumeSseResponse(res, onEvent, () =>
-      this.assertAuthEpoch(requestEpoch)
-    );
   }
 
   async deleteSessionFeedback(
@@ -2339,67 +2481,87 @@ export class OrrenRestClient {
     onParsed: (parsed: Record<string, unknown>) => void,
     signal?: AbortSignal
   ): Promise<void> {
-    if (signal?.aborted) return;
+    if (signal?.aborted || this.authInvalidated) return;
     const requestEpoch = this.authEpoch;
+    const combined = combineAbortSignals(this.authAbortController.signal, signal);
     const doFetch = (forceRefresh: boolean) =>
       this.fetchWithAuthSnapshot(
         path,
-        { method: "GET", signal },
+        { method: "GET", signal: combined.signal },
         { Accept: "text/event-stream" },
         forceRefresh,
         requestEpoch
       );
-    let res: Response;
     try {
-      res = await doFetch(false);
-      if (res.status === 401 && !this.opts.proxyUrl && !signal?.aborted) {
-        res = await doFetch(true);
-      }
-    } catch (err) {
-      if (signal?.aborted || (err instanceof Error && err.name === "AbortError")) {
-        return;
-      }
-      throw err;
-    }
-    if (!res.ok || !res.body) return;
-    const reader = res.body.getReader();
-    const decoder = new TextDecoder();
-    const bufferRef = { value: "" };
-    const guardedOnParsed = (parsed: Record<string, unknown>) => {
-      this.assertAuthEpoch(requestEpoch);
-      onParsed(parsed);
-    };
-    try {
-      while (true) {
-        this.assertAuthEpoch(requestEpoch);
-        const { done, value } = await reader.read();
-        this.assertAuthEpoch(requestEpoch);
-        if (done) break;
-        parseSseJsonChunk(
-          decoder.decode(value, { stream: true }),
-          bufferRef,
-          guardedOnParsed
-        );
-      }
-      this.assertAuthEpoch(requestEpoch);
-      const trailingDecoded = decoder.decode();
-      if (trailingDecoded) {
-        parseSseJsonChunk(trailingDecoded, bufferRef, guardedOnParsed);
-      }
-      this.assertAuthEpoch(requestEpoch);
-      flushSseJsonBuffer(bufferRef, guardedOnParsed);
-    } catch (err) {
-      void reader.cancel().catch(() => {});
-      if (signal?.aborted || (err instanceof Error && err.name === "AbortError")) {
-        return;
-      }
-      throw err;
-    } finally {
+      let res: Response;
       try {
-        reader.releaseLock();
-      } catch {
-        // ignore
+        res = await doFetch(false);
+        if (res.status === 401 && !this.opts.proxyUrl && !combined.signal.aborted) {
+          res = await doFetch(true);
+        }
+      } catch (err) {
+        if (
+          combined.signal.aborted ||
+          (err instanceof Error && err.name === "AbortError")
+        ) {
+          return;
+        }
+        throw err;
       }
+      if (!res.ok || !res.body) return;
+      const reader = res.body.getReader();
+      const decoder = new TextDecoder();
+      const bufferRef = { value: "" };
+      const guardedOnParsed = (parsed: Record<string, unknown>) => {
+        this.assertAuthEpoch(requestEpoch);
+        onParsed(parsed);
+      };
+      const onAbort = () => {
+        void reader.cancel().catch(() => {});
+      };
+      if (combined.signal.aborted) {
+        onAbort();
+      } else {
+        combined.signal.addEventListener("abort", onAbort, { once: true });
+      }
+      try {
+        while (true) {
+          this.assertAuthEpoch(requestEpoch);
+          const { done, value } = await reader.read();
+          this.assertAuthEpoch(requestEpoch);
+          if (done) break;
+          parseSseJsonChunk(
+            decoder.decode(value, { stream: true }),
+            bufferRef,
+            guardedOnParsed
+          );
+        }
+        this.assertAuthEpoch(requestEpoch);
+        const trailingDecoded = decoder.decode();
+        if (trailingDecoded) {
+          parseSseJsonChunk(trailingDecoded, bufferRef, guardedOnParsed);
+        }
+        this.assertAuthEpoch(requestEpoch);
+        flushSseJsonBuffer(bufferRef, guardedOnParsed);
+      } catch (err) {
+        void reader.cancel().catch(() => {});
+        if (
+          combined.signal.aborted ||
+          (err instanceof Error && err.name === "AbortError")
+        ) {
+          return;
+        }
+        throw err;
+      } finally {
+        combined.signal.removeEventListener("abort", onAbort);
+        try {
+          reader.releaseLock();
+        } catch {
+          // ignore
+        }
+      }
+    } finally {
+      combined.cleanup();
     }
   }
 

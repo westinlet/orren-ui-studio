@@ -1,6 +1,6 @@
 "use client";
 
-import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
+import React, { Fragment, createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { deriveAuthIdentityKey } from "@westinlet/orren-core";
 import type { CreateSessionOverrides } from "../client/orren-client";
 import { OrrenLimitBanner } from "../components/primitives/orren-limit-banner";
@@ -462,22 +462,24 @@ export function OrrenProvider(props: OrrenProviderProps) {
         style={env.cssVars}
       >
         <OrrenImageGalleryProvider value={memFiles.gallery}>
-          {env.hardLockoutInfo ? (
-            props.renderLimitState ? (
-              props.renderLimitState(env.hardLockoutInfo)
+          <Fragment key={authIdentityKey}>
+            {env.hardLockoutInfo ? (
+              props.renderLimitState ? (
+                props.renderLimitState(env.hardLockoutInfo)
+              ) : (
+                <OrrenLimitBanner
+                  status={env.endUserStatus}
+                  limitError={env.hardLockoutInfo}
+                  limitUi={env.config.limitUi}
+                  fullLockout={true}
+                  onCtaClick={props.onLimitCtaClick}
+                />
+              )
             ) : (
-              <OrrenLimitBanner
-                status={env.endUserStatus}
-                limitError={env.hardLockoutInfo}
-                limitUi={env.config.limitUi}
-                fullLockout={true}
-                onCtaClick={props.onLimitCtaClick}
-              />
-            )
-          ) : (
-            props.children
-          )}
-          <OrrenImageGallery />
+              props.children
+            )}
+          </Fragment>
+          <OrrenImageGallery key={authIdentityKey} />
         </OrrenImageGalleryProvider>
       </div>
     </OrrenContext.Provider>

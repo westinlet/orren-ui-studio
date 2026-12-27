@@ -1,0 +1,835 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import path from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
+
+const rootDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+const webDistEsm = path.join(rootDir, "ui-studio", "dist", "index.mjs");
+
+function makeJwt(payload) {
+  const b64 = (obj) =>
+    Buffer.from(JSON.stringify(obj))
+      .toString("base64")
+      .replace(/\+/g, "-")
+      .replace(/\//g, "_")
+      .replace(/=+$/, "");
+  return `${b64({ alg: "HS256", typ: "JWT" })}.${b64(payload)}.sig`;
+}
+
+async function loadBundledTs(relParts, plugins, extra = {}) {
+  const { build } = await import("esbuild");
+  const built = await build({
+    entryPoints: [path.join(rootDir, ...relParts)],
+    bundle: true,
+    write: false,
+    format: "esm",
+    platform: "node",
+    plugins,
+    ...extra,
+  });
+  return import(
+    `data:text/javascript;base64,${Buffer.from(built.outputFiles[0].text).toString("base64")}`
+  );
+}
+
+function normalizeChildren(raw) {
+  if (raw == null || typeof raw === "boolean") return [];
+  if (Array.isArray(raw)) return raw.flatMap(normalizeChildren);
+  if (typeof raw === "object" && raw.$$el) return [raw];
+  return [];
+}
+
+function unmountFiber(fiber) {
+  if (!fiber) return;
+  for (const child of fiber.children) unmountFiber(child);
+  for (const eff of fiber.store.effects) {
+    if (eff && typeof eff.cleanup === "function") {
+      eff.cleanup();
+      eff.cleanup = undefined;
+    }
+  }
+}
+
+function flushEffects(fiber) {
+  if (!fiber) return;
+  for (const child of fiber.children) flushEffects(child);
+  for (const eff of fiber.store.effects) {
+    if (eff && eff.pending) {
+      eff.pending = false;
+      if (typeof eff.cleanup === "function") eff.cleanup();
+      eff.cleanup = eff.fn();
+    }
+  }
+}
+
+function createAbortAwareFetch(captured) {
+  return (url, init = {}) =>
+    new Promise((resolve, reject) => {
+      const entry = { url: String(url), signal: init.signal, abortEvents: 0 };
+      captured.push(entry);
+      if (init.signal) {
+        const triggerAbort = () => {
+          entry.abortEvents += 1;
+          const err = new Error("Aborted");
+          err.name = "AbortError";
+          reject(err);
+        };
+        if (init.signal.aborted) {
+          triggerAbort();
+          return;
+        }
+        init.signal.addEventListener("abort", triggerAbort, { once: true });
+      }
+      if (String(url).startsWith("file://")) {
+        resolve(new Response(new Blob(["abc"]), { status: 200 }));
+      } else if (String(url).endsWith("/files/upload-url")) {
+        resolve(
+          new Response(
+            JSON.stringify({
+              uploadUrl: "https://storage.example/put",
+              uploadToken: "ut_1",
+            }),
+            { status: 200, headers: { "content-type": "application/json" } }
+          )
+        );
+      }
+    });
+}
+
+/**
+ * Minimal React-compatible key-reconciling tree runtime.
+ * Supports Fragment, Context.Provider, function components, useState, useRef,
+ * useMemo, useCallback, useEffect (mount + dependency + unmount cleanups),
+ * and React's exact (type, key) reconciliation semantics.
+ */
+function createReconcilingReactRuntime() {
+  const FRAGMENT = Symbol.for("test.react.fragment");
+  let activeFiber = null;
+  const contextValues = new Map();
+
+  const hooks = {
+    useState(init) {
+      const f = activeFiber;
+      const idx = f.sIdx++;
+      if (!(idx in f.store.states)) {
+        f.store.states[idx] = typeof init === "function" ? init() : init;
+      }
+      const setState = (next) => {
+        f.store.states[idx] =
+          typeof next === "function" ? next(f.store.states[idx]) : next;
+      };
+      return [f.store.states[idx], setState];
+    },
+    useRef(init) {
+      const f = activeFiber;
+      const idx = f.rIdx++;
+      if (!(idx in f.store.refs)) f.store.refs[idx] = { current: init };
+      return f.store.refs[idx];
+    },
+    useMemo(fn, deps) {
+      const f = activeFiber;
+      const idx = f.mIdx++;
+      const prev = f.store.memos[idx];
+      const same =
+        prev &&
+        deps &&
+        prev.deps &&
+        deps.length === prev.deps.length &&
+        deps.every((d, i) => Object.is(d, prev.deps[i]));
+      if (same) return prev.val;
+      const val = fn();
+      f.store.memos[idx] = { val, deps };
+      return val;
+    },
+    useCallback(fn, deps) {
+      return hooks.useMemo(() => fn, deps);
+    },
+    useEffect(fn, deps) {
+      const f = activeFiber;
+      const idx = f.eIdx++;
+      const prev = f.store.effects[idx];
+      const same =
+        prev &&
+        deps &&
+        prev.deps &&
+        deps.length === prev.deps.length &&
+        deps.every((d, i) => Object.is(d, prev.deps[i]));
+      if (!same) {
+        f.store.effects[idx] = {
+          fn,
+          deps,
+          cleanup: prev?.cleanup,
+          pending: true,
+        };
+      }
+    },
+    useContext(ctx) {
+      return contextValues.has(ctx) ? contextValues.get(ctx) : ctx._default;
+    },
+    createContext(defaultValue) {
+      const ctx = { _default: defaultValue, Provider: null };
+      ctx.Provider = { _isProvider: true, _ctx: ctx };
+      return ctx;
+    },
+    jsx(type, props, key) {
+      return { $$el: true, type, props: props ?? {}, key: key ?? null };
+    },
+    jsxs(type, props, key) {
+      return { $$el: true, type, props: props ?? {}, key: key ?? null };
+    },
+    Fragment: FRAGMENT,
+  };
+
+  function reconcileChildren(prevChildren, nextElements) {
+    const nextFibers = [];
+    const maxLen = Math.max(prevChildren.length, nextElements.length);
+    for (let i = 0; i < maxLen; i += 1) {
+      const prev = prevChildren[i] ?? null;
+      const nextEl = nextElements[i] ?? null;
+      if (!nextEl) {
+        unmountFiber(prev);
+        continue;
+      }
+      const sameIdentity =
+        prev && prev.type === nextEl.type && Object.is(prev.key, nextEl.key);
+      if (!sameIdentity && prev) unmountFiber(prev);
+      const fiber = sameIdentity
+        ? prev
+        : {
+            type: nextEl.type,
+            key: nextEl.key,
+            store: { states: [], refs: [], memos: [], effects: [] },
+            children: [],
+            lastElement: null,
+          };
+      fiber.lastElement = nextEl;
+      renderFiber(fiber, nextEl);
+      nextFibers.push(fiber);
+    }
+    return nextFibers;
+  }
+
+  function renderFiber(fiber, element) {
+    const { type, props } = element;
+    if (type === FRAGMENT || typeof type === "string") {
+      fiber.children = reconcileChildren(
+        fiber.children,
+        normalizeChildren(props.children)
+      );
+      return;
+    }
+    if (type && typeof type === "object" && type._isProvider) {
+      const hadPrev = contextValues.has(type._ctx);
+      const prevVal = contextValues.get(type._ctx);
+      contextValues.set(type._ctx, props.value);
+      try {
+        fiber.children = reconcileChildren(
+          fiber.children,
+          normalizeChildren(props.children)
+        );
+      } finally {
+        if (hadPrev) contextValues.set(type._ctx, prevVal);
+        else contextValues.delete(type._ctx);
+      }
+      return;
+    }
+    if (typeof type === "function") {
+      const prevActive = activeFiber;
+      activeFiber = fiber;
+      fiber.sIdx = 0;
+      fiber.rIdx = 0;
+      fiber.mIdx = 0;
+      fiber.eIdx = 0;
+      let rendered;
+      try {
+        rendered = type(props);
+      } finally {
+        activeFiber = prevActive;
+      }
+      fiber.children = reconcileChildren(
+        fiber.children,
+        normalizeChildren(rendered)
+      );
+    }
+  }
+
+  let rootFiber = null;
+  return {
+    hooks,
+    Fragment: FRAGMENT,
+    render(element) {
+      const [nextRoot] = reconcileChildren(
+        rootFiber ? [rootFiber] : [],
+        [element]
+      );
+      rootFiber = nextRoot ?? null;
+      flushEffects(rootFiber);
+      return rootFiber;
+    },
+    unmount() {
+      unmountFiber(rootFiber);
+      rootFiber = null;
+    },
+  };
+}
+
+function makeReconcilerStubPlugin(globalKey, extraVirtual = {}) {
+  return {
+    name: `reconciler-stub-${globalKey}`,
+    setup(b) {
+      b.onResolve({ filter: /^react(\/jsx-runtime)?$/ }, (a) => ({
+        path: a.path,
+        namespace: "react-reconciler",
+      }));
+      b.onLoad({ filter: /.*/, namespace: "react-reconciler" }, () => ({
+        contents: `
+          const h = globalThis.${globalKey};
+          export const useState = (...a) => h.useState(...a);
+          export const useRef = (...a) => h.useRef(...a);
+          export const useMemo = (...a) => h.useMemo(...a);
+          export const useCallback = (...a) => h.useCallback(...a);
+          export const useEffect = (...a) => h.useEffect(...a);
+          export const useContext = (...a) => h.useContext(...a);
+          export const createContext = (...a) => h.createContext(...a);
+          export const jsx = (...a) => h.jsx(...a);
+          export const jsxs = (...a) => h.jsxs(...a);
+          export const Fragment = h.Fragment;
+          export default { useState, useRef, useMemo, useCallback, useEffect, useContext, createContext, Fragment };
+        `,
+        loader: "js",
+      }));
+      for (const [pattern, contents] of Object.entries(extraVirtual)) {
+        const ns = `virt-${Math.random().toString(36).slice(2, 8)}`;
+        b.onResolve({ filter: new RegExp(pattern) }, (a) => ({
+          path: a.path,
+          namespace: ns,
+        }));
+        b.onLoad({ filter: /.*/, namespace: ns }, () => ({
+          contents,
+          loader: "js",
+        }));
+      }
+    },
+  };
+}
+
+function findFiberByType(fiber, predicate) {
+  if (!fiber) return null;
+  if (predicate(fiber)) return fiber;
+  for (const child of fiber.children) {
+    const match = findFiberByType(child, predicate);
+    if (match) return match;
+  }
+  return null;
+}
+
+async function loadRnClientMod() {
+  return loadBundledTs(
+    ["ui-studio-react-native", "src", "client", "orren-native-client.ts"],
+    [
+      {
+        name: "rn-attest-stub",
+        setup(b) {
+          b.onResolve({ filter: /native-attestation/ }, (a) => ({
+            path: a.path,
+            namespace: "rn-attest-stub",
+          }));
+          b.onLoad({ filter: /.*/, namespace: "rn-attest-stub" }, () => ({
+            contents: `export const createNativeAttestationProvider = () => ({ platform: "ios", ensureDeviceKey: async () => ({ keyId: "k", jkt: "j" }), attest: async () => ({}), signChallenge: async () => "sig", createPoPHeader: async () => "pop" });`,
+            loader: "js",
+          }));
+        },
+      },
+    ]
+  );
+}
+
+test("Web OrrenProvider remounts stateful subtree on authIdentityKey change and preserves mount on routine JWT refresh", async () => {
+  const rt = createReconcilingReactRuntime();
+  globalThis.__webStructIsoHooks = rt.hooks;
+  const galleryMounts = [];
+  globalThis.__webStructGallery = (props) => {
+    rt.hooks.useEffect(() => {
+      galleryMounts.push("mount");
+      return () => galleryMounts.push("unmount");
+    }, []);
+    return props ? null : null;
+  };
+
+  const { OrrenProvider } = await loadBundledTs(
+    ["ui-studio", "src", "context", "orren-provider.tsx"],
+    [
+      makeReconcilerStubPlugin("__webStructIsoHooks", {
+        "^clsx$": "export const clsx = (...a) => a.filter(Boolean).join(' '); export default clsx;",
+        "^tailwind-merge$": "export const twMerge = (s) => s;",
+        "orren-limit-banner$": "export const OrrenLimitBanner = () => null;",
+        "orren-image-gallery$":
+          "export const OrrenImageGalleryProvider = ({ children }) => children; export const OrrenImageGallery = (p) => globalThis.__webStructGallery(p);",
+        "use-core-provider-state$":
+          "export const useCoreProviderState = () => ({ activeSessionId: null, activeSessionDoc: null, steps: [], pendingQuestions: [], setError: () => {} });",
+        "use-embed-config$":
+          "export const mergeOrrenConfig = (c) => c; export const useEmbedConfig = () => ({ agents: [], selectedAgent: null, config: { identity: {}, behavior: {}, theme: { mode: 'light' }, limitUi: {} }, cssVars: {}, hardLockoutInfo: null, endUserStatus: null, trustedOAuthOrigins: [] });",
+        "use-artifacts-state$":
+          "export const buildArtifactCommentsPrompt = () => ''; export const useArtifactsState = () => ({ activeArtifactId: null, activeArtifactIdRef: { current: null }, setActiveArtifactId: () => {}, openArtifact: () => {}, closeArtifact: () => {} });",
+        "use-databases-state$":
+          "export const useDatabasesState = () => ({ activeDatabaseId: null, activeTableId: null, activeDatabaseIdRef: { current: null }, activeTableIdRef: { current: null }, setActiveDatabaseId: () => {}, setActiveTableId: () => {}, openDatabase: () => {}, closeDatabase: () => {} });",
+        "use-preview-simulation$":
+          "export const usePreviewSimulation = () => ({ runPreviewSimulation: () => {} });",
+        "use-session-stream$":
+          "export const useSessionStream = () => ({ attachToRunStream: async () => {}, handleStreamEvent: () => {}, sendMessage: async () => {} });",
+        "use-sessions-lifecycle$":
+          "export const useSessionsLifecycle = () => ({ sessions: [], archivedSessions: [], createNewSession: async () => null, loadSessionSteps: async () => {}, refreshSessions: async () => {}, selectSession: async () => {}, refreshActiveSession: async () => {} });",
+        "use-message-queue$":
+          "export const useMessageQueue = () => ({ enqueueMessage: async () => {}, updatePreviewQueue: (s) => s, midRunDefaultOverride: null });",
+        "use-approvals-and-questions$":
+          "export const useApprovalsAndQuestions = () => ({});",
+        "use-memory-and-files$":
+          "export const useMemoryAndFiles = () => ({ refreshSessionFilesFor: async () => {}, gallery: {} });",
+        "use-persistent-workspace$":
+          "export const usePersistentWorkspace = () => ({ effectivePersistentPayload: { started: [], available: [] } });",
+        "build-provider-value$":
+          "export const buildProviderContextValue = ({ authIdentityKey }) => ({ authIdentityKey });",
+      }),
+    ],
+    { jsx: "automatic" }
+  );
+
+  try {
+    let mountCount = 0;
+    let cleanupCount = 0;
+    let latestDraft = "";
+    let setLatestDraft = () => {};
+
+    function StatefulDraftChild() {
+      const [draft, setDraft] = rt.hooks.useState("");
+      latestDraft = draft;
+      setLatestDraft = setDraft;
+      rt.hooks.useEffect(() => {
+        mountCount += 1;
+        return () => {
+          cleanupCount += 1;
+        };
+      }, []);
+      return null;
+    }
+
+    const tokenUserA1 = makeJwt({ sub: "user_a", orgId: "org_1", exp: 1900000100 });
+    const tokenUserA2 = makeJwt({ sub: "user_a", orgId: "org_1", exp: 1900009999 });
+    const tokenUserB = makeJwt({ sub: "user_b", orgId: "org_1", exp: 1900009999 });
+
+    const renderWithToken = (authToken) =>
+      rt.render(
+        rt.hooks.jsx(OrrenProvider, {
+          gatewayUrl: "https://gw.example",
+          authToken,
+          children: rt.hooks.jsx(StatefulDraftChild, {}),
+        })
+      );
+
+    // 1. Initial mount for user_a
+    const rootA1 = renderWithToken(tokenUserA1);
+    const fragA1 = findFiberByType(rootA1, (f) => f.type === rt.Fragment);
+    assert.ok(fragA1 && typeof fragA1.key === "string" && fragA1.key.length > 0);
+    assert.equal(mountCount, 1);
+    assert.equal(cleanupCount, 0);
+    assert.equal(latestDraft, "");
+
+    // Mutate local state inside child
+    setLatestDraft("unsaved secret draft for user A");
+    renderWithToken(tokenUserA1);
+    assert.equal(latestDraft, "unsaved secret draft for user A");
+    assert.equal(mountCount, 1);
+    assert.equal(cleanupCount, 0);
+
+    // 2. Routine JWT refresh (same user_a / org_1 -> identical authIdentityKey): must NOT remount
+    const rootA2 = renderWithToken(tokenUserA2);
+    const fragA2 = findFiberByType(rootA2, (f) => f.type === rt.Fragment);
+    assert.equal(fragA2.key, fragA1.key, "Routine JWT refresh must keep authIdentityKey stable");
+    assert.equal(mountCount, 1, "Routine JWT refresh must not remount stateful child");
+    assert.equal(cleanupCount, 0, "Routine JWT refresh must not fire cleanup");
+    assert.equal(latestDraft, "unsaved secret draft for user A");
+
+    // 3. Switch identity to user_b -> authIdentityKey changes -> subtree & gallery remount cleanly
+    const rootB = renderWithToken(tokenUserB);
+    const fragB = findFiberByType(rootB, (f) => f.type === rt.Fragment);
+    assert.notEqual(fragB.key, fragA1.key, "Switching user must change authIdentityKey");
+    assert.equal(cleanupCount, 1, "Switching authIdentityKey must run child cleanup effect");
+    assert.equal(mountCount, 2, "Switching authIdentityKey must remount child fresh");
+    assert.equal(latestDraft, "", "Remounted child must start with clean initial state");
+    assert.deepEqual(
+      galleryMounts,
+      ["mount", "unmount", "mount"],
+      "OrrenImageGallery must also unmount and remount when authIdentityKey changes"
+    );
+  } finally {
+    rt.unmount();
+    delete globalThis.__webStructIsoHooks;
+    delete globalThis.__webStructGallery;
+  }
+});
+
+test("RN OrrenProvider remounts stateful subtree on authIdentityKey change and preserves mount on routine JWT refresh", async () => {
+  const rt = createReconcilingReactRuntime();
+  globalThis.__rnStructIsoHooks = rt.hooks;
+
+  const { OrrenProvider } = await loadBundledTs(
+    ["ui-studio-react-native", "src", "context", "orren-provider.tsx"],
+    [
+      makeReconcilerStubPlugin("__rnStructIsoHooks", {
+        "^react-native$":
+          "export const Linking = { openURL: async () => {} }; export const useColorScheme = () => 'light'; export const View = () => null; export const Text = () => null; export const Pressable = () => null;",
+        "orren-limit-banner$": "export const OrrenLimitBanner = () => null;",
+        "use-native-config-and-limits$":
+          "export const useNativeConfigAndLimits = () => ({ client: { isAuthInvalidated: () => false }, config: { layout: {}, identity: {}, behavior: {}, theme: {}, limitUi: {} }, theme: {}, adapters: {}, trustedOAuthOrigins: [], isLoadingConfig: false, endUserStatus: null, limitError: null, hardLockoutInfo: null, refreshEndUserStatus: async () => null, reportError: () => {} });",
+        "use-native-sessions$":
+          "export const useNativeSessions = () => ({ sessions: [], persistentAgents: [], setSessions: () => {}, loadSessionDetail: async () => {}, refreshSessions: async () => {} });",
+        "use-native-stream$":
+          "export const useNativeStream = () => ({ sendMessage: async () => {}, attachToRunStream: async () => {}, streamResumedTurn: async () => {}, resolveClientContext: async () => ({}) });",
+        "use-native-queue$": "export const useNativeQueue = () => ({});",
+        "use-native-interactions$":
+          "export const useNativeInteractions = () => ({});",
+      }),
+    ],
+    { jsx: "automatic" }
+  );
+
+  try {
+    let mountCount = 0;
+    let cleanupCount = 0;
+    let latestDraft = "";
+    let setLatestDraft = () => {};
+
+    function NativeDraftChild() {
+      const [draft, setDraft] = rt.hooks.useState("");
+      latestDraft = draft;
+      setLatestDraft = setDraft;
+      rt.hooks.useEffect(() => {
+        mountCount += 1;
+        return () => {
+          cleanupCount += 1;
+        };
+      }, []);
+      return null;
+    }
+
+    const tokenUserA1 = makeJwt({ sub: "rn_user_a", orgId: "org_1", exp: 1900000100 });
+    const tokenUserA2 = makeJwt({ sub: "rn_user_a", orgId: "org_1", exp: 1900009999 });
+    const tokenUserB = makeJwt({ sub: "rn_user_b", orgId: "org_1", exp: 1900009999 });
+
+    const renderWithToken = (authToken) =>
+      rt.render(
+        rt.hooks.jsx(OrrenProvider, {
+          gatewayUrl: "https://gw.example",
+          authToken,
+          children: rt.hooks.jsx(NativeDraftChild, {}),
+        })
+      );
+
+    // 1. Initial mount
+    const rootA1 = renderWithToken(tokenUserA1);
+    const fragA1 = findFiberByType(rootA1, (f) => f.type === rt.Fragment);
+    assert.ok(fragA1 && typeof fragA1.key === "string" && fragA1.key.length > 0);
+    assert.equal(mountCount, 1);
+    assert.equal(cleanupCount, 0);
+
+    setLatestDraft("native user A draft");
+    renderWithToken(tokenUserA1);
+    assert.equal(latestDraft, "native user A draft");
+
+    // 2. Routine JWT refresh -> preserves mount & state
+    const rootA2 = renderWithToken(tokenUserA2);
+    const fragA2 = findFiberByType(rootA2, (f) => f.type === rt.Fragment);
+    assert.equal(fragA2.key, fragA1.key);
+    assert.equal(mountCount, 1);
+    assert.equal(cleanupCount, 0);
+    assert.equal(latestDraft, "native user A draft");
+
+    // 3. Identity switch -> unmounts & remounts cleanly
+    const rootB = renderWithToken(tokenUserB);
+    const fragB = findFiberByType(rootB, (f) => f.type === rt.Fragment);
+    assert.notEqual(fragB.key, fragA1.key);
+    assert.equal(cleanupCount, 1);
+    assert.equal(mountCount, 2);
+    assert.equal(latestDraft, "");
+  } finally {
+    rt.unmount();
+    delete globalThis.__rnStructIsoHooks;
+  }
+});
+
+test("Web OrrenRestClient.invalidateAuth immediately aborts in-flight fetch AbortSignals with and without caller signal", async () => {
+  const { OrrenRestClient } = await import(pathToFileURL(webDistEsm).href);
+  const origFetch = globalThis.fetch;
+
+  try {
+    // 1. No caller signal (requestJson)
+    const cap1 = [];
+    globalThis.fetch = createAbortAwareFetch(cap1);
+    const client1 = new OrrenRestClient({
+      gatewayUrl: "https://gw.example",
+      authToken: "tok_a",
+    });
+    const req1 = client1.listAgents();
+    await new Promise((r) => setTimeout(r, 0));
+    assert.equal(cap1.length, 1);
+    assert.ok(cap1[0].signal instanceof AbortSignal);
+    assert.equal(cap1[0].signal.aborted, false);
+    client1.invalidateAuth();
+    assert.equal(cap1[0].signal.aborted, true, "invalidateAuth must immediately abort fetch signal");
+    assert.equal(cap1[0].abortEvents, 1);
+    await assert.rejects(req1, { name: "AbortError" });
+
+    // 2. With caller AbortController signal (sendMessageStream)
+    const cap2 = [];
+    globalThis.fetch = createAbortAwareFetch(cap2);
+    const client2 = new OrrenRestClient({
+      gatewayUrl: "https://gw.example",
+      authToken: "tok_a",
+    });
+    const callerController = new AbortController();
+    const req2 = client2.sendMessageStream(
+      "sess_1",
+      { content: "hello" },
+      () => {},
+      callerController.signal
+    );
+    await new Promise((r) => setTimeout(r, 0));
+    assert.equal(cap2.length, 1);
+    assert.ok(cap2[0].signal instanceof AbortSignal);
+    assert.equal(cap2[0].signal.aborted, false);
+    client2.invalidateAuth();
+    assert.equal(
+      cap2[0].signal.aborted,
+      true,
+      "invalidateAuth must abort combined signal even when caller provided its own signal"
+    );
+    assert.equal(cap2[0].abortEvents, 1);
+    assert.equal(
+      callerController.signal.aborted,
+      false,
+      "invalidateAuth must not mutate caller AbortController"
+    );
+    await assert.rejects(req2, { name: "AbortError" });
+
+    // 3. Caller abort still works independently without invalidating auth
+    const cap3 = [];
+    globalThis.fetch = createAbortAwareFetch(cap3);
+    const client3 = new OrrenRestClient({
+      gatewayUrl: "https://gw.example",
+      authToken: "tok_a",
+    });
+    const callerOnly = new AbortController();
+    const req3 = client3.sendMessageStream(
+      "sess_1",
+      { content: "hello" },
+      () => {},
+      callerOnly.signal
+    );
+    await new Promise((r) => setTimeout(r, 0));
+    callerOnly.abort();
+    assert.equal(cap3[0].signal.aborted, true);
+    assert.equal(client3.isAuthInvalidated(), false);
+    await assert.rejects(req3, { name: "AbortError" });
+
+    // 4. Direct storage upload fetch also aborts immediately on invalidateAuth
+    const cap4 = [];
+    globalThis.fetch = createAbortAwareFetch(cap4);
+    const client4 = new OrrenRestClient({
+      gatewayUrl: "https://gw.example",
+      authToken: "tok_a",
+    });
+    const upReq = client4.uploadFile(
+      "sess_1",
+      new File(["payload"], "doc.txt", { type: "text/plain" })
+    );
+    await new Promise((r) => setTimeout(r, 10));
+    assert.equal(cap4.length, 2);
+    assert.equal(cap4[1].url, "https://storage.example/put");
+    assert.equal(cap4[1].signal.aborted, false);
+    client4.invalidateAuth();
+    assert.equal(cap4[1].signal.aborted, true);
+    assert.equal(cap4[1].abortEvents, 1);
+    await assert.rejects(upReq, { name: "AbortError" });
+  } finally {
+    globalThis.fetch = origFetch;
+  }
+});
+
+test("RN OrrenNativeClient.invalidateAuth immediately aborts in-flight fetch AbortSignals", async () => {
+  const { OrrenNativeClient } = await loadRnClientMod();
+  const origFetch = globalThis.fetch;
+  const origXhr = globalThis.XMLHttpRequest;
+
+  try {
+    // 1. RN requestJson fetch aborts immediately on invalidateAuth
+    const cap1 = [];
+    globalThis.fetch = createAbortAwareFetch(cap1);
+    const rn1 = new OrrenNativeClient({
+      gatewayUrl: "https://gw.example",
+      authToken: "rn_tok_a",
+    });
+    const req1 = rn1.listAgents();
+    await new Promise((r) => setTimeout(r, 0));
+    assert.equal(cap1.length, 1);
+    assert.ok(cap1[0].signal instanceof AbortSignal);
+    assert.equal(cap1[0].signal.aborted, false);
+    rn1.invalidateAuth();
+    assert.equal(cap1[0].signal.aborted, true);
+    assert.equal(cap1[0].abortEvents, 1);
+    await assert.rejects(req1, { name: "AbortError" });
+
+    // 2. RN fetchRemoteEmbedConfig & uploadFile aborts immediately on invalidateAuth
+    const capCfg = [];
+    globalThis.fetch = createAbortAwareFetch(capCfg);
+    const rnCfg = new OrrenNativeClient({
+      gatewayUrl: "https://gw.example",
+      embedId: "emb_1",
+    });
+    const cfgReq = rnCfg.fetchRemoteEmbedConfig(true);
+    await new Promise((r) => setTimeout(r, 0));
+    assert.equal(capCfg[0].signal.aborted, false);
+    rnCfg.invalidateAuth();
+    assert.equal(capCfg[0].signal.aborted, true);
+    await assert.rejects(cfgReq, { name: "AbortError" });
+
+    const capUp = [];
+    globalThis.fetch = createAbortAwareFetch(capUp);
+    const rnUp = new OrrenNativeClient({
+      gatewayUrl: "https://gw.example",
+      authToken: "rn_tok_a",
+    });
+    const upReq = rnUp.uploadFile("s1", {
+      uri: "file:///photo.png",
+      name: "photo.png",
+      type: "image/png",
+      size: 3,
+    });
+    await new Promise((r) => setTimeout(r, 10));
+    const putEntry = capUp.find((c) => c.url === "https://storage.example/put");
+    assert.ok(putEntry, "Expected storage PUT fetch");
+    assert.equal(putEntry.signal.aborted, false);
+    rnUp.invalidateAuth();
+    assert.equal(putEntry.signal.aborted, true);
+    await assert.rejects(upReq, { name: "AbortError" });
+
+    // 3. RN streamSse (fetch fallback with caller signal) aborts immediately on invalidateAuth
+    delete globalThis.XMLHttpRequest;
+    const capStream = [];
+    globalThis.fetch = createAbortAwareFetch(capStream);
+    const rnStream = new OrrenNativeClient({
+      gatewayUrl: "https://gw.example",
+      authToken: "rn_tok_a",
+    });
+    const callerCtrl = new AbortController();
+    const streamReq = rnStream.streamSse(
+      "POST",
+      "/sessions/s1/messages",
+      { content: "hi" },
+      () => {},
+      callerCtrl.signal
+    );
+    await new Promise((r) => setTimeout(r, 0));
+    assert.equal(capStream.length, 1);
+    assert.equal(capStream[0].signal.aborted, false);
+    rnStream.invalidateAuth();
+    assert.equal(capStream[0].signal.aborted, true);
+    assert.equal(callerCtrl.signal.aborted, false);
+    await assert.rejects(streamReq, { name: "AbortError" });
+  } finally {
+    globalThis.fetch = origFetch;
+    if (origXhr === undefined) delete globalThis.XMLHttpRequest;
+    else globalThis.XMLHttpRequest = origXhr;
+  }
+});
+
+test("RN OrrenNativeClient.invalidateAuth immediately invokes xhr.abort() on XMLHttpRequest streams", async () => {
+  const { OrrenNativeClient } = await loadRnClientMod();
+  const origXhr = globalThis.XMLHttpRequest;
+  const createdXhrs = [];
+
+  globalThis.XMLHttpRequest = class MockXhr {
+    constructor() {
+      this.status = 200;
+      this.readyState = 1;
+      this.responseText = "";
+      this.abortCount = 0;
+      createdXhrs.push(this);
+    }
+    open() {}
+    setRequestHeader() {}
+    getResponseHeader() {
+      return "text/event-stream";
+    }
+    abort() {
+      this.abortCount += 1;
+    }
+    send() {}
+  };
+
+  try {
+    // 1. XHR without caller signal
+    const rnXhr1 = new OrrenNativeClient({
+      gatewayUrl: "https://gw.example",
+      authToken: "rn_tok_a",
+    });
+    const xhrProm1 = rnXhr1.streamSse(
+      "POST",
+      "/sessions/s1/messages",
+      { content: "hi" },
+      () => {}
+    );
+    await new Promise((r) => setTimeout(r, 0));
+    assert.equal(createdXhrs.length, 1);
+    assert.equal(createdXhrs[0].abortCount, 0);
+    rnXhr1.invalidateAuth();
+    assert.equal(
+      createdXhrs[0].abortCount,
+      1,
+      "invalidateAuth must immediately invoke xhr.abort() at the transport layer"
+    );
+    await assert.rejects(xhrProm1, { name: "AbortError" });
+
+    // 2. XHR with caller signal: invalidateAuth rejects with AbortError without mutating caller
+    const rnXhr2 = new OrrenNativeClient({
+      gatewayUrl: "https://gw.example",
+      authToken: "rn_tok_a",
+    });
+    const xhrCaller1 = new AbortController();
+    const xhrProm2 = rnXhr2.streamSse(
+      "POST",
+      "/sessions/s1/messages",
+      { content: "hi" },
+      () => {},
+      xhrCaller1.signal
+    );
+    await new Promise((r) => setTimeout(r, 0));
+    assert.equal(createdXhrs.length, 2);
+    rnXhr2.invalidateAuth();
+    assert.equal(createdXhrs[1].abortCount, 1);
+    assert.equal(xhrCaller1.signal.aborted, false);
+    await assert.rejects(xhrProm2, { name: "AbortError" });
+
+    // 3. Caller abort calls xhr.abort() and resolves cleanly without invalidating auth
+    const rnXhr3 = new OrrenNativeClient({
+      gatewayUrl: "https://gw.example",
+      authToken: "rn_tok_a",
+    });
+    const xhrCaller2 = new AbortController();
+    const xhrProm3 = rnXhr3.streamSse(
+      "POST",
+      "/sessions/s1/messages",
+      { content: "hi" },
+      () => {},
+      xhrCaller2.signal
+    );
+    await new Promise((r) => setTimeout(r, 0));
+    assert.equal(createdXhrs.length, 3);
+    xhrCaller2.abort();
+    assert.equal(createdXhrs[2].abortCount, 1);
+    assert.equal(rnXhr3.isAuthInvalidated(), false);
+    await xhrProm3;
+  } finally {
+    if (origXhr === undefined) delete globalThis.XMLHttpRequest;
+    else globalThis.XMLHttpRequest = origXhr;
+  }
+});

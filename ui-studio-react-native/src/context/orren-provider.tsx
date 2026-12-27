@@ -1,4 +1,5 @@
 import React, {
+  Fragment,
   useCallback,
   useMemo,
   useRef,
@@ -234,21 +235,23 @@ export function OrrenProvider(props: OrrenProviderProps) {
 
   return (
     <OrrenContext.Provider value={value}>
-      {env.hardLockoutInfo ? (
-        renderLimitState ? (
-          renderLimitState(env.hardLockoutInfo)
+      <Fragment key={authIdentityKey}>
+        {env.hardLockoutInfo ? (
+          renderLimitState ? (
+            renderLimitState(env.hardLockoutInfo)
+          ) : (
+            <OrrenLimitBanner
+              status={env.endUserStatus}
+              limitError={env.hardLockoutInfo}
+              limitUi={env.config.limitUi}
+              fullLockout={true}
+              onCtaClick={onLimitCtaClick}
+            />
+          )
         ) : (
-          <OrrenLimitBanner
-            status={env.endUserStatus}
-            limitError={env.hardLockoutInfo}
-            limitUi={env.config.limitUi}
-            fullLockout={true}
-            onCtaClick={onLimitCtaClick}
-          />
-        )
-      ) : (
-        children
-      )}
+          children
+        )}
+      </Fragment>
     </OrrenContext.Provider>
   );
 }
