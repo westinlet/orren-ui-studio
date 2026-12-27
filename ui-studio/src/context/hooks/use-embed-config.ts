@@ -186,6 +186,14 @@ function useEndUserLimitState(
   };
 }
 
+function createAuthAbortError(): Error {
+  const err = new Error(
+    "Authentication identity changed while request was in flight."
+  );
+  err.name = "AbortError";
+  return err;
+}
+
 function useOrrenRestClientSync(
   props: OrrenProviderProps,
   effectiveSelectedAgentId: string | null,
@@ -211,24 +219,45 @@ function useOrrenRestClientSync(
     getTraceHeaders,
   } = props;
 
+  const clientInstanceKey = JSON.stringify([
+    authIdentityKey,
+    gatewayUrl ?? "",
+    proxyUrl ?? "",
+    organizationId ?? "",
+    publicEmbedId ?? "",
+    userId ?? "",
+  ]);
+  const activeClientInstanceKeyRef = useRef(clientInstanceKey);
+  activeClientInstanceKeyRef.current = clientInstanceKey;
+
   const getClientTokenRef = useRef(getClientToken);
   getClientTokenRef.current = getClientToken;
   const hasGetClientToken = Boolean(getClientToken);
   const stableGetClientToken = useMemo(() => {
     if (!hasGetClientToken) return undefined;
+    const boundKey = clientInstanceKey;
     return () => {
+      if (activeClientInstanceKeyRef.current !== boundKey) {
+        throw createAuthAbortError();
+      }
       const fn = getClientTokenRef.current;
       return fn ? fn() : Promise.resolve("");
     };
-  }, [hasGetClientToken]);
+  }, [clientInstanceKey, hasGetClientToken]);
 
   const getTraceHeadersRef = useRef(getTraceHeaders);
   getTraceHeadersRef.current = getTraceHeaders;
   const hasGetTraceHeaders = Boolean(getTraceHeaders);
   const stableGetTraceHeaders = useMemo(() => {
     if (!hasGetTraceHeaders) return undefined;
-    return () => getTraceHeadersRef.current?.();
-  }, [hasGetTraceHeaders]);
+    const boundKey = clientInstanceKey;
+    return () => {
+      if (activeClientInstanceKeyRef.current !== boundKey) {
+        throw createAuthAbortError();
+      }
+      return getTraceHeadersRef.current?.();
+    };
+  }, [clientInstanceKey, hasGetTraceHeaders]);
 
   const allowedOAuthOriginsKey = allowedOAuthOrigins?.join("|") ?? "";
   const normalizedAllowedOAuthOrigins = useMemo(
@@ -278,14 +307,6 @@ function useOrrenRestClientSync(
     ]
   );
 
-  const clientInstanceKey = JSON.stringify([
-    authIdentityKey,
-    gatewayUrl ?? "",
-    proxyUrl ?? "",
-    organizationId ?? "",
-    publicEmbedId ?? "",
-    userId ?? "",
-  ]);
   const clientEntryRef = useRef<{
     key: string;
     client: OrrenRestClient;
@@ -296,6 +317,7 @@ function useOrrenRestClientSync(
     !clientEntryRef.current ||
     clientEntryRef.current.key !== clientInstanceKey
   ) {
+    clientEntryRef.current?.client.invalidateAuth();
     clientEntryRef.current = {
       key: clientInstanceKey,
       client: new OrrenRestClient(normalizedClientOpts),
@@ -307,8 +329,9 @@ function useOrrenRestClientSync(
 
   useEffect(() => {
     if (
-      clientEntryRef.current?.client === activeClient &&
-      clientEntryRef.current.appliedOpts === normalizedClientOpts
+      activeClient.isAuthInvalidated() ||
+      (clientEntryRef.current?.client === activeClient &&
+        clientEntryRef.current.appliedOpts === normalizedClientOpts)
     ) {
       return;
     }
@@ -317,6 +340,21 @@ function useOrrenRestClientSync(
       clientEntryRef.current.appliedOpts = normalizedClientOpts;
     }
   }, [activeClient, normalizedClientOpts]);
+
+  const isMountedRef = useRef(true);
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+      const entry = clientEntryRef.current;
+      queueMicrotask(() => {
+        if (!isMountedRef.current) {
+          activeClientInstanceKeyRef.current = "";
+          entry?.client.invalidateAuth();
+        }
+      });
+    };
+  }, []);
 
   const hasLiveCredentials = Boolean(
     proxyUrl || hasGetClientToken || authToken || publicEmbedId

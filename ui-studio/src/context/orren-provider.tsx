@@ -1,6 +1,6 @@
 "use client";
 
-import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef } from "react";
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { deriveAuthIdentityKey } from "@westinlet/orren-core";
 import type { CreateSessionOverrides } from "../client/orren-client";
 import { OrrenLimitBanner } from "../components/primitives/orren-limit-banner";
@@ -116,12 +116,8 @@ function useDerivedIdentities(
   return { activeSession, resolvedAgent, resolvedUser, isAnonymousUser };
 }
 
-function useProviderAuthIdentityReset(
-  props: OrrenProviderProps,
-  setActiveArtifactId: React.Dispatch<React.SetStateAction<string | null>>,
-  closeDatabase: () => void
-) {
-  const authIdentityKey = useMemo(
+function useProviderAuthIdentityKey(props: OrrenProviderProps): string {
+  return useMemo(
     () =>
       deriveAuthIdentityKey({
         authToken: props.authToken,
@@ -140,14 +136,128 @@ function useProviderAuthIdentityReset(
       props.gatewayUrl,
     ]
   );
+}
+
+function useScopedProviderPanels(
+  authIdentityKey: string,
+  initialArtifactId: string | null | undefined,
+  rawArtifacts: ReturnType<typeof useArtifactsState>,
+  rawDatabases: ReturnType<typeof useDatabasesState>
+) {
+  const [artifactSelection, setArtifactSelection] = useState<{
+    authIdentityKey: string;
+    id: string | null;
+  }>(() => ({ authIdentityKey, id: initialArtifactId ?? null }));
+  const [databaseSelection, setDatabaseSelection] = useState<{
+    authIdentityKey: string;
+    id: string | null;
+    tableId: string | null;
+  }>(() => ({ authIdentityKey, id: null, tableId: null }));
+
+  const authIdentityKeyRef = useRef(authIdentityKey);
+  authIdentityKeyRef.current = authIdentityKey;
   const prevKeyRef = useRef(authIdentityKey);
+  const { setActiveArtifactId, openArtifact: rawOpenArtifact, closeArtifact: rawCloseArtifact } =
+    rawArtifacts;
+  const { openDatabase: rawOpenDatabase, closeDatabase: rawCloseDatabase } = rawDatabases;
+
+  useEffect(() => {
+    if (initialArtifactId) {
+      setArtifactSelection({
+        authIdentityKey: authIdentityKeyRef.current,
+        id: initialArtifactId,
+      });
+    }
+  }, [initialArtifactId]);
+
   useEffect(() => {
     if (prevKeyRef.current === authIdentityKey) return;
     prevKeyRef.current = authIdentityKey;
     setActiveArtifactId(null);
-    closeDatabase();
-  }, [authIdentityKey, closeDatabase, setActiveArtifactId]);
-  return authIdentityKey;
+    rawCloseDatabase();
+    setArtifactSelection({ authIdentityKey, id: null });
+    setDatabaseSelection({ authIdentityKey, id: null, tableId: null });
+  }, [authIdentityKey, rawCloseDatabase, setActiveArtifactId]);
+
+  const activeArtifactId =
+    artifactSelection.authIdentityKey === authIdentityKey
+      ? artifactSelection.id
+      : null;
+  const activeDatabaseId =
+    databaseSelection.authIdentityKey === authIdentityKey
+      ? databaseSelection.id
+      : null;
+  const activeTableId =
+    databaseSelection.authIdentityKey === authIdentityKey
+      ? databaseSelection.tableId
+      : null;
+
+  rawArtifacts.activeArtifactIdRef.current = activeArtifactId;
+  rawDatabases.activeDatabaseIdRef.current = activeDatabaseId;
+  rawDatabases.activeTableIdRef.current = activeTableId;
+
+  const openArtifact = useCallback(
+    (artifactId: string) => {
+      setArtifactSelection({
+        authIdentityKey: authIdentityKeyRef.current,
+        id: artifactId,
+      });
+      rawOpenArtifact(artifactId);
+    },
+    [rawOpenArtifact]
+  );
+
+  const closeArtifact = useCallback(() => {
+    setArtifactSelection({
+      authIdentityKey: authIdentityKeyRef.current,
+      id: null,
+    });
+    rawCloseArtifact();
+  }, [rawCloseArtifact]);
+
+  const openDatabase = useCallback(
+    (databaseId: string, tableId?: string | null) => {
+      setDatabaseSelection({
+        authIdentityKey: authIdentityKeyRef.current,
+        id: databaseId,
+        tableId: tableId ?? null,
+      });
+      rawOpenDatabase(databaseId, tableId);
+    },
+    [rawOpenDatabase]
+  );
+
+  const closeDatabase = useCallback(() => {
+    setDatabaseSelection({
+      authIdentityKey: authIdentityKeyRef.current,
+      id: null,
+      tableId: null,
+    });
+    rawCloseDatabase();
+  }, [rawCloseDatabase]);
+
+  const artifacts = useMemo(
+    () => ({
+      ...rawArtifacts,
+      activeArtifactId,
+      openArtifact,
+      closeArtifact,
+    }),
+    [activeArtifactId, closeArtifact, openArtifact, rawArtifacts]
+  );
+
+  const databases = useMemo(
+    () => ({
+      ...rawDatabases,
+      activeDatabaseId,
+      activeTableId,
+      openDatabase,
+      closeDatabase,
+    }),
+    [activeDatabaseId, activeTableId, closeDatabase, openDatabase, rawDatabases]
+  );
+
+  return { artifacts, databases };
 }
 
 function useAgentNamesById(
@@ -173,12 +283,14 @@ export function OrrenProvider(props: OrrenProviderProps) {
   const persistentMode = props.persistentMode ?? false;
 
   const core = useCoreProviderState(props);
-  const artifacts = useArtifactsState(props.initialArtifactId);
-  const databases = useDatabasesState();
-  const authIdentityKey = useProviderAuthIdentityReset(
-    props,
-    artifacts.setActiveArtifactId,
-    databases.closeDatabase
+  const rawArtifacts = useArtifactsState(props.initialArtifactId);
+  const rawDatabases = useDatabasesState();
+  const authIdentityKey = useProviderAuthIdentityKey(props);
+  const { artifacts, databases } = useScopedProviderPanels(
+    authIdentityKey,
+    props.initialArtifactId,
+    rawArtifacts,
+    rawDatabases
   );
   const env = useEmbedConfig(props, authIdentityKey);
   const refs = useBridgeRefs();
@@ -238,6 +350,7 @@ export function OrrenProvider(props: OrrenProviderProps) {
   const queueApi = useMessageQueue({
     ...core,
     ...env,
+    authIdentityKey,
     mode,
     readOnly,
     persistentMode,

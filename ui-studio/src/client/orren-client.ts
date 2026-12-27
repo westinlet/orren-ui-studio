@@ -318,9 +318,29 @@ export class OrrenRestClient {
   private inflightTokenPromise: Promise<string | null> | null = null;
   private authEpoch = 0;
   private tokenFetchEpoch = 0;
+  private authInvalidated = false;
 
   constructor(opts: OrrenRestClientOptions) {
     this.opts = opts;
+  }
+
+  public isAuthInvalidated(): boolean {
+    return this.authInvalidated;
+  }
+
+  public invalidateAuth(): void {
+    this.authInvalidated = true;
+    this.authEpoch += 1;
+    this.tokenFetchEpoch += 1;
+    this.cachedToken = null;
+    this.cachedTokenExpiresAt = 0;
+    this.inflightTokenPromise = null;
+  }
+
+  private assertAuthEpoch(expectedEpoch: number): void {
+    if (this.authInvalidated || this.authEpoch !== expectedEpoch) {
+      throw this.createAuthEpochAbortError();
+    }
   }
 
   getTrustedOrigins(): string[] {
@@ -368,6 +388,9 @@ export class OrrenRestClient {
   }
 
   private async resolveBearerToken(forceRefresh = false): Promise<string | null> {
+    if (this.authInvalidated) {
+      throw this.createAuthEpochAbortError();
+    }
     if (this.opts.proxyUrl) return null;
     if (this.opts.authToken) return this.opts.authToken;
 
@@ -401,6 +424,9 @@ export class OrrenRestClient {
       const fetchNow = Date.now();
       if (getClientTokenFn) {
         const res = await getClientTokenFn();
+        if (this.authInvalidated) {
+          throw this.createAuthEpochAbortError();
+        }
         const tok = typeof res === "string" ? res.trim() : res.token?.trim();
         if (!tok) return null;
         if (this.authEpoch !== epoch) {
@@ -434,6 +460,9 @@ export class OrrenRestClient {
           }
         );
         const data = await response.json().catch(() => ({}));
+        if (this.authInvalidated) {
+          throw this.createAuthEpochAbortError();
+        }
         if (!response.ok || !data.token) {
           throw new Error(
             data.error || `Failed to obtain public widget token (${response.status}).`
@@ -482,6 +511,7 @@ export class OrrenRestClient {
     expectedEpoch?: number
   ): Promise<Record<string, string>> {
     const requestEpoch = expectedEpoch ?? this.authEpoch;
+    this.assertAuthEpoch(requestEpoch);
     const orgId = this.opts.organizationId;
     const traceparent = this.opts.traceparent;
     const tracestate = this.opts.tracestate;
@@ -490,9 +520,7 @@ export class OrrenRestClient {
       ...extra,
     };
     const token = await this.resolveBearerToken(forceRefresh);
-    if (this.authEpoch !== requestEpoch) {
-      throw this.createAuthEpochAbortError();
-    }
+    this.assertAuthEpoch(requestEpoch);
     if (token) {
       headers["Authorization"] = `Bearer ${token}`;
     }
@@ -508,9 +536,7 @@ export class OrrenRestClient {
     if (getTraceHeaders) {
       try {
         const dynamicHeaders = await getTraceHeaders();
-        if (this.authEpoch !== requestEpoch) {
-          throw this.createAuthEpochAbortError();
-        }
+        this.assertAuthEpoch(requestEpoch);
         if (dynamicHeaders && typeof dynamicHeaders === "object") {
           for (const [key, val] of Object.entries(dynamicHeaders)) {
             const lower = key.toLowerCase();
@@ -541,15 +567,14 @@ export class OrrenRestClient {
     expectedEpoch?: number
   ): Promise<Response> {
     const requestEpoch = expectedEpoch ?? this.authEpoch;
+    this.assertAuthEpoch(requestEpoch);
     const baseUrl = this.getBaseUrl();
     const headers = await this.buildHeaders(
       extraHeaders,
       forceRefresh,
       requestEpoch
     );
-    if (this.authEpoch !== requestEpoch) {
-      throw this.createAuthEpochAbortError();
-    }
+    this.assertAuthEpoch(requestEpoch);
     return fetch(`${baseUrl}${path}`, {
       ...init,
       headers: {
@@ -565,6 +590,7 @@ export class OrrenRestClient {
     allowRetry = true
   ): Promise<T> {
     const requestEpoch = this.authEpoch;
+    this.assertAuthEpoch(requestEpoch);
     const res = await this.fetchWithAuthSnapshot(
       path,
       init,
@@ -576,13 +602,9 @@ export class OrrenRestClient {
     );
 
     if (res.status === 401 && allowRetry && !this.opts.proxyUrl && !this.opts.authToken) {
-      if (this.authEpoch !== requestEpoch) {
-        throw this.createAuthEpochAbortError();
-      }
+      this.assertAuthEpoch(requestEpoch);
       await this.resolveBearerToken(true);
-      if (this.authEpoch !== requestEpoch) {
-        throw this.createAuthEpochAbortError();
-      }
+      this.assertAuthEpoch(requestEpoch);
       return this.requestJson<T>(path, init, false);
     }
 
@@ -1270,6 +1292,8 @@ export class OrrenRestClient {
   }
 
   async uploadFile(sessionId: string, file: File): Promise<OrrenUploadedFile> {
+    const requestEpoch = this.authEpoch;
+    this.assertAuthEpoch(requestEpoch);
     const init = await this.requestJson<{
       uploadUrl: string;
       uploadToken: string;
@@ -1281,6 +1305,7 @@ export class OrrenRestClient {
         sizeBytes: file.size,
       }),
     });
+    this.assertAuthEpoch(requestEpoch);
 
     const uploadRes = await fetch(init.uploadUrl, {
       method: "POST",

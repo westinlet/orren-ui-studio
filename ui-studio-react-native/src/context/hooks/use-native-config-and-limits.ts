@@ -35,28 +35,58 @@ export interface UseNativeConfigAndLimitsParams {
   onUserDisabled?: (info: OrrenLimitEventInfo) => void;
 }
 
+function createAuthAbortError(): Error {
+  const err = new Error(
+    "Authentication identity changed while request was in flight."
+  );
+  err.name = "AbortError";
+  return err;
+}
+
 function useNativeClientSync(
   clientOpts: OrrenNativeClientOptions,
   authIdentityKey: string
 ): OrrenNativeClient {
+  const clientInstanceKey = JSON.stringify([
+    authIdentityKey,
+    clientOpts.gatewayUrl ?? "",
+    clientOpts.proxyUrl ?? "",
+    clientOpts.embedId ?? "",
+    clientOpts.mobileEmbedId ?? "",
+    clientOpts.userId ?? "",
+    Boolean(clientOpts.useMobileAttestation),
+  ]);
+  const activeClientInstanceKeyRef = useRef(clientInstanceKey);
+  activeClientInstanceKeyRef.current = clientInstanceKey;
+
   const getClientTokenRef = useRef(clientOpts.getClientToken);
   getClientTokenRef.current = clientOpts.getClientToken;
   const hasGetClientToken = Boolean(clientOpts.getClientToken);
   const stableGetClientToken = useMemo(() => {
     if (!hasGetClientToken) return undefined;
+    const boundKey = clientInstanceKey;
     return (ctx?: { mobileDeviceKeyId?: string }) => {
+      if (activeClientInstanceKeyRef.current !== boundKey) {
+        throw createAuthAbortError();
+      }
       const fn = getClientTokenRef.current;
       return fn ? fn(ctx) : Promise.resolve("");
     };
-  }, [hasGetClientToken]);
+  }, [clientInstanceKey, hasGetClientToken]);
 
   const getTraceHeadersRef = useRef(clientOpts.getTraceHeaders);
   getTraceHeadersRef.current = clientOpts.getTraceHeaders;
   const hasGetTraceHeaders = Boolean(clientOpts.getTraceHeaders);
   const stableGetTraceHeaders = useMemo(() => {
     if (!hasGetTraceHeaders) return undefined;
-    return () => getTraceHeadersRef.current?.();
-  }, [hasGetTraceHeaders]);
+    const boundKey = clientInstanceKey;
+    return () => {
+      if (activeClientInstanceKeyRef.current !== boundKey) {
+        throw createAuthAbortError();
+      }
+      return getTraceHeadersRef.current?.();
+    };
+  }, [clientInstanceKey, hasGetTraceHeaders]);
 
   const allowedOAuthOriginsKey = clientOpts.allowedOAuthOrigins?.join("|") ?? "";
   const normalizedAllowedOAuthOrigins = useMemo(
@@ -114,15 +144,6 @@ function useNativeClientSync(
     ]
   );
 
-  const clientInstanceKey = JSON.stringify([
-    authIdentityKey,
-    clientOpts.gatewayUrl ?? "",
-    clientOpts.proxyUrl ?? "",
-    clientOpts.embedId ?? "",
-    clientOpts.mobileEmbedId ?? "",
-    clientOpts.userId ?? "",
-    Boolean(clientOpts.useMobileAttestation),
-  ]);
   const clientEntryRef = useRef<{
     key: string;
     client: OrrenNativeClient;
@@ -132,6 +153,7 @@ function useNativeClientSync(
     !clientEntryRef.current ||
     clientEntryRef.current.key !== clientInstanceKey
   ) {
+    clientEntryRef.current?.client.invalidateAuth();
     clientEntryRef.current = {
       key: clientInstanceKey,
       client: new OrrenNativeClient(normalizedClientOpts),
@@ -141,8 +163,9 @@ function useNativeClientSync(
   const client = clientEntryRef.current.client;
   useEffect(() => {
     if (
-      clientEntryRef.current?.client === client &&
-      clientEntryRef.current.appliedOpts === normalizedClientOpts
+      client.isAuthInvalidated() ||
+      (clientEntryRef.current?.client === client &&
+        clientEntryRef.current.appliedOpts === normalizedClientOpts)
     ) {
       return;
     }
@@ -151,6 +174,22 @@ function useNativeClientSync(
       clientEntryRef.current.appliedOpts = normalizedClientOpts;
     }
   }, [client, normalizedClientOpts]);
+
+  const isMountedRef = useRef(true);
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+      const entry = clientEntryRef.current;
+      queueMicrotask(() => {
+        if (!isMountedRef.current) {
+          activeClientInstanceKeyRef.current = "";
+          entry?.client.invalidateAuth();
+        }
+      });
+    };
+  }, []);
+
   return client;
 }
 

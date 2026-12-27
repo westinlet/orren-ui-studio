@@ -363,13 +363,33 @@ export function OrrenArtifactCollection({
   const authIdentityKey = propAuthIdentityKey ?? orrenCtx?.authIdentityKey ?? "";
   const [workspace, setWorkspace] = useState<OrrenArtifactWorkspace | null>(null);
   const [loading, setLoading] = useState(true);
-  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [selectedState, setSelectedState] = useState<{
+    authIdentityKey: string;
+    id: string | null;
+  }>(() => ({ authIdentityKey, id: null }));
   const [tab, setTab] = useState<"mine" | "shared">("mine");
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const reqSeqRef = useRef(0);
   const prevIdentityRef = useRef(authIdentityKey);
   const authIdentityKeyRef = useRef(authIdentityKey);
   authIdentityKeyRef.current = authIdentityKey;
+
+  const selectedId =
+    selectedState.authIdentityKey === authIdentityKey
+      ? selectedState.id
+      : null;
+
+  const setSelectedId = useCallback<
+    React.Dispatch<React.SetStateAction<string | null>>
+  >((next) => {
+    setSelectedState((prev) => {
+      const currentIdentity = authIdentityKeyRef.current;
+      const currentId =
+        prev.authIdentityKey === currentIdentity ? prev.id : null;
+      const resolved = typeof next === "function" ? next(currentId) : next;
+      return { authIdentityKey: currentIdentity, id: resolved };
+    });
+  }, []);
 
   useEffect(() => {
     if (prevIdentityRef.current === authIdentityKey) return;
@@ -380,7 +400,7 @@ export function OrrenArtifactCollection({
     setTab("mine");
     setErrorMsg(null);
     setLoading(true);
-  }, [authIdentityKey]);
+  }, [authIdentityKey, setSelectedId]);
 
   const load = useCallback(async () => {
     const seq = ++reqSeqRef.current;
@@ -426,6 +446,7 @@ export function OrrenArtifactCollection({
   if (selectedId) {
     return (
       <OrrenArtifactViewer
+        key={`${authIdentityKey}:${selectedId}`}
         artifactId={selectedId}
         client={client}
         authIdentityKey={authIdentityKey}

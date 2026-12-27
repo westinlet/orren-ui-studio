@@ -870,11 +870,31 @@ export function OrrenDatabaseCollection({
   const orrenCtx = useOptionalOrren();
   const authIdentityKey = propAuthIdentityKey ?? orrenCtx?.authIdentityKey ?? "";
   const [databases, setDatabases] = useState<OrrenDatabaseSummary[]>([]);
-  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [selectedState, setSelectedState] = useState<{
+    authIdentityKey: string;
+    id: string | null;
+  }>(() => ({ authIdentityKey, id: null }));
   const [error, setError] = useState<string | null>(null);
   const listReqSeqRef = useRef(0);
   const authIdentityKeyRef = useRef(authIdentityKey);
   authIdentityKeyRef.current = authIdentityKey;
+
+  const selectedId =
+    selectedState.authIdentityKey === authIdentityKey
+      ? selectedState.id
+      : null;
+
+  const setSelectedId = useCallback<
+    React.Dispatch<React.SetStateAction<string | null>>
+  >((next) => {
+    setSelectedState((prev) => {
+      const currentIdentity = authIdentityKeyRef.current;
+      const currentId =
+        prev.authIdentityKey === currentIdentity ? prev.id : null;
+      const resolved = typeof next === "function" ? next(currentId) : next;
+      return { authIdentityKey: currentIdentity, id: resolved };
+    });
+  }, []);
 
   useEffect(() => {
     const seq = ++listReqSeqRef.current;
@@ -912,7 +932,7 @@ export function OrrenDatabaseCollection({
     return () => {
       listReqSeqRef.current += 1;
     };
-  }, [authIdentityKey, client, scope]);
+  }, [authIdentityKey, client, scope, setSelectedId]);
 
   return (
     <div
@@ -951,6 +971,7 @@ export function OrrenDatabaseCollection({
       </div>
       {selectedId ? (
         <OrrenDatabasePanel
+          key={`${authIdentityKey}:${selectedId}`}
           client={client}
           databaseId={selectedId}
           authIdentityKey={authIdentityKey}

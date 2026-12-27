@@ -161,8 +161,15 @@ export function OrrenProvider(props: OrrenProviderProps) {
   });
 
   const queueApi = useNativeQueue({
-    client: env.client, activeSessionId, queue, setQueue, setEditingQueuedItem,
-    sendMessage: stream.sendMessage, attachToRunStream: stream.attachToRunStream,
+    client: env.client,
+    authIdentityKey,
+    sessionEpochRef,
+    activeSessionId,
+    queue,
+    setQueue,
+    setEditingQueuedItem,
+    sendMessage: stream.sendMessage,
+    attachToRunStream: stream.attachToRunStream,
     resolveClientContext: stream.resolveClientContext,
     reportError: env.reportError,
   });

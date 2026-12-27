@@ -29,6 +29,13 @@ function isMatchingClientAuthIdentity(
   return latest === undefined || latest === expectedAuthIdentityKey;
 }
 
+function isClientAuthInvalidated(client: OrrenRestClient): boolean {
+  return (
+    typeof client.isAuthInvalidated === "function" &&
+    client.isAuthInvalidated()
+  );
+}
+
 function flushPendingSaveIfSameIdentity(
   pendingSave: React.MutableRefObject<PendingPageSave | null>,
   authIdentityKeyRef: React.MutableRefObject<string>,
@@ -38,6 +45,7 @@ function flushPendingSaveIfSameIdentity(
   const queued = pendingSave.current;
   clearTimeout(queued.timer);
   pendingSave.current = null;
+  if (isClientAuthInvalidated(client)) return;
   if (
     queued.authIdentityKey === authIdentityKeyRef.current &&
     isMatchingClientAuthIdentity(client, queued.authIdentityKey)
@@ -294,6 +302,7 @@ function useArtifactPageSave(params: {
         options?.targetAuthIdentityKey ?? authIdentityKeyRef.current;
       if (!targetId) return;
       if (
+        isClientAuthInvalidated(client) ||
         authIdentityKeyRef.current !== expectedAuthKey ||
         !isMatchingClientAuthIdentity(client, expectedAuthKey)
       ) {
@@ -306,6 +315,7 @@ function useArtifactPageSave(params: {
         return;
       }
       const isCurrentIdentity = () =>
+        !isClientAuthInvalidated(client) &&
         authIdentityKeyRef.current === expectedAuthKey &&
         isMatchingClientAuthIdentity(client, expectedAuthKey);
       const isCurrentTarget = () =>
@@ -388,6 +398,7 @@ function useArtifactPageSave(params: {
           pendingSave.current = null;
         }
         if (
+          isClientAuthInvalidated(client) ||
           authIdentityKeyRef.current !== capturedAuthKey ||
           !isMatchingClientAuthIdentity(client, capturedAuthKey)
         ) {
@@ -609,6 +620,7 @@ export function useArtifactPanelDocument(params: {
       clearTimeout(prev.timer);
       pendingSave.current = null;
       if (
+        !isClientAuthInvalidated(client) &&
         prev.authIdentityKey === authIdentityKeyRef.current &&
         isMatchingClientAuthIdentity(client, prev.authIdentityKey)
       ) {

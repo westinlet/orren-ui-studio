@@ -19,6 +19,8 @@ export interface UseMessageQueueParams {
   mode: "live" | "preview";
   readOnly: boolean;
   persistentMode: boolean;
+  authIdentityKey: string;
+  sessionEpoch: React.MutableRefObject<number>;
   config: OrrenEmbedConfig;
   hasLiveCredentials: boolean;
   activeSessionId: string | null;
@@ -51,6 +53,60 @@ export interface UseMessageQueueParams {
   runPreviewSimulation: (promptText?: string, newSessionId?: string) => void;
 }
 
+function isClientInvalidated(client: OrrenRestClient | null | undefined): boolean {
+  return Boolean(
+    client &&
+      typeof client.isAuthInvalidated === "function" &&
+      client.isAuthInvalidated()
+  );
+}
+
+function isQueueOpStale(
+  paramsRef: React.MutableRefObject<UseMessageQueueParams>,
+  authIdentityKeyRef: React.MutableRefObject<string>,
+  capturedEpoch: number,
+  capturedIdentity: string,
+  capturedClient: OrrenRestClient | null
+): boolean {
+  return (
+    paramsRef.current.sessionEpoch.current !== capturedEpoch ||
+    authIdentityKeyRef.current !== capturedIdentity ||
+    isClientInvalidated(capturedClient)
+  );
+}
+
+interface LiveQueueGuard {
+  client: OrrenRestClient;
+  sessionId: string;
+  isStale: () => boolean;
+}
+
+function captureLiveQueueGuard(
+  paramsRef: React.MutableRefObject<UseMessageQueueParams>,
+  authIdentityKeyRef: React.MutableRefObject<string>,
+  sessionId: string
+): LiveQueueGuard | null {
+  const p = paramsRef.current;
+  const capturedClient = p.clientRef.current;
+  if (!capturedClient || !p.hasLiveCredentials || isClientInvalidated(capturedClient)) {
+    return null;
+  }
+  const capturedEpoch = p.sessionEpoch.current;
+  const capturedIdentity = authIdentityKeyRef.current;
+  return {
+    client: capturedClient,
+    sessionId,
+    isStale: () =>
+      isQueueOpStale(
+        paramsRef,
+        authIdentityKeyRef,
+        capturedEpoch,
+        capturedIdentity,
+        capturedClient
+      ),
+  };
+}
+
 function reorderQueueItems(
   items: OrrenQueuedMessage[],
   itemIds: string[]
@@ -65,6 +121,7 @@ function reorderQueueItems(
 
 function useQueueMutations(
   paramsRef: React.MutableRefObject<UseMessageQueueParams>,
+  authIdentityKeyRef: React.MutableRefObject<string>,
   setQueueBusy: React.Dispatch<React.SetStateAction<boolean>>,
   updatePreviewQueue: (
     sessionId: string,
@@ -101,24 +158,27 @@ function useQueueMutations(
         }));
         return;
       }
-      if (!p.clientRef.current || !p.hasLiveCredentials) return;
+      const guard = captureLiveQueueGuard(paramsRef, authIdentityKeyRef, p.activeSessionId);
+      if (!guard) return;
       setQueueBusy(true);
       try {
-        const res = await p.clientRef.current.updateQueuedMessage(
-          p.activeSessionId,
+        const res = await guard.client.updateQueuedMessage(
+          guard.sessionId,
           itemId,
           { content, fileIds }
         );
+        if (guard.isStale()) return;
         p.setMessageQueue(res.queue);
       } catch (err) {
+        if (guard.isStale()) return;
         p.setError(
           err instanceof Error ? err.message : "Failed to update queued message."
         );
       } finally {
-        setQueueBusy(false);
+        if (!guard.isStale()) setQueueBusy(false);
       }
     },
-    [paramsRef, setQueueBusy, updatePreviewQueue]
+    [authIdentityKeyRef, paramsRef, setQueueBusy, updatePreviewQueue]
   );
 
   const deleteQueuedMessage = useCallback(
@@ -144,27 +204,27 @@ function useQueueMutations(
         }
         return;
       }
-      if (!p.clientRef.current || !p.hasLiveCredentials) return;
+      const guard = captureLiveQueueGuard(paramsRef, authIdentityKeyRef, p.activeSessionId);
+      if (!guard) return;
       setQueueBusy(true);
       try {
-        const res = await p.clientRef.current.deleteQueuedMessage(
-          p.activeSessionId,
-          itemId
-        );
+        const res = await guard.client.deleteQueuedMessage(guard.sessionId, itemId);
+        if (guard.isStale()) return;
         p.setMessageQueue(res.queue);
         if (wasEditingThis && p.pausedByEditRef.current) {
           p.pausedByEditRef.current = false;
           if (res.queue.items.length > 0) await resumeMessageQueue();
         }
       } catch (err) {
+        if (guard.isStale()) return;
         p.setError(
           err instanceof Error ? err.message : "Failed to delete queued message."
         );
       } finally {
-        setQueueBusy(false);
+        if (!guard.isStale()) setQueueBusy(false);
       }
     },
-    [paramsRef, resumeMessageQueue, setQueueBusy, updatePreviewQueue]
+    [authIdentityKeyRef, paramsRef, resumeMessageQueue, setQueueBusy, updatePreviewQueue]
   );
 
   const clearMessageQueue = useCallback(async () => {
@@ -176,19 +236,22 @@ function useQueueMutations(
       updatePreviewQueue(p.activeSessionId, () => EMPTY_MESSAGE_QUEUE);
       return;
     }
-    if (!p.clientRef.current || !p.hasLiveCredentials) return;
+    const guard = captureLiveQueueGuard(paramsRef, authIdentityKeyRef, p.activeSessionId);
+    if (!guard) return;
     setQueueBusy(true);
     try {
-      const res = await p.clientRef.current.clearMessageQueue(p.activeSessionId);
+      const res = await guard.client.clearMessageQueue(guard.sessionId);
+      if (guard.isStale()) return;
       p.setMessageQueue(res.queue);
     } catch (err) {
+      if (guard.isStale()) return;
       p.setError(
         err instanceof Error ? err.message : "Failed to clear message queue."
       );
     } finally {
-      setQueueBusy(false);
+      if (!guard.isStale()) setQueueBusy(false);
     }
-  }, [paramsRef, setQueueBusy, updatePreviewQueue]);
+  }, [authIdentityKeyRef, paramsRef, setQueueBusy, updatePreviewQueue]);
 
   const reorderMessageQueue = useCallback(
     async (itemIds: string[]) => {
@@ -201,26 +264,27 @@ function useQueueMutations(
         });
         return;
       }
-      if (!p.clientRef.current || !p.hasLiveCredentials) return;
+      const guard = captureLiveQueueGuard(paramsRef, authIdentityKeyRef, p.activeSessionId);
+      if (!guard) return;
       p.setMessageQueue((prev) => {
         const next = reorderQueueItems(prev.items, itemIds);
         return next ? { ...prev, items: next } : prev;
       });
       try {
-        const res = await p.clientRef.current.reorderMessageQueue(
-          p.activeSessionId,
-          itemIds
-        );
+        const res = await guard.client.reorderMessageQueue(guard.sessionId, itemIds);
+        if (guard.isStale()) return;
         p.setMessageQueue(res.queue);
       } catch (err) {
+        if (guard.isStale()) return;
         p.setError(err instanceof Error ? err.message : "Failed to reorder queue.");
-        const fresh = await p.clientRef.current
-          .getMessageQueue(p.activeSessionId)
+        const fresh = await guard.client
+          .getMessageQueue(guard.sessionId)
           .catch(() => null);
+        if (guard.isStale()) return;
         if (fresh?.queue) p.setMessageQueue(fresh.queue);
       }
     },
-    [paramsRef, updatePreviewQueue]
+    [authIdentityKeyRef, paramsRef, updatePreviewQueue]
   );
 
   return {
@@ -233,6 +297,7 @@ function useQueueMutations(
 
 function useQueueEditAndSendNow(
   paramsRef: React.MutableRefObject<UseMessageQueueParams>,
+  authIdentityKeyRef: React.MutableRefObject<string>,
   setQueueBusy: React.Dispatch<React.SetStateAction<boolean>>,
   updatePreviewQueue: (
     sessionId: string,
@@ -260,9 +325,18 @@ function useQueueEditAndSendNow(
       const p = paramsRef.current;
       const target = p.editingQueuedMessage;
       if (!target) return;
+      const capturedClient = p.clientRef.current;
+      const capturedEpoch = p.sessionEpoch.current;
+      const capturedIdentity = authIdentityKeyRef.current;
       const shouldResume = p.pausedByEditRef.current;
       p.pausedByEditRef.current = false;
       await updateQueuedMessage(target._id, rawContent, fileIds);
+      if (
+        p.mode === "live" &&
+        isQueueOpStale(paramsRef, authIdentityKeyRef, capturedEpoch, capturedIdentity, capturedClient)
+      ) {
+        return;
+      }
       if (fileIds && fileIds.length > 0) {
         const savedSet = new Set(fileIds);
         p.setPendingAttachments((prev) => prev.filter((f) => !savedSet.has(f._id)));
@@ -270,7 +344,7 @@ function useQueueEditAndSendNow(
       p.setEditingQueuedMessage(null);
       if (shouldResume) await resumeMessageQueue();
     },
-    [paramsRef, resumeMessageQueue, updateQueuedMessage]
+    [authIdentityKeyRef, paramsRef, resumeMessageQueue, updateQueuedMessage]
   );
 
   const cancelEditingQueuedMessage = useCallback(async () => {
@@ -329,14 +403,13 @@ function useQueueEditAndSendNow(
         }
         return;
       }
-      if (!p.clientRef.current || !p.hasLiveCredentials) return;
+      const guard = captureLiveQueueGuard(paramsRef, authIdentityKeyRef, p.activeSessionId);
+      if (!guard) return;
       setQueueBusy(true);
       p.setError(null);
       try {
-        const res = await p.clientRef.current.sendQueuedMessageNow(
-          p.activeSessionId,
-          itemId
-        );
+        const res = await guard.client.sendQueuedMessageNow(guard.sessionId, itemId);
+        if (guard.isStale()) return;
         p.setMessageQueue(res.queue);
         if (res.steered) {
           p.setSteps((prev) => [
@@ -350,20 +423,22 @@ function useQueueEditAndSendNow(
             },
           ]);
         } else if (res.dispatchedRunId) {
-          await p.loadSessionSteps(p.activeSessionId, false);
-          void p.attachToRunStream(p.activeSessionId, res.dispatchedRunId);
+          await p.loadSessionSteps(guard.sessionId, false);
+          if (guard.isStale()) return;
+          void p.attachToRunStream(guard.sessionId, res.dispatchedRunId);
         }
       } catch (err) {
+        if (guard.isStale()) return;
         p.setError(
           err instanceof Error
             ? err.message
             : "Failed to send queued message immediately."
         );
       } finally {
-        setQueueBusy(false);
+        if (!guard.isStale()) setQueueBusy(false);
       }
     },
-    [paramsRef, setQueueBusy, updatePreviewQueue]
+    [authIdentityKeyRef, paramsRef, setQueueBusy, updatePreviewQueue]
   );
 
   return {
@@ -375,7 +450,10 @@ function useQueueEditAndSendNow(
 }
 
 async function resolveQueueTargetSessionId(
-  p: UseMessageQueueParams
+  p: UseMessageQueueParams,
+  capturedClient: OrrenRestClient,
+  authIdentityKeyRef: React.MutableRefObject<string>,
+  capturedIdentity: string
 ): Promise<string | null> {
   if (p.activeSessionId) return p.activeSessionId;
   if (p.persistentMode) {
@@ -386,24 +464,126 @@ async function resolveQueueTargetSessionId(
       p.setActiveSessionId(existingThread.sessionId);
       return existingThread.sessionId;
     }
-    if (targetAgent && p.clientRef.current) {
-      const opened = await p.clientRef.current.openPersistentAgent(targetAgent);
+    if (targetAgent && !isClientInvalidated(capturedClient)) {
+      const opened = await capturedClient.openPersistentAgent(targetAgent);
+      if (
+        authIdentityKeyRef.current !== capturedIdentity ||
+        isClientInvalidated(capturedClient)
+      ) {
+        return null;
+      }
       p.setActiveSessionId(opened.session._id);
       return opened.session._id;
     }
     return null;
   }
   const created = await p.createNewSession();
+  if (
+    authIdentityKeyRef.current !== capturedIdentity ||
+    isClientInvalidated(capturedClient)
+  ) {
+    return null;
+  }
   return created ? created._id : null;
+}
+
+function useQueuePauseResume(
+  paramsRef: React.MutableRefObject<UseMessageQueueParams>,
+  authIdentityKeyRef: React.MutableRefObject<string>,
+  setQueueBusy: React.Dispatch<React.SetStateAction<boolean>>,
+  updatePreviewQueue: (
+    sessionId: string,
+    updater: (prev: OrrenMessageQueueState) => OrrenMessageQueueState
+  ) => OrrenMessageQueueState
+) {
+  const pauseMessageQueue = useCallback(
+    async (reason: OrrenQueuePauseReason = "user") => {
+      const p = paramsRef.current;
+      if (p.readOnly || !p.activeSessionId) return;
+      if (reason !== "edit") p.pausedByEditRef.current = false;
+      if (p.mode === "preview") {
+        updatePreviewQueue(p.activeSessionId, (prev) => ({
+          ...prev,
+          paused: true,
+          pauseReason: reason,
+        }));
+        return;
+      }
+      const guard = captureLiveQueueGuard(paramsRef, authIdentityKeyRef, p.activeSessionId);
+      if (!guard) return;
+      setQueueBusy(true);
+      try {
+        const res = await guard.client.pauseMessageQueue(guard.sessionId, reason);
+        if (!guard.isStale()) p.setMessageQueue(res.queue);
+      } catch (err) {
+        if (!guard.isStale()) {
+          p.setError(err instanceof Error ? err.message : "Failed to pause queue.");
+        }
+      } finally {
+        if (!guard.isStale()) setQueueBusy(false);
+      }
+    },
+    [authIdentityKeyRef, paramsRef, setQueueBusy, updatePreviewQueue]
+  );
+
+  const resumeMessageQueue = useCallback(async () => {
+    const p = paramsRef.current;
+    if (p.readOnly || !p.activeSessionId) return;
+    p.pausedByEditRef.current = false;
+    if (p.mode === "preview") {
+      const updated = updatePreviewQueue(p.activeSessionId, (prev) => ({
+        ...prev,
+        paused: false,
+        pauseReason: null,
+      }));
+      if (!p.isRunning && updated.items.length > 0) {
+        const [first, ...rest] = updated.items;
+        updatePreviewQueue(p.activeSessionId, () => ({
+          paused: false,
+          pauseReason: null,
+          items: rest.map((it, idx) => ({ ...it, orderIndex: idx })),
+        }));
+        if (first) p.runPreviewSimulation(first.content);
+      }
+      return;
+    }
+    const guard = captureLiveQueueGuard(paramsRef, authIdentityKeyRef, p.activeSessionId);
+    if (!guard) return;
+    setQueueBusy(true);
+    try {
+      const res = await guard.client.resumeMessageQueue(guard.sessionId);
+      if (guard.isStale()) return;
+      p.setMessageQueue(res.queue);
+      if (res.dispatchedRunId) {
+        await p.loadSessionSteps(guard.sessionId, false);
+        if (guard.isStale()) return;
+        void p.attachToRunStream(guard.sessionId, res.dispatchedRunId);
+      }
+    } catch (err) {
+      if (!guard.isStale()) {
+        p.setError(err instanceof Error ? err.message : "Failed to resume queue.");
+      }
+    } finally {
+      if (!guard.isStale()) setQueueBusy(false);
+    }
+  }, [authIdentityKeyRef, paramsRef, setQueueBusy, updatePreviewQueue]);
+
+  return { pauseMessageQueue, resumeMessageQueue };
 }
 
 export function useMessageQueue(params: UseMessageQueueParams) {
   const paramsRef = useRef(params);
   paramsRef.current = params;
+  const authIdentityKeyRef = useRef(params.authIdentityKey);
+  authIdentityKeyRef.current = params.authIdentityKey;
 
   const [queueBusy, setQueueBusy] = useState(false);
   const [midRunDefaultOverride, setMidRunDefaultOverride] =
     useState<OrrenDefaultMidRunBehavior | null>(null);
+
+  useEffect(() => {
+    setQueueBusy(false);
+  }, [params.authIdentityKey, params.activeSessionId]);
 
   useEffect(() => {
     params.previewQueueMapRef.current = params.previewQueueMap;
@@ -467,107 +647,73 @@ export function useMessageQueue(params: UseMessageQueueParams) {
         return;
       }
 
-      if (!p.clientRef.current || !p.hasLiveCredentials) {
+      const capturedClient = p.clientRef.current;
+      if (!capturedClient || !p.hasLiveCredentials) {
         p.setError(
           "Not connected to Orren Gateway. Provide an auth token or embed config."
         );
         return;
       }
+      if (isClientInvalidated(capturedClient)) return;
+      const capturedIdentity = authIdentityKeyRef.current;
+      const hadActiveSession = Boolean(p.activeSessionId);
+      const initialEpoch = p.sessionEpoch.current;
       p.setError(null);
-      const sessionId = await resolveQueueTargetSessionId(p);
-      if (!sessionId) return;
+      const sessionId = await resolveQueueTargetSessionId(
+        p,
+        capturedClient,
+        authIdentityKeyRef,
+        capturedIdentity
+      );
+      if (
+        !sessionId ||
+        authIdentityKeyRef.current !== capturedIdentity ||
+        isClientInvalidated(capturedClient) ||
+        (hadActiveSession && p.sessionEpoch.current !== initialEpoch)
+      ) {
+        return;
+      }
+      const capturedEpoch = hadActiveSession ? initialEpoch : p.sessionEpoch.current;
+      const isStale = () =>
+        isQueueOpStale(paramsRef, authIdentityKeyRef, capturedEpoch, capturedIdentity, capturedClient);
       if (explicitFileIds === undefined) p.setPendingAttachments([]);
       setQueueBusy(true);
       try {
         const turnCtxs = await p.resolveOutgoingContexts();
-        const res = await p.clientRef.current.enqueueMessage(sessionId, {
+        if (isStale()) return;
+        const res = await capturedClient.enqueueMessage(sessionId, {
           content,
           fileIds: fileIds.length > 0 ? fileIds : undefined,
           ...turnCtxs,
         });
+        if (isStale()) return;
         p.setMessageQueue(res.queue);
         if (res.dispatchedRunId) {
           await p.loadSessionSteps(sessionId, false);
+          if (isStale()) return;
           void p.attachToRunStream(sessionId, res.dispatchedRunId);
         }
       } catch (err) {
-        p.setError(err instanceof Error ? err.message : "Failed to queue message.");
+        if (!isStale()) {
+          p.setError(err instanceof Error ? err.message : "Failed to queue message.");
+        }
       } finally {
-        setQueueBusy(false);
+        if (!isStale()) setQueueBusy(false);
       }
     },
     [updatePreviewQueue]
   );
 
-  const pauseMessageQueue = useCallback(
-    async (reason: OrrenQueuePauseReason = "user") => {
-      const p = paramsRef.current;
-      if (p.readOnly || !p.activeSessionId) return;
-      if (reason !== "edit") p.pausedByEditRef.current = false;
-      if (p.mode === "preview") {
-        updatePreviewQueue(p.activeSessionId, (prev) => ({
-          ...prev,
-          paused: true,
-          pauseReason: reason,
-        }));
-        return;
-      }
-      if (!p.clientRef.current || !p.hasLiveCredentials) return;
-      setQueueBusy(true);
-      try {
-        const res = await p.clientRef.current.pauseMessageQueue(
-          p.activeSessionId,
-          reason
-        );
-        p.setMessageQueue(res.queue);
-      } catch (err) {
-        p.setError(err instanceof Error ? err.message : "Failed to pause queue.");
-      } finally {
-        setQueueBusy(false);
-      }
-    },
-    [updatePreviewQueue]
+  const { pauseMessageQueue, resumeMessageQueue } = useQueuePauseResume(
+    paramsRef,
+    authIdentityKeyRef,
+    setQueueBusy,
+    updatePreviewQueue
   );
-
-  const resumeMessageQueue = useCallback(async () => {
-    const p = paramsRef.current;
-    if (p.readOnly || !p.activeSessionId) return;
-    p.pausedByEditRef.current = false;
-    if (p.mode === "preview") {
-      const updated = updatePreviewQueue(p.activeSessionId, (prev) => ({
-        ...prev,
-        paused: false,
-        pauseReason: null,
-      }));
-      if (!p.isRunning && updated.items.length > 0) {
-        const [first, ...rest] = updated.items;
-        updatePreviewQueue(p.activeSessionId, () => ({
-          paused: false,
-          pauseReason: null,
-          items: rest.map((it, idx) => ({ ...it, orderIndex: idx })),
-        }));
-        if (first) p.runPreviewSimulation(first.content);
-      }
-      return;
-    }
-    if (!p.clientRef.current || !p.hasLiveCredentials) return;
-    setQueueBusy(true);
-    try {
-      const res = await p.clientRef.current.resumeMessageQueue(p.activeSessionId);
-      p.setMessageQueue(res.queue);
-      if (res.dispatchedRunId) {
-        await p.loadSessionSteps(p.activeSessionId, false);
-        void p.attachToRunStream(p.activeSessionId, res.dispatchedRunId);
-      }
-    } catch (err) {
-      p.setError(err instanceof Error ? err.message : "Failed to resume queue.");
-    } finally {
-      setQueueBusy(false);
-    }
-  }, [updatePreviewQueue]);
 
   const mutations = useQueueMutations(
     paramsRef,
+    authIdentityKeyRef,
     setQueueBusy,
     updatePreviewQueue,
     resumeMessageQueue
@@ -575,6 +721,7 @@ export function useMessageQueue(params: UseMessageQueueParams) {
 
   const editAndSend = useQueueEditAndSendNow(
     paramsRef,
+    authIdentityKeyRef,
     setQueueBusy,
     updatePreviewQueue,
     pauseMessageQueue,

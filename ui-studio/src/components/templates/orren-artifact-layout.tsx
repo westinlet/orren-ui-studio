@@ -207,9 +207,10 @@ export function OrrenArtifactLayout({ children, className, composer, footer }: {
         <aside className="orren-chat-artifact-dock" aria-label="Database" ref={dock}>
           <ResizeHandle width={width} change={setWidth} />
           <OrrenDatabasePanel
-            key={dbId}
+            key={`${authIdentityKey}:${dbId}`}
             client={client}
             databaseId={dbId}
+            authIdentityKey={authIdentityKey}
             initialTableId={activeTableId}
             refreshSignal={databaseRefreshSignal}
             onClose={closeDatabase}

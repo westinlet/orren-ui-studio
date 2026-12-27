@@ -2544,3 +2544,401 @@ test("Web message-item-tools prefers reactive trustedOAuthOrigins and secondary 
     );
   }
 });
+
+function makeReactHookStubPlugin(globalKey, includeRn = false) {
+  return {
+    name: `hook-stub-${globalKey}`,
+    setup(b) {
+      b.onResolve({ filter: /^react$/ }, () => ({ path: "react", namespace: "rh" }));
+      if (includeRn) {
+        b.onResolve({ filter: /^react-native$/ }, () => ({ path: "rn", namespace: "rnm" }));
+      }
+      b.onLoad({ filter: /.*/, namespace: "rh" }, () => ({
+        contents: `const h = globalThis.${globalKey}; export const useState = (...a) => h.useState(...a); export const useRef = (...a) => h.useRef(...a); export const useMemo = (...a) => h.useMemo(...a); export const useCallback = (...a) => h.useCallback(...a); export const useEffect = (...a) => h.useEffect(...a); export default {};`,
+        loader: "js",
+      }));
+      if (includeRn) {
+        b.onLoad({ filter: /.*/, namespace: "rnm" }, () => ({
+          contents: `export const Platform = { OS: "ios", select: (o) => o.ios ?? o.default }; export const NativeModules = {}; export const Linking = { openURL: async () => {} }; export const useColorScheme = () => "light"; export default {};`,
+          loader: "js",
+        }));
+      }
+    },
+  };
+}
+
+test("Superseded Web & RN clients invalidateAuth synchronously on swap, abort 401 retries, and never invoke new identity callbacks", async () => {
+  const { build } = await import("esbuild");
+  const webRt = createSyncClientHookRuntime();
+  const rnRt = createSyncClientHookRuntime();
+  globalThis.__invWebHooks = webRt.hooks;
+  globalThis.__invRnHooks = rnRt.hooks;
+
+  const [webBuilt, rnBuilt] = await Promise.all([
+    build({
+      entryPoints: [path.join(rootDir, "ui-studio", "src", "context", "hooks", "use-embed-config.ts")],
+      bundle: true,
+      write: false,
+      format: "esm",
+      platform: "node",
+      plugins: [makeReactHookStubPlugin("__invWebHooks", true)],
+    }),
+    build({
+      entryPoints: [
+        path.join(rootDir, "ui-studio-react-native", "src", "context", "hooks", "use-native-config-and-limits.ts"),
+      ],
+      bundle: true,
+      write: false,
+      format: "esm",
+      platform: "node",
+      plugins: [makeReactHookStubPlugin("__invRnHooks", true)],
+    }),
+  ]);
+  const { useEmbedConfig } = await import(
+    `data:text/javascript;base64,${Buffer.from(webBuilt.outputFiles[0].text).toString("base64")}`
+  );
+  const { useNativeConfigAndLimits } = await import(
+    `data:text/javascript;base64,${Buffer.from(rnBuilt.outputFiles[0].text).toString("base64")}`
+  );
+
+  let release401Web;
+  let release401Rn;
+  const userBTokenCalls = [];
+  const userBTraceCalls = [];
+  const origFetch = globalThis.fetch;
+  globalThis.fetch = async (url) => {
+    const s = String(url);
+    if (s.includes("gw-a.example/v1/sessions")) {
+      return new Promise((resolve) => {
+        release401Web = () => resolve(new Response(JSON.stringify({ error: "expired" }), { status: 401 }));
+      });
+    }
+    if (s.includes("gw-rn-a.example/v1/sessions")) {
+      return new Promise((resolve) => {
+        release401Rn = () => resolve(new Response(JSON.stringify({ error: "expired" }), { status: 401 }));
+      });
+    }
+    return new Response(JSON.stringify({ agents: [], allowed: true }), {
+      status: 200,
+      headers: { "content-type": "application/json" },
+    });
+  };
+
+  try {
+    webRt.resetCursors();
+    const webA = useEmbedConfig(
+      {
+        mode: "live",
+        gatewayUrl: "https://gw-a.example",
+        userId: "user_a",
+        getClientToken: async () => "tok_a",
+        getTraceHeaders: () => ({ traceparent: "00-aaa" }),
+        children: null,
+      },
+      "id_a"
+    );
+    const clientA = webA.clientRef.current;
+    const pendingWeb = clientA.listSessions();
+    await new Promise((r) => setTimeout(r, 10));
+
+    webRt.resetCursors();
+    useEmbedConfig(
+      {
+        mode: "live",
+        gatewayUrl: "https://gw-b.example",
+        userId: "user_b",
+        getClientToken: async () => {
+          userBTokenCalls.push("web");
+          return "tok_b";
+        },
+        getTraceHeaders: () => {
+          userBTraceCalls.push("web");
+          return { traceparent: "00-bbb" };
+        },
+        children: null,
+      },
+      "id_b"
+    );
+    assert.equal(clientA.isAuthInvalidated(), true, "Superseded Web client must be invalidated synchronously");
+    release401Web();
+    await assert.rejects(() => pendingWeb, (e) => e instanceof Error && e.name === "AbortError");
+    assert.deepEqual(userBTokenCalls, []);
+    assert.deepEqual(userBTraceCalls, []);
+
+    rnRt.resetCursors();
+    const rnA = useNativeConfigAndLimits({
+      clientOpts: {
+        gatewayUrl: "https://gw-rn-a.example",
+        userId: "user_a",
+        getClientToken: async () => "rn_tok_a",
+        getTraceHeaders: () => ({ traceparent: "00-rn-a" }),
+      },
+      authIdentityKey: "rn_id_a",
+      designPreview: false,
+      selectedAgentId: null,
+      setAgents: () => {},
+      setSelectedAgentId: () => {},
+      setError: () => {},
+    });
+    const pendingRn = rnA.client.listSessions();
+    await new Promise((r) => setTimeout(r, 10));
+
+    rnRt.resetCursors();
+    useNativeConfigAndLimits({
+      clientOpts: {
+        gatewayUrl: "https://gw-rn-b.example",
+        userId: "user_b",
+        getClientToken: async () => {
+          userBTokenCalls.push("rn");
+          return "rn_tok_b";
+        },
+        getTraceHeaders: () => {
+          userBTraceCalls.push("rn");
+          return { traceparent: "00-rn-b" };
+        },
+      },
+      authIdentityKey: "rn_id_b",
+      designPreview: false,
+      selectedAgentId: null,
+      setAgents: () => {},
+      setSelectedAgentId: () => {},
+      setError: () => {},
+    });
+    assert.equal(rnA.client.isAuthInvalidated(), true, "Superseded RN client must be invalidated synchronously");
+    release401Rn();
+    await assert.rejects(() => pendingRn, (e) => e instanceof Error && e.name === "AbortError");
+    assert.deepEqual(userBTokenCalls, []);
+    assert.deepEqual(userBTraceCalls, []);
+  } finally {
+    globalThis.fetch = origFetch;
+    delete globalThis.__invWebHooks;
+    delete globalThis.__invRnHooks;
+  }
+});
+
+test("OrrenArtifactPanel hooks discard unmount autosave when client.invalidateAuth() was called", async () => {
+  const harness = await createArtifactHooksHarness();
+  try {
+    const { useArtifactPanelDocument } = harness.hooksMod;
+    let invalidated = false;
+    const editCalls = [];
+    const fakeClient = {
+      isAuthInvalidated: () => invalidated,
+      invalidateAuth: () => {
+        invalidated = true;
+      },
+      getArtifact: async (id) => ({
+        artifact: {
+          _id: id,
+          type: "page",
+          title: "Doc",
+          markdown: "initial",
+          revision: 1,
+          effectiveRole: "owner",
+          comments: [],
+          tags: [],
+        },
+      }),
+      editArtifactPage: async (id, payload) => {
+        editCalls.push({ id, payload });
+        return { ok: true, revision: 2, markdown: payload.content };
+      },
+    };
+    const renderDoc = () => {
+      harness.resetCursors();
+      const doc = useArtifactPanelDocument({
+        artifactId: "art_sync_swap",
+        authIdentityKey: "identity_user_a",
+        client: fakeClient,
+      });
+      harness.runEffects();
+      return doc;
+    };
+    renderDoc();
+    await new Promise((r) => setTimeout(r, 10));
+    const loaded = renderDoc();
+    loaded.handleMarkdownChange("unsaved secret draft");
+    fakeClient.invalidateAuth();
+    harness.unmountAll();
+    assert.equal(
+      editCalls.length,
+      0,
+      "Unmounting after client.invalidateAuth() must discard queued autosaves without flushing"
+    );
+  } finally {
+    delete globalThis.__artHooks;
+  }
+});
+
+test("Web & RN message queue hooks guard async actions with sessionEpoch, authIdentityKey, and client invalidation", async () => {
+  const { build } = await import("esbuild");
+  const webRt = createSyncClientHookRuntime();
+  const rnRt = createSyncClientHookRuntime();
+  globalThis.__qWebHooks = webRt.hooks;
+  globalThis.__qRnHooks = rnRt.hooks;
+
+  const [webBuilt, rnBuilt] = await Promise.all([
+    build({
+      entryPoints: [path.join(rootDir, "ui-studio", "src", "context", "hooks", "use-message-queue.ts")],
+      bundle: true,
+      write: false,
+      format: "esm",
+      platform: "node",
+      plugins: [makeReactHookStubPlugin("__qWebHooks")],
+    }),
+    build({
+      entryPoints: [
+        path.join(rootDir, "ui-studio-react-native", "src", "context", "hooks", "use-native-queue.ts"),
+      ],
+      bundle: true,
+      write: false,
+      format: "esm",
+      platform: "node",
+      plugins: [makeReactHookStubPlugin("__qRnHooks")],
+    }),
+  ]);
+  const { useMessageQueue } = await import(
+    `data:text/javascript;base64,${Buffer.from(webBuilt.outputFiles[0].text).toString("base64")}`
+  );
+  const { useNativeQueue } = await import(
+    `data:text/javascript;base64,${Buffer.from(rnBuilt.outputFiles[0].text).toString("base64")}`
+  );
+
+  try {
+    let releaseCtx;
+    const webEnqueueCalls = [];
+    const webQueueWrites = [];
+    const webAttachCalls = [];
+    const webSessionEpoch = { current: 1 };
+    const webClientA = {
+      isAuthInvalidated: () => false,
+      enqueueMessage: async (sid, body) => {
+        webEnqueueCalls.push({ sid, body });
+        return { queue: { paused: false, pauseReason: null, items: [] }, dispatchedRunId: "run_1" };
+      },
+    };
+    const webParams = {
+      mode: "live",
+      readOnly: false,
+      persistentMode: false,
+      authIdentityKey: "id_a",
+      sessionEpoch: webSessionEpoch,
+      config: { behavior: {} },
+      hasLiveCredentials: true,
+      activeSessionId: "sess_a",
+      effectiveSelectedAgentId: "ag_1",
+      isRunning: false,
+      pendingAttachments: [],
+      messageQueue: { paused: false, pauseReason: null, items: [] },
+      editingQueuedMessage: null,
+      previewQueueMap: {},
+      previewQueueMapRef: { current: {} },
+      pausedByEditRef: { current: false },
+      clientRef: { current: webClientA },
+      persistentPayloadRef: { current: null },
+      setActiveSessionId: () => {},
+      setPendingAttachments: () => {},
+      setPreviewQueueMap: () => {},
+      setMessageQueue: (q) => webQueueWrites.push(q),
+      setEditingQueuedMessage: () => {},
+      setSteps: () => {},
+      setError: () => {},
+      createNewSession: async () => null,
+      loadSessionSteps: async () => {},
+      attachToRunStream: async (sid, rid) => webAttachCalls.push({ sid, rid }),
+      resolveOutgoingContexts: () =>
+        new Promise((r) => {
+          releaseCtx = () => r({ clientContext: { k: "v" } });
+        }),
+      runPreviewSimulation: () => {},
+    };
+    webRt.resetCursors();
+    const webApi = useMessageQueue(webParams);
+    const pendingWebEnq = webApi.enqueueMessage("hello from user A");
+    await new Promise((r) => setTimeout(r, 5));
+    webSessionEpoch.current += 1;
+    releaseCtx();
+    await pendingWebEnq;
+    assert.equal(webEnqueueCalls.length, 0, "Stale Web enqueueMessage must not hit network after epoch bump");
+    assert.equal(webQueueWrites.length, 0);
+    assert.equal(webAttachCalls.length, 0);
+
+    let releaseRnEnq;
+    const rnQueueWrites = [];
+    const rnAttachCalls = [];
+    const rnErrors = [];
+    const rnSessionEpoch = { current: 5 };
+    const rnClient = {
+      isAuthInvalidated: () => false,
+      enqueueMessage: () =>
+        new Promise((r) => {
+          releaseRnEnq = () =>
+            r({
+              queue: { paused: false, pauseReason: null, items: [{ _id: "stale_rn_q" }] },
+              dispatchedRunId: "run_rn_stale",
+            });
+        }),
+    };
+    rnRt.resetCursors();
+    const rnApi = useNativeQueue({
+      client: rnClient,
+      authIdentityKey: "rn_id_a",
+      sessionEpochRef: rnSessionEpoch,
+      activeSessionId: "rn_sess_a",
+      queue: { paused: false, pauseReason: null, items: [] },
+      setQueue: (q) => rnQueueWrites.push(q),
+      setEditingQueuedItem: () => {},
+      sendMessage: async () => {},
+      attachToRunStream: async (sid, rid) => rnAttachCalls.push({ sid, rid }),
+      resolveClientContext: async () => undefined,
+      reportError: (e) => rnErrors.push(e),
+    });
+    const pendingRnEnq = rnApi.enqueueMessage("hello RN");
+    await new Promise((r) => setTimeout(r, 5));
+    rnSessionEpoch.current += 1;
+    releaseRnEnq();
+    await pendingRnEnq;
+    assert.equal(rnQueueWrites.length, 0, "Stale RN enqueueMessage must not overwrite queue state");
+    assert.equal(rnAttachCalls.length, 0, "Stale RN enqueueMessage must not attach run stream");
+    assert.equal(rnErrors.length, 0);
+  } finally {
+    delete globalThis.__qWebHooks;
+    delete globalThis.__qRnHooks;
+  }
+});
+
+test("Provider and collection selections derive null synchronously during render on authIdentityKey switch", async () => {
+  const fs = await import("node:fs");
+  const webProviderSrc = fs.readFileSync(
+    path.join(rootDir, "ui-studio", "src", "context", "orren-provider.tsx"),
+    "utf8"
+  );
+  assert.ok(webProviderSrc.includes("artifactSelection.authIdentityKey === authIdentityKey"));
+  assert.ok(webProviderSrc.includes("databaseSelection.authIdentityKey === authIdentityKey"));
+
+  const webLayoutSrc = fs.readFileSync(
+    path.join(rootDir, "ui-studio", "src", "components", "templates", "orren-artifact-layout.tsx"),
+    "utf8"
+  );
+  assert.ok(webLayoutSrc.includes("key={`${authIdentityKey}:${dbId}`}"));
+
+  const webArtColSrc = fs.readFileSync(
+    path.join(rootDir, "ui-studio", "src", "components", "primitives", "orren-artifact-collection.tsx"),
+    "utf8"
+  );
+  assert.ok(webArtColSrc.includes("selectedArtifactState.authIdentityKey === authIdentityKey"));
+
+  const webDbSrc = fs.readFileSync(
+    path.join(rootDir, "ui-studio", "src", "components", "primitives", "orren-databases.tsx"),
+    "utf8"
+  );
+  assert.ok(webDbSrc.includes("selectedState.authIdentityKey === authIdentityKey"));
+  assert.ok(webDbSrc.includes("key={`${authIdentityKey}:${selectedId}`}"));
+
+  const rnArtSrc = fs.readFileSync(
+    path.join(rootDir, "ui-studio-react-native", "src", "components", "primitives", "orren-artifacts.tsx"),
+    "utf8"
+  );
+  assert.ok(rnArtSrc.includes("selectedState.authIdentityKey === authIdentityKey"));
+  assert.ok(rnArtSrc.includes("key={`${authIdentityKey}:${selectedId}`}"));
+});

@@ -253,9 +253,10 @@ function useArtifactCollectionState(
   const [searchResults, setSearchResults] = useState<
     OrrenArtifactSummary[] | null
   >(null);
-  const [selectedArtifactId, setSelectedArtifactId] = useState<string | null>(
-    initialArtifactId
-  );
+  const [selectedArtifactState, setSelectedArtifactState] = useState<{
+    authIdentityKey: string;
+    id: string | null;
+  }>(() => ({ authIdentityKey, id: initialArtifactId }));
   const [creatingFolder, setCreatingFolder] = useState(false);
   const [newFolderName, setNewFolderName] = useState("");
   const [creatingPage, setCreatingPage] = useState(false);
@@ -264,6 +265,24 @@ function useArtifactCollectionState(
   const prevIdentityRef = useRef(authIdentityKey);
   const authIdentityKeyRef = useRef(authIdentityKey);
   authIdentityKeyRef.current = authIdentityKey;
+
+  const selectedArtifactId =
+    selectedArtifactState.authIdentityKey === authIdentityKey
+      ? selectedArtifactState.id
+      : null;
+
+  const setSelectedArtifactId = useCallback<
+    React.Dispatch<React.SetStateAction<string | null>>
+  >((next) => {
+    setSelectedArtifactState((prev) => {
+      const currentIdentity = authIdentityKeyRef.current;
+      const currentId =
+        prev.authIdentityKey === currentIdentity ? prev.id : null;
+      const resolved =
+        typeof next === "function" ? next(currentId) : next;
+      return { authIdentityKey: currentIdentity, id: resolved };
+    });
+  }, []);
 
   useEffect(() => {
     if (prevIdentityRef.current === authIdentityKey) return;
@@ -283,7 +302,7 @@ function useArtifactCollectionState(
     setCreatingFolder(false);
     setNewFolderName("");
     setCreatingPage(false);
-  }, [authIdentityKey]);
+  }, [authIdentityKey, setSelectedArtifactId]);
 
   const loadWorkspace = useCallback(async () => {
     const seq = ++workspaceReqSeqRef.current;

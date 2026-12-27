@@ -220,11 +220,33 @@ export class OrrenNativeClient {
   private pendingTokenPromise: Promise<string | null> | null = null;
   private authEpoch = 0;
   private tokenFetchEpoch = 0;
+  private authInvalidated = false;
 
   constructor(opts: OrrenNativeClientOptions) {
     this.opts = opts;
     this.attestationProvider =
       opts.attestationProvider ?? createNativeAttestationProvider(opts.storage);
+  }
+
+  public isAuthInvalidated(): boolean {
+    return this.authInvalidated;
+  }
+
+  public invalidateAuth(): void {
+    this.authInvalidated = true;
+    this.authEpoch += 1;
+    this.tokenFetchEpoch += 1;
+    this.cachedToken = null;
+    this.cachedTokenExpiresAt = 0;
+    this.tokenRequiresPoP = false;
+    this.pendingTokenPromise = null;
+    this.remoteConfigCache = null;
+  }
+
+  private assertAuthEpoch(expectedEpoch: number): void {
+    if (this.authInvalidated || this.authEpoch !== expectedEpoch) {
+      throw this.createAuthEpochAbortError();
+    }
   }
 
   public getTrustedOrigins(): string[] {
@@ -528,6 +550,9 @@ export class OrrenNativeClient {
   }
 
   public async resolveAccessToken(forceRefresh = false): Promise<string | null> {
+    if (this.authInvalidated) {
+      throw this.createAuthEpochAbortError();
+    }
     if (this.opts.proxyUrl && !this.opts.getClientToken && !this.opts.authToken && !this.opts.mobileEmbedId) {
       return null;
     }
@@ -563,9 +588,15 @@ export class OrrenNativeClient {
         let mobileDeviceKeyId: string | undefined;
         if (useMobileAttestation && embedId) {
           const attested = await this.ensureAttestedDevice();
+          if (this.authInvalidated) {
+            throw this.createAuthEpochAbortError();
+          }
           mobileDeviceKeyId = attested.keyId;
         }
         const res = await getClientTokenFn({ mobileDeviceKeyId });
+        if (this.authInvalidated) {
+          throw this.createAuthEpochAbortError();
+        }
         if (this.authEpoch !== epoch) {
           return this.resolveAccessToken(forceRefresh);
         }
@@ -593,6 +624,9 @@ export class OrrenNativeClient {
 
       if (mobileEmbedId) {
         const tok = await this.refreshAttestedMobileToken();
+        if (this.authInvalidated) {
+          throw this.createAuthEpochAbortError();
+        }
         if (this.authEpoch !== epoch) {
           return this.resolveAccessToken(forceRefresh);
         }
@@ -634,14 +668,13 @@ export class OrrenNativeClient {
     expectedEpoch?: number
   ): Promise<Record<string, string>> {
     const requestEpoch = expectedEpoch ?? this.authEpoch;
+    this.assertAuthEpoch(requestEpoch);
     const traceparent = this.opts.traceparent;
     const tracestate = this.opts.tracestate;
     const getTraceHeaders = this.opts.getTraceHeaders;
     const headers: Record<string, string> = { ...(extraHeaders ?? {}) };
     const token = await this.resolveAccessToken(forceRefreshToken);
-    if (this.authEpoch !== requestEpoch) {
-      throw this.createAuthEpochAbortError();
-    }
+    this.assertAuthEpoch(requestEpoch);
     if (token) {
       headers.Authorization = `Bearer ${token}`;
       if (this.tokenRequiresPoP) {
@@ -663,9 +696,7 @@ export class OrrenNativeClient {
           pathname: gatewayPathname,
           accessToken: token,
         });
-        if (this.authEpoch !== requestEpoch) {
-          throw this.createAuthEpochAbortError();
-        }
+        this.assertAuthEpoch(requestEpoch);
       }
     }
     if (traceparent) {
@@ -677,9 +708,7 @@ export class OrrenNativeClient {
     if (getTraceHeaders) {
       try {
         const dynamicHeaders = await getTraceHeaders();
-        if (this.authEpoch !== requestEpoch) {
-          throw this.createAuthEpochAbortError();
-        }
+        this.assertAuthEpoch(requestEpoch);
         if (dynamicHeaders && typeof dynamicHeaders === "object") {
           for (const [key, val] of Object.entries(dynamicHeaders)) {
             const lower = key.toLowerCase();
@@ -708,6 +737,7 @@ export class OrrenNativeClient {
     body?: unknown
   ): Promise<T> {
     const requestEpoch = this.authEpoch;
+    this.assertAuthEpoch(requestEpoch);
     const apiBase = this.getApiBaseUrl();
     const url = `${apiBase}${path}`;
     const execute = async (forceRefresh: boolean) => {
@@ -718,9 +748,7 @@ export class OrrenNativeClient {
         forceRefresh,
         requestEpoch
       );
-      if (this.authEpoch !== requestEpoch) {
-        throw this.createAuthEpochAbortError();
-      }
+      this.assertAuthEpoch(requestEpoch);
       return fetch(url, {
         method,
         headers,
@@ -730,9 +758,7 @@ export class OrrenNativeClient {
 
     let res = await execute(false);
     if (res.status === 401 && !this.opts.authToken && !this.opts.proxyUrl) {
-      if (this.authEpoch !== requestEpoch) {
-        throw this.createAuthEpochAbortError();
-      }
+      this.assertAuthEpoch(requestEpoch);
       res = await execute(true);
     }
 
@@ -784,9 +810,11 @@ export class OrrenNativeClient {
     body: unknown | undefined,
     onEvent: (event: OrrenStreamEvent) => void,
     forceRefresh: boolean,
-    signal?: AbortSignal
+    signal?: AbortSignal,
+    expectedEpoch?: number
   ): Promise<void> {
-    const requestEpoch = this.authEpoch;
+    const requestEpoch = expectedEpoch ?? this.authEpoch;
+    this.assertAuthEpoch(requestEpoch);
     const apiBase = this.getApiBaseUrl();
     const url = `${apiBase}${path}`;
     const headers = await this.buildRequestHeaders(
@@ -799,9 +827,7 @@ export class OrrenNativeClient {
       forceRefresh,
       requestEpoch
     );
-    if (this.authEpoch !== requestEpoch) {
-      throw this.createAuthEpochAbortError();
-    }
+    this.assertAuthEpoch(requestEpoch);
 
     if (typeof XMLHttpRequest !== "undefined") {
       await new Promise<void>((resolve, reject) => {
@@ -968,8 +994,18 @@ export class OrrenNativeClient {
     onEvent: (event: OrrenStreamEvent) => void,
     signal?: AbortSignal
   ): Promise<void> {
+    const requestEpoch = this.authEpoch;
+    this.assertAuthEpoch(requestEpoch);
     try {
-      await this.streamSseAttempt(method, path, body, onEvent, false, signal);
+      await this.streamSseAttempt(
+        method,
+        path,
+        body,
+        onEvent,
+        false,
+        signal,
+        requestEpoch
+      );
     } catch (err) {
       if (
         err instanceof OrrenApiError &&
@@ -978,7 +1014,16 @@ export class OrrenNativeClient {
         !this.opts.proxyUrl &&
         !signal?.aborted
       ) {
-        await this.streamSseAttempt(method, path, body, onEvent, true, signal);
+        this.assertAuthEpoch(requestEpoch);
+        await this.streamSseAttempt(
+          method,
+          path,
+          body,
+          onEvent,
+          true,
+          signal,
+          requestEpoch
+        );
         return;
       }
       throw err;
@@ -1444,6 +1489,7 @@ export class OrrenNativeClient {
     fileId: string
   ): Promise<{ uri: string; headers: Record<string, string> }> {
     const requestEpoch = this.authEpoch;
+    this.assertAuthEpoch(requestEpoch);
     const apiBase = this.getApiBaseUrl();
     const path = this.getFileDownloadPath(sessionId, fileId);
     const headers = await this.buildRequestHeaders(
@@ -1453,9 +1499,7 @@ export class OrrenNativeClient {
       false,
       requestEpoch
     );
-    if (this.authEpoch !== requestEpoch) {
-      throw this.createAuthEpochAbortError();
-    }
+    this.assertAuthEpoch(requestEpoch);
     return {
       uri: `${apiBase}${path}`,
       headers,
@@ -1592,6 +1636,7 @@ export class OrrenNativeClient {
     error?: string;
   }> {
     const requestEpoch = this.authEpoch;
+    this.assertAuthEpoch(requestEpoch);
     const apiBase = this.getApiBaseUrl();
     const path = `/artifacts/${encodeURIComponent(artifactId)}`;
     const url = `${apiBase}${path}`;
@@ -1603,9 +1648,7 @@ export class OrrenNativeClient {
         forceRefresh,
         requestEpoch
       );
-      if (this.authEpoch !== requestEpoch) {
-        throw this.createAuthEpochAbortError();
-      }
+      this.assertAuthEpoch(requestEpoch);
       return fetch(url, {
         method: "PATCH",
         headers,
@@ -1615,9 +1658,7 @@ export class OrrenNativeClient {
 
     let res = await execute(false);
     if (res.status === 401 && !this.opts.authToken && !this.opts.proxyUrl) {
-      if (this.authEpoch !== requestEpoch) {
-        throw this.createAuthEpochAbortError();
-      }
+      this.assertAuthEpoch(requestEpoch);
       res = await execute(true);
     }
 
