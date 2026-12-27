@@ -2832,7 +2832,7 @@ test("RN OrrenProvider and useNativeSessions scope selectedAgentId to authIdenti
   ]);
   try {
     const renderProv = (authToken, agentId) => {
-      provRt.resetCursors(); const el = OrrenProvider({ gatewayUrl: "https://gw.example", authToken, agentId, children: null }); provRt.runEffects(); return el.props.value;
+      provRt.resetCursors(); const outer = OrrenProvider({ gatewayUrl: "https://gw.example", authToken, agentId, children: null }); const el = typeof outer.type === "function" ? outer.type(outer.props) : outer; provRt.runEffects(); return el.props.value;
     };
     let val = renderProv("tok_a", undefined);
     await val.selectAgent("agent_a");

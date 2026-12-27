@@ -1,6 +1,7 @@
 import {
   ORREN_LIMIT_ERROR_CODES,
   decodeJwtExpiryMs,
+  deriveAuthIdentityKey,
   deriveTrustedOAuthOrigins,
   flushSseJsonBuffer,
   mapLimitCodeToStatus,
@@ -307,10 +308,27 @@ export class OrrenNativeClient {
 
   public updateOptions(next: OrrenNativeClientOptions): void {
     const prev = this.opts;
+    const prevIdentityKey = deriveAuthIdentityKey({
+      authToken: prev.authToken,
+      userId: prev.userId,
+      embedId: prev.embedId,
+      mobileEmbedId: prev.mobileEmbedId,
+      proxyUrl: prev.proxyUrl,
+      gatewayUrl: prev.gatewayUrl,
+    });
+    const nextIdentityKey = deriveAuthIdentityKey({
+      authToken: next.authToken,
+      userId: next.userId,
+      embedId: next.embedId,
+      mobileEmbedId: next.mobileEmbedId,
+      proxyUrl: next.proxyUrl,
+      gatewayUrl: next.gatewayUrl,
+    });
+    const tokenChanged = prev.authToken !== next.authToken;
     const identityChanged =
+      nextIdentityKey !== prevIdentityKey ||
       prev.gatewayUrl !== next.gatewayUrl ||
       prev.proxyUrl !== next.proxyUrl ||
-      prev.authToken !== next.authToken ||
       prev.embedId !== next.embedId ||
       prev.mobileEmbedId !== next.mobileEmbedId ||
       prev.useMobileAttestation !== next.useMobileAttestation ||
@@ -340,6 +358,9 @@ export class OrrenNativeClient {
       if (!this.authInvalidated) {
         this.authAbortController = new AbortController();
       }
+    } else if (tokenChanged) {
+      this.cachedToken = null;
+      this.cachedTokenExpiresAt = 0;
     }
   }
 

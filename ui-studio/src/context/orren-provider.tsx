@@ -289,15 +289,19 @@ function useAgentNamesById(
   }, [agents, persistentPayload]);
 }
 
-export function OrrenProvider(props: OrrenProviderProps) {
+type OrrenProviderInnerProps = OrrenProviderProps & {
+  authIdentityKey: string;
+};
+
+function OrrenProviderInner(props: OrrenProviderInnerProps) {
+  const { authIdentityKey } = props;
   const mode = props.mode ?? "live";
   const readOnly = props.readOnly ?? false;
   const persistentMode = props.persistentMode ?? false;
 
-  const core = useCoreProviderState(props);
+  const core = useCoreProviderState(props, authIdentityKey);
   const rawArtifacts = useArtifactsState(props.initialArtifactId);
   const rawDatabases = useDatabasesState();
-  const authIdentityKey = useProviderAuthIdentityKey(props);
   const { artifacts, databases } = useScopedProviderPanels(
     authIdentityKey,
     props.initialArtifactId,
@@ -483,6 +487,17 @@ export function OrrenProvider(props: OrrenProviderProps) {
         </OrrenImageGalleryProvider>
       </div>
     </OrrenContext.Provider>
+  );
+}
+
+export function OrrenProvider(props: OrrenProviderProps) {
+  const authIdentityKey = useProviderAuthIdentityKey(props);
+  return (
+    <OrrenProviderInner
+      key={authIdentityKey}
+      {...props}
+      authIdentityKey={authIdentityKey}
+    />
   );
 }
 

@@ -833,3 +833,674 @@ test("RN OrrenNativeClient.invalidateAuth immediately invokes xhr.abort() on XML
     else globalThis.XMLHttpRequest = origXhr;
   }
 });
+
+test("Web OrrenProvider remounts provider-level state atomically via OrrenProviderInner key", async () => {
+  const rt = createReconcilingReactRuntime();
+  globalThis.__webInnerIsoHooks = rt.hooks;
+  const innerLifecycle = [];
+  let setMockSelectedAgent = () => {};
+  let setMockLockout = () => {};
+
+  globalThis.__webInnerEmbedHook = () => {
+    const [selectedAgentId, setSelectedAgentId] = rt.hooks.useState(null);
+    const [hardLockoutInfo, setHardLockoutInfo] = rt.hooks.useState(null);
+    setMockSelectedAgent = setSelectedAgentId;
+    setMockLockout = setHardLockoutInfo;
+    rt.hooks.useEffect(() => {
+      innerLifecycle.push("mount");
+      return () => innerLifecycle.push("unmount");
+    }, []);
+    return {
+      agents: [],
+      selectedAgent: null,
+      selectedAgentId,
+      setSelectedAgentId,
+      effectiveSelectedAgentId: selectedAgentId,
+      config: { identity: {}, behavior: {}, theme: { mode: "light" }, limitUi: {} },
+      cssVars: {},
+      hardLockoutInfo,
+      endUserStatus: null,
+      trustedOAuthOrigins: [],
+      hasLiveCredentials: true,
+      clientRef: { current: null },
+      sessionContextRef: { current: null },
+      resolveOutgoingContexts: async () => ({}),
+    };
+  };
+
+  const { OrrenProvider, useOrren } = await loadBundledTs(
+    ["ui-studio", "src", "context", "orren-provider.tsx"],
+    [
+      makeReconcilerStubPlugin("__webInnerIsoHooks", {
+        "^clsx$": "export const clsx = (...a) => a.filter(Boolean).join(' '); export default clsx;",
+        "^tailwind-merge$": "export const twMerge = (s) => s;",
+        "orren-limit-banner$": "export const OrrenLimitBanner = () => null;",
+        "orren-image-gallery$":
+          "export const OrrenImageGalleryProvider = ({ children }) => children; export const OrrenImageGallery = () => null;",
+        "use-embed-config$":
+          "export const mergeOrrenConfig = (c) => c; export const useEmbedConfig = (...a) => globalThis.__webInnerEmbedHook(...a);",
+        "use-artifacts-state$":
+          "export const buildArtifactCommentsPrompt = () => ''; export const useArtifactsState = () => ({ activeArtifactId: null, activeArtifactIdRef: { current: null }, setActiveArtifactId: () => {}, openArtifact: () => {}, closeArtifact: () => {} });",
+        "use-databases-state$":
+          "export const useDatabasesState = () => ({ activeDatabaseId: null, activeTableId: null, activeDatabaseIdRef: { current: null }, activeTableIdRef: { current: null }, setActiveDatabaseId: () => {}, setActiveTableId: () => {}, openDatabase: () => {}, closeDatabase: () => {} });",
+        "use-preview-simulation$":
+          "export const usePreviewSimulation = () => ({ runPreviewSimulation: () => {} });",
+        "use-session-stream$":
+          "export const useSessionStream = () => ({ attachToRunStream: async () => {}, handleStreamEvent: () => {}, sendMessage: async () => {} });",
+        "use-sessions-lifecycle$":
+          "export const useSessionsLifecycle = () => ({ sessions: [], archivedSessions: [], createNewSession: async () => null, loadSessionSteps: async () => {}, refreshSessions: async () => {}, selectSession: async () => {}, refreshActiveSession: async () => {} });",
+        "use-message-queue$":
+          "export const useMessageQueue = () => ({ enqueueMessage: async () => {}, updatePreviewQueue: (s) => s, midRunDefaultOverride: null });",
+        "use-approvals-and-questions$": "export const useApprovalsAndQuestions = () => ({});",
+        "use-memory-and-files$":
+          "export const useMemoryAndFiles = () => ({ refreshSessionFilesFor: async () => {}, gallery: {} });",
+        "use-persistent-workspace$":
+          "export const usePersistentWorkspace = () => ({ effectivePersistentPayload: { started: [], available: [] } });",
+        "build-provider-value$":
+          "export const buildProviderContextValue = ({ authIdentityKey, core, env }) => ({ authIdentityKey, steps: core.steps, setSteps: core.setSteps, activeSessionId: core.activeSessionId, setActiveSessionId: core.setActiveSessionId, activeSessionDoc: core.activeSessionDoc, seed: core.seed, selectedAgentId: env.selectedAgentId, hardLockoutInfo: env.hardLockoutInfo });",
+      }),
+    ],
+    { jsx: "automatic" }
+  );
+
+  try {
+    let latestCtx = null;
+    let lockoutRenderedWith = null;
+    function ContextProbe() {
+      latestCtx = useOrren();
+      return null;
+    }
+
+    const tokenA1 = makeJwt({ sub: "user_a", orgId: "org_1", exp: 1900000100 });
+    const tokenA2 = makeJwt({ sub: "user_a", orgId: "org_1", exp: 1900009999 });
+    const tokenB = makeJwt({ sub: "user_b", orgId: "org_1", exp: 1900009999 });
+    const seedTranscriptA = {
+      session: { _id: "sess_a", title: "User A Seed" },
+      steps: [{ _id: "st_a1", type: "user_message", content: "secret A" }],
+    };
+
+    const render = (extraProps) =>
+      rt.render(
+        rt.hooks.jsx(OrrenProvider, {
+          gatewayUrl: "https://gw.example",
+          organizationId: "org_1",
+          renderLimitState: (info) => {
+            lockoutRenderedWith = info;
+            return rt.hooks.jsx(ContextProbe, {});
+          },
+          ...extraProps,
+          children: rt.hooks.jsx(ContextProbe, {}),
+        })
+      );
+
+    // 1. Mount User A with initialTranscript seed and mutate provider-level state
+    const rootA1 = render({
+      authToken: tokenA1,
+      initialSessionId: "sess_a",
+      initialTranscript: seedTranscriptA,
+    });
+    const innerA1 = rootA1.children[0];
+    assert.ok(innerA1 && typeof innerA1.key === "string" && innerA1.key.length > 0);
+    assert.equal(latestCtx.activeSessionId, "sess_a");
+    assert.equal(latestCtx.steps.length, 1);
+    assert.equal(latestCtx.seed?.authIdentityKey, latestCtx.authIdentityKey);
+
+    latestCtx.setSteps([{ _id: "st_a2", type: "assistant_message", content: "mutated A" }]);
+    latestCtx.setActiveSessionId("sess_a_live");
+    setMockSelectedAgent("agent_a");
+    setMockLockout({ code: "end_user_quota_exceeded", message: "Locked for A" });
+    render({ authToken: tokenA1, initialSessionId: "sess_a", initialTranscript: seedTranscriptA });
+    assert.equal(lockoutRenderedWith?.code, "end_user_quota_exceeded");
+    assert.equal(latestCtx.activeSessionId, "sess_a_live");
+    assert.equal(latestCtx.steps[0]._id, "st_a2");
+    assert.equal(latestCtx.selectedAgentId, "agent_a");
+    assert.equal(latestCtx.hardLockoutInfo?.code, "end_user_quota_exceeded");
+
+    // 2. Routine JWT refresh keeps OrrenProviderInner mounted and preserves state
+    const rootA2 = render({
+      authToken: tokenA2,
+      initialSessionId: "sess_a",
+      initialTranscript: seedTranscriptA,
+    });
+    assert.equal(rootA2.children[0].key, innerA1.key);
+    assert.deepEqual(innerLifecycle, ["mount"]);
+    assert.equal(latestCtx.activeSessionId, "sess_a_live");
+    assert.equal(latestCtx.selectedAgentId, "agent_a");
+    assert.equal(latestCtx.hardLockoutInfo?.code, "end_user_quota_exceeded");
+
+    // 3. Switch to User B -> OrrenProviderInner remounts atomically with zero stale carryover
+    lockoutRenderedWith = null;
+    const rootB = render({
+      authToken: tokenB,
+      initialSessionId: "sess_b",
+    });
+    assert.notEqual(rootB.children[0].key, innerA1.key);
+    assert.deepEqual(innerLifecycle, ["mount", "unmount", "mount"]);
+    assert.equal(lockoutRenderedWith, null);
+    assert.equal(latestCtx.activeSessionId, "sess_b");
+    assert.equal(latestCtx.activeSessionDoc, null);
+    assert.deepEqual(latestCtx.steps, []);
+    assert.equal(latestCtx.seed, undefined);
+    assert.equal(latestCtx.selectedAgentId, null);
+    assert.equal(latestCtx.hardLockoutInfo, null);
+  } finally {
+    rt.unmount();
+    delete globalThis.__webInnerIsoHooks;
+    delete globalThis.__webInnerEmbedHook;
+  }
+});
+
+test("RN OrrenProvider remounts provider-level state atomically via OrrenProviderInner key", async () => {
+  const rt = createReconcilingReactRuntime();
+  globalThis.__rnInnerIsoHooks = rt.hooks;
+  const innerLifecycle = [];
+  let setMockLockout = () => {};
+  let capturedSetSteps = () => {};
+  let capturedSetSessionId = () => {};
+
+  globalThis.__rnInnerConfigHook = () => {
+    const [hardLockoutInfo, setHardLockoutInfo] = rt.hooks.useState(null);
+    setMockLockout = setHardLockoutInfo;
+    rt.hooks.useEffect(() => {
+      innerLifecycle.push("mount");
+      return () => innerLifecycle.push("unmount");
+    }, []);
+    return {
+      client: { isAuthInvalidated: () => false },
+      config: { layout: {}, identity: {}, behavior: {}, theme: {}, limitUi: {} },
+      theme: {},
+      adapters: {},
+      trustedOAuthOrigins: [],
+      isLoadingConfig: false,
+      endUserStatus: null,
+      limitError: null,
+      hardLockoutInfo,
+      refreshEndUserStatus: async () => null,
+      reportError: () => {},
+    };
+  };
+
+  globalThis.__rnInnerSessionsHook = (params) => {
+    capturedSetSteps = params.setSteps;
+    capturedSetSessionId = params.setActiveSessionId;
+    return {
+      sessions: [],
+      persistentAgents: [],
+      setSessions: () => {},
+      selectAgent: (id) => params.setSelectedAgentId(id),
+      loadSessionDetail: async () => {},
+      refreshSessions: async () => {},
+    };
+  };
+
+  const { OrrenProvider, useOrren } = await loadBundledTs(
+    ["ui-studio-react-native", "src", "context", "orren-provider.tsx"],
+    [
+      makeReconcilerStubPlugin("__rnInnerIsoHooks", {
+        "^react-native$":
+          "export const Linking = { openURL: async () => {} }; export const useColorScheme = () => 'light'; export const View = () => null; export const Text = () => null; export const Pressable = () => null;",
+        "orren-limit-banner$": "export const OrrenLimitBanner = () => null;",
+        "use-native-config-and-limits$":
+          "export const useNativeConfigAndLimits = (...a) => globalThis.__rnInnerConfigHook(...a);",
+        "use-native-sessions$":
+          "export const useNativeSessions = (...a) => globalThis.__rnInnerSessionsHook(...a);",
+        "use-native-stream$":
+          "export const useNativeStream = () => ({ sendMessage: async () => {}, attachToRunStream: async () => {}, streamResumedTurn: async () => {}, resolveClientContext: async () => ({}) });",
+        "use-native-queue$": "export const useNativeQueue = () => ({});",
+        "use-native-interactions$": "export const useNativeInteractions = () => ({});",
+      }),
+    ],
+    { jsx: "automatic" }
+  );
+
+  try {
+    let latestCtx = null;
+    let lockoutRenderedWith = null;
+    function NativeProbe() {
+      latestCtx = useOrren();
+      return null;
+    }
+
+    const tokenA1 = makeJwt({ sub: "rn_u1", orgId: "org_1", exp: 1900000100 });
+    const tokenA2 = makeJwt({ sub: "rn_u1", orgId: "org_1", exp: 1900009999 });
+    const tokenB = makeJwt({ sub: "rn_u2", orgId: "org_1", exp: 1900009999 });
+
+    const render = (extraProps) =>
+      rt.render(
+        rt.hooks.jsx(OrrenProvider, {
+          gatewayUrl: "https://gw.example",
+          renderLimitState: (info) => {
+            lockoutRenderedWith = info;
+            return rt.hooks.jsx(NativeProbe, {});
+          },
+          ...extraProps,
+          children: rt.hooks.jsx(NativeProbe, {}),
+        })
+      );
+
+    // 1. Mount RN User A and mutate provider-level state
+    const rootA1 = render({ authToken: tokenA1, agentId: "default_a", initialSessionId: "rn_s1" });
+    const innerA1 = rootA1.children[0];
+    assert.ok(innerA1 && typeof innerA1.key === "string" && innerA1.key.length > 0);
+    latestCtx.selectAgent("agent_custom_a");
+    latestCtx.openGallery({ images: [{ url: "https://img.example/a.png" }], initialIndex: 0 });
+    capturedSetSteps([{ _id: "rn_st_1", type: "assistant_message", content: "secret rn A" }]);
+    capturedSetSessionId("rn_s1_live");
+    setMockLockout({ code: "end_user_disabled", message: "Locked RN A" });
+    render({ authToken: tokenA1, agentId: "default_a", initialSessionId: "rn_s1" });
+    assert.equal(lockoutRenderedWith?.code, "end_user_disabled");
+    assert.equal(latestCtx.selectedAgentId, "agent_custom_a");
+    assert.equal(latestCtx.activeSessionId, "rn_s1_live");
+    assert.equal(latestCtx.steps.length, 1);
+    assert.ok(latestCtx.gallery);
+    assert.equal(latestCtx.hardLockoutInfo?.code, "end_user_disabled");
+
+    // 2. Routine JWT refresh preserves RN OrrenProviderInner mount and state
+    const rootA2 = render({ authToken: tokenA2, agentId: "default_a", initialSessionId: "rn_s1" });
+    assert.equal(rootA2.children[0].key, innerA1.key);
+    assert.deepEqual(innerLifecycle, ["mount"]);
+    assert.equal(latestCtx.selectedAgentId, "agent_custom_a");
+    assert.equal(latestCtx.activeSessionId, "rn_s1_live");
+    assert.equal(latestCtx.steps.length, 1);
+    assert.equal(latestCtx.hardLockoutInfo?.code, "end_user_disabled");
+
+    // 3. Identity switch remounts RN OrrenProviderInner atomically with clean initial state
+    lockoutRenderedWith = null;
+    const rootB = render({ authToken: tokenB, agentId: "default_b", initialSessionId: "rn_s2" });
+    assert.notEqual(rootB.children[0].key, innerA1.key);
+    assert.deepEqual(innerLifecycle, ["mount", "unmount", "mount"]);
+    assert.equal(lockoutRenderedWith, null);
+    assert.equal(latestCtx.selectedAgentId, "default_b");
+    assert.equal(latestCtx.activeSessionId, "rn_s2");
+    assert.deepEqual(latestCtx.steps, []);
+    assert.equal(latestCtx.gallery, null);
+    assert.equal(latestCtx.hardLockoutInfo, null);
+  } finally {
+    rt.unmount();
+    delete globalThis.__rnInnerIsoHooks;
+    delete globalThis.__rnInnerConfigHook;
+    delete globalThis.__rnInnerSessionsHook;
+  }
+});
+
+test("Web seed rejects mismatched authIdentityKey within same org and loadSessionSteps clears seeded steps on 403/404", async () => {
+  const coreRt = createReconcilingReactRuntime();
+  const lifeRt = createReconcilingReactRuntime();
+  globalThis.__seedCoreHooks = coreRt.hooks;
+  globalThis.__seedLifeHooks = lifeRt.hooks;
+
+  const [{ useCoreProviderState }, { useSessionsLifecycle }, { OrrenApiError }] = await Promise.all([
+    loadBundledTs(
+      ["ui-studio", "src", "context", "hooks", "use-core-provider-state.ts"],
+      [makeReconcilerStubPlugin("__seedCoreHooks")]
+    ),
+    loadBundledTs(
+      ["ui-studio", "src", "context", "hooks", "use-sessions-lifecycle.ts"],
+      [makeReconcilerStubPlugin("__seedLifeHooks")]
+    ),
+    import(pathToFileURL(webDistEsm).href),
+  ]);
+
+  try {
+    const tokenA = makeJwt({ sub: "user_a", orgId: "org_shared", exp: 1900000100 });
+    const tokenB = makeJwt({ sub: "user_b", orgId: "org_shared", exp: 1900000100 });
+    const seededTranscript = {
+      session: { _id: "sess_shared_id", title: "User A Transcript" },
+      steps: [{ _id: "step_secret_a", type: "assistant_message", content: "private A" }],
+    };
+
+    // 1. useCoreProviderState binds seed.authIdentityKey
+    let capturedCore = null;
+    function CoreHost(props) {
+      capturedCore = useCoreProviderState(props, props.boundKey);
+      return null;
+    }
+    coreRt.render(
+      coreRt.hooks.jsx(CoreHost, {
+        mode: "live",
+        gatewayUrl: "https://gw.example",
+        organizationId: "org_shared",
+        authToken: tokenA,
+        initialSessionId: "sess_shared_id",
+        initialTranscript: seededTranscript,
+        boundKey: "identity_a",
+      })
+    );
+    assert.equal(capturedCore.seed?.organizationId, "org_shared");
+    assert.equal(capturedCore.seed?.authIdentityKey, "identity_a");
+    assert.equal(capturedCore.seed?.transcript, seededTranscript);
+
+    // 2. useSessionsLifecycle rejects seed when organizationId matches but authIdentityKey differs
+    let stepsState = [...seededTranscript.steps];
+    let docState = seededTranscript.session;
+    let errorState = null;
+    let getSessionImpl = async () => ({ session: seededTranscript.session, steps: seededTranscript.steps });
+    const mockClient = {
+      isAuthInvalidated: () => false,
+      listSessions: async () => ({ sessions: [], isDone: true, nextCursor: null }),
+      getSession: (sid) => getSessionImpl(sid),
+      listRuns: async () => ({ runs: [] }),
+    };
+
+    let lifeApi = null;
+    function LifeHost(props) {
+      lifeApi = useSessionsLifecycle({
+        mode: "live",
+        readOnly: false,
+        persistentMode: false,
+        config: { layout: {}, identity: {}, behavior: {}, theme: {}, limitUi: {} },
+        hasLiveCredentials: true,
+        gatewayUrl: "https://gw.example",
+        organizationId: "org_shared",
+        authToken: props.authToken,
+        authIdentityKey: props.authIdentityKey,
+        initialSessionId: "sess_shared_id",
+        liveSessionsHasMore: false,
+        liveSessionsLoadingMore: false,
+        seed: capturedCore.seed,
+        agents: [],
+        effectiveSelectedAgentId: null,
+        activeSessionId: "sess_shared_id",
+        isRunning: false,
+        previewStepsMap: {},
+        clientRef: { current: mockClient },
+        sessionEpoch: { current: 1 },
+        sessionContextRef: { current: null },
+        previewQueueMapRef: { current: {} },
+        loadSessionStepsRef: { current: null },
+        refreshSessionsRef: { current: null },
+        setSelectedAgentId: () => {},
+        setActiveSessionId: () => {},
+        setActiveSessionDoc: (v) => { docState = typeof v === "function" ? v(docState) : v; },
+        setActiveAgentVersion: () => {},
+        setSessions: () => {},
+        setSteps: (v) => { stepsState = typeof v === "function" ? v(stepsState) : v; },
+        setPreviewStepsMap: () => {},
+        setStepsLoading: () => {},
+        setPendingApprovals: () => {},
+        setPendingQuestions: () => {},
+        setSessionFeedbackList: () => {},
+        setPendingAttachments: () => {},
+        setSessionFiles: () => {},
+        setPreviewQueueMap: () => {},
+        setMessageQueue: () => {},
+        setError: (v) => { errorState = typeof v === "function" ? v(errorState) : v; },
+        gatewaySessions: [],
+        resetStreamingState: () => {},
+        attachToRunStream: async () => {},
+        refreshSessionFilesFor: async () => {},
+        resolveOutgoingContexts: async () => ({}),
+        runPreviewSimulation: () => {},
+      });
+      return null;
+    }
+
+    // Same org, DIFFERENT authIdentityKey: seed must be rejected (never hydrated)
+    getSessionImpl = () => new Promise(() => {});
+    lifeRt.render(
+      lifeRt.hooks.jsx(LifeHost, { authToken: tokenB, authIdentityKey: "identity_b" })
+    );
+    assert.deepEqual(stepsState, [], "Mismatched authIdentityKey within same org must reject seeded steps");
+    assert.equal(docState, null, "Mismatched authIdentityKey within same org must reject seeded session doc");
+
+    // 3. Matching authIdentityKey hydrates seed, then 403 and 404 clear seeded steps even when keepInitialSteps=true
+    for (const status of [403, 404]) {
+      stepsState = [...seededTranscript.steps];
+      docState = seededTranscript.session;
+      errorState = null;
+      getSessionImpl = async () => {
+        throw new OrrenApiError(`HTTP ${status}`, status);
+      };
+      lifeRt.render(
+        lifeRt.hooks.jsx(LifeHost, { authToken: tokenA, authIdentityKey: "identity_a" })
+      );
+      await lifeApi.loadSessionSteps("sess_shared_id", true, true);
+      assert.deepEqual(
+        stepsState,
+        [],
+        `loadSessionSteps must clear seeded steps on HTTP ${status} even when keepInitialSteps=true`
+      );
+      assert.equal(
+        docState,
+        null,
+        `loadSessionSteps must clear activeSessionDoc on HTTP ${status} even when keepInitialSteps=true`
+      );
+      assert.equal(errorState, `HTTP ${status}`);
+    }
+  } finally {
+    coreRt.unmount();
+    lifeRt.unmount();
+    delete globalThis.__seedCoreHooks;
+    delete globalThis.__seedLifeHooks;
+  }
+});
+
+test("Web OrrenRestClient.updateOptions preserves active streams on routine JWT refresh and aborts on identity switch", async () => {
+  const { OrrenRestClient } = await import(pathToFileURL(webDistEsm).href);
+  const origFetch = globalThis.fetch;
+
+  const tokenA1 = makeJwt({ sub: "user_1", orgId: "org_1", exp: 1900000100 });
+  const tokenA2 = makeJwt({ sub: "user_1", orgId: "org_1", exp: 1900009999 });
+  const tokenDiffSub = makeJwt({ sub: "user_2", orgId: "org_1", exp: 1900009999 });
+  const tokenDiffOrg = makeJwt({ sub: "user_1", orgId: "org_2", exp: 1900009999 });
+
+  try {
+    // 1. Routine same-user JWT refresh keeps active SSE stream alive and uses fresh JWT on next request
+    let streamController;
+    const authHeaders = [];
+    const signals = [];
+    globalThis.fetch = async (url, init = {}) => {
+      signals.push(init.signal);
+      const auth = init.headers instanceof Headers
+        ? init.headers.get("Authorization")
+        : init.headers?.Authorization;
+      authHeaders.push(auth);
+      if (String(url).includes("/messages")) {
+        const body = new ReadableStream({
+          start(ctrl) {
+            streamController = ctrl;
+          },
+        });
+        return new Response(body, {
+          status: 200,
+          headers: { "content-type": "text/event-stream" },
+        });
+      }
+      return new Response(JSON.stringify({ agents: [] }), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      });
+    };
+
+    const client = new OrrenRestClient({
+      gatewayUrl: "https://gw.example",
+      authToken: tokenA1,
+    });
+    const received = [];
+    const streamProm = client.sendMessageStream(
+      "sess_1",
+      { content: "hello" },
+      (ev) => received.push(ev)
+    );
+    await new Promise((r) => setTimeout(r, 0));
+    assert.equal(signals[0].aborted, false);
+
+    // Rotate JWT for same (sub, orgId) with newer exp
+    client.updateOptions({
+      gatewayUrl: "https://gw.example",
+      authToken: tokenA2,
+    });
+    assert.equal(
+      signals[0].aborted,
+      false,
+      "Routine same-user JWT refresh must NOT abort active SSE stream"
+    );
+    streamController.enqueue(
+      new TextEncoder().encode('data: {"type":"text_delta","delta":"survived"}\n\n')
+    );
+    streamController.close();
+    await streamProm;
+    assert.deepEqual(received, [{ type: "text_delta", delta: "survived" }]);
+
+    // Subsequent request uses the refreshed JWT
+    await client.listAgents();
+    assert.equal(authHeaders[0], `Bearer ${tokenA1}`);
+    assert.equal(authHeaders[1], `Bearer ${tokenA2}`);
+
+    // 2. Switching sub or orgId IMMEDIATELY aborts active stream
+    for (const nextToken of [tokenDiffSub, tokenDiffOrg]) {
+      const captured = [];
+      globalThis.fetch = createAbortAwareFetch(captured);
+      const c = new OrrenRestClient({
+        gatewayUrl: "https://gw.example",
+        authToken: tokenA1,
+      });
+      const pending = c.sendMessageStream("sess_1", { content: "hi" }, () => {});
+      await new Promise((r) => setTimeout(r, 0));
+      assert.equal(captured[0].signal.aborted, false);
+      c.updateOptions({ gatewayUrl: "https://gw.example", authToken: nextToken });
+      assert.equal(
+        captured[0].signal.aborted,
+        true,
+        "Different sub or orgId must immediately abort active Web stream"
+      );
+      await assert.rejects(pending, { name: "AbortError" });
+    }
+  } finally {
+    globalThis.fetch = origFetch;
+  }
+});
+
+test("RN OrrenNativeClient.updateOptions preserves active fetch and XHR streams on routine JWT refresh and aborts on identity switch", async () => {
+  const { OrrenNativeClient } = await loadRnClientMod();
+  const origFetch = globalThis.fetch;
+  const origXhr = globalThis.XMLHttpRequest;
+
+  const tokenA1 = makeJwt({ sub: "rn_u1", orgId: "org_1", exp: 1900000100 });
+  const tokenA2 = makeJwt({ sub: "rn_u1", orgId: "org_1", exp: 1900009999 });
+  const tokenDiffSub = makeJwt({ sub: "rn_u2", orgId: "org_1", exp: 1900009999 });
+  const tokenDiffOrg = makeJwt({ sub: "rn_u1", orgId: "org_2", exp: 1900009999 });
+
+  const createdXhrs = [];
+  globalThis.XMLHttpRequest = class MockRefreshXhr {
+    constructor() {
+      this.status = 200;
+      this.readyState = 1;
+      this.responseText = "";
+      this.abortCount = 0;
+      this.headers = {};
+      createdXhrs.push(this);
+    }
+    open() {}
+    setRequestHeader(k, v) {
+      this.headers[k] = v;
+    }
+    getResponseHeader() {
+      return "text/event-stream";
+    }
+    abort() {
+      this.abortCount += 1;
+    }
+    send() {}
+  };
+
+  try {
+    // 1. XHR stream survives routine same-user JWT refresh and next request uses fresh token
+    const fetchHeaders = [];
+    globalThis.fetch = async (_url, init = {}) => {
+      const auth = init.headers instanceof Headers
+        ? init.headers.get("Authorization")
+        : init.headers?.Authorization;
+      fetchHeaders.push(auth);
+      return new Response(JSON.stringify({ agents: [] }), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      });
+    };
+
+    const rn = new OrrenNativeClient({
+      gatewayUrl: "https://gw.example",
+      authToken: tokenA1,
+    });
+    const events = [];
+    const xhrProm = rn.streamSse(
+      "POST",
+      "/sessions/s1/messages",
+      { content: "hi" },
+      (ev) => events.push(ev)
+    );
+    await new Promise((r) => setTimeout(r, 0));
+    const xhr0 = createdXhrs[0];
+    assert.equal(xhr0.abortCount, 0);
+
+    rn.updateOptions({ gatewayUrl: "https://gw.example", authToken: tokenA2 });
+    assert.equal(
+      xhr0.abortCount,
+      0,
+      "Routine same-user JWT refresh must NOT abort active RN XHR stream"
+    );
+    xhr0.responseText = 'data: {"type":"text_delta","delta":"rn_survived"}\n\n';
+    xhr0.onprogress?.();
+    xhr0.readyState = 4;
+    xhr0.onload?.();
+    await xhrProm;
+    assert.deepEqual(events, [{ type: "text_delta", delta: "rn_survived" }]);
+
+    await rn.listAgents();
+    assert.equal(fetchHeaders[0], `Bearer ${tokenA2}`);
+
+    // 2. Different sub or orgId IMMEDIATELY aborts active RN XHR stream
+    for (const nextToken of [tokenDiffSub, tokenDiffOrg]) {
+      const c = new OrrenNativeClient({
+        gatewayUrl: "https://gw.example",
+        authToken: tokenA1,
+      });
+      const beforeCount = createdXhrs.length;
+      const pending = c.streamSse("POST", "/sessions/s1/messages", { content: "hi" }, () => {});
+      await new Promise((r) => setTimeout(r, 0));
+      const activeXhr = createdXhrs[beforeCount];
+      assert.equal(activeXhr.abortCount, 0);
+      c.updateOptions({ gatewayUrl: "https://gw.example", authToken: nextToken });
+      assert.equal(
+        activeXhr.abortCount,
+        1,
+        "Different sub or orgId must immediately abort active RN XHR stream"
+      );
+      await assert.rejects(pending, { name: "AbortError" });
+    }
+
+    // 3. Fetch fallback also survives routine JWT refresh and aborts on different sub
+    delete globalThis.XMLHttpRequest;
+    const cap = [];
+    globalThis.fetch = createAbortAwareFetch(cap);
+    const rnFetch = new OrrenNativeClient({
+      gatewayUrl: "https://gw.example",
+      authToken: tokenA1,
+    });
+    const fetchStream = rnFetch.streamSse(
+      "POST",
+      "/sessions/s1/messages",
+      { content: "hi" },
+      () => {}
+    );
+    await new Promise((r) => setTimeout(r, 0));
+    assert.equal(cap[0].signal.aborted, false);
+    rnFetch.updateOptions({ gatewayUrl: "https://gw.example", authToken: tokenA2 });
+    assert.equal(
+      cap[0].signal.aborted,
+      false,
+      "Routine same-user JWT refresh must NOT abort active RN fetch stream"
+    );
+    rnFetch.updateOptions({ gatewayUrl: "https://gw.example", authToken: tokenDiffSub });
+    assert.equal(
+      cap[0].signal.aborted,
+      true,
+      "Different sub must immediately abort active RN fetch stream"
+    );
+    await assert.rejects(fetchStream, { name: "AbortError" });
+  } finally {
+    globalThis.fetch = origFetch;
+    if (origXhr === undefined) delete globalThis.XMLHttpRequest;
+    else globalThis.XMLHttpRequest = origXhr;
+  }
+});

@@ -73,8 +73,13 @@ function buildNativeIdentities(
   };
 }
 
-export function OrrenProvider(props: OrrenProviderProps) {
+type OrrenProviderInnerProps = OrrenProviderProps & {
+  authIdentityKey: string;
+};
+
+function OrrenProviderInner(props: OrrenProviderInnerProps) {
   const {
+    authIdentityKey,
     config: localConfig,
     agent: agentOverride,
     user: userOverride,
@@ -96,25 +101,6 @@ export function OrrenProvider(props: OrrenProviderProps) {
     children,
     ...clientOpts
   } = props;
-  const authIdentityKey = useMemo(
-    () =>
-      deriveAuthIdentityKey({
-        authToken: clientOpts.authToken,
-        userId: clientOpts.userId,
-        embedId: clientOpts.embedId,
-        mobileEmbedId: clientOpts.mobileEmbedId,
-        proxyUrl: clientOpts.proxyUrl,
-        gatewayUrl: clientOpts.gatewayUrl,
-      }),
-    [
-      clientOpts.authToken,
-      clientOpts.userId,
-      clientOpts.embedId,
-      clientOpts.mobileEmbedId,
-      clientOpts.proxyUrl,
-      clientOpts.gatewayUrl,
-    ]
-  );
 
   const defaultAgentId = clientOpts.agentId ?? null;
   const authIdentityKeyRef = useRef(authIdentityKey);
@@ -253,5 +239,34 @@ export function OrrenProvider(props: OrrenProviderProps) {
         )}
       </Fragment>
     </OrrenContext.Provider>
+  );
+}
+
+export function OrrenProvider(props: OrrenProviderProps) {
+  const authIdentityKey = useMemo(
+    () =>
+      deriveAuthIdentityKey({
+        authToken: props.authToken,
+        userId: props.userId,
+        embedId: props.embedId,
+        mobileEmbedId: props.mobileEmbedId,
+        proxyUrl: props.proxyUrl,
+        gatewayUrl: props.gatewayUrl,
+      }),
+    [
+      props.authToken,
+      props.userId,
+      props.embedId,
+      props.mobileEmbedId,
+      props.proxyUrl,
+      props.gatewayUrl,
+    ]
+  );
+  return (
+    <OrrenProviderInner
+      key={authIdentityKey}
+      {...props}
+      authIdentityKey={authIdentityKey}
+    />
   );
 }

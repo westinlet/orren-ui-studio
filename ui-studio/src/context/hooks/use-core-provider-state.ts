@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { deriveAuthIdentityKey } from "@westinlet/orren-core";
 import {
   ORREN_SAMPLE_QUEUED_MESSAGES,
   ORREN_SAMPLE_SESSIONS,
@@ -20,13 +21,30 @@ import {
   type OrrenProviderProps,
 } from "../provider-types";
 
-export function useCoreProviderState(props: OrrenProviderProps) {
+export function useCoreProviderState(
+  props: OrrenProviderProps,
+  authIdentityKey?: string
+) {
   const mode = props.mode ?? "live";
+  const resolvedAuthIdentityKey =
+    authIdentityKey ??
+    deriveAuthIdentityKey({
+      authToken: props.authToken,
+      userId: props.userId,
+      organizationId: props.organizationId,
+      publicEmbedId: props.publicEmbedId,
+      proxyUrl: props.proxyUrl,
+      gatewayUrl: props.gatewayUrl,
+    });
   const [seed] = useState(() =>
     mode === "live" &&
     props.initialTranscript &&
     props.initialTranscript.session._id === props.initialSessionId
-      ? { transcript: props.initialTranscript, organizationId: props.organizationId }
+      ? {
+          transcript: props.initialTranscript,
+          organizationId: props.organizationId,
+          authIdentityKey: resolvedAuthIdentityKey,
+        }
       : undefined
   );
   const [gatewaySessions, setSessions] = useState<OrrenSession[]>(() =>

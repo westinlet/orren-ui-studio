@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { deriveAuthIdentityKey } from "@westinlet/orren-core";
-import type { OrrenRestClient } from "../../client/orren-client";
+import { OrrenApiError, type OrrenRestClient } from "../../client/orren-client";
 import {
   ORREN_SAMPLE_QUEUED_MESSAGES,
   ORREN_SAMPLE_SESSIONS,
@@ -44,7 +44,11 @@ export interface UseSessionsLifecycleParams {
   liveSessionsHasMore: boolean;
   liveSessionsLoadingMore: boolean;
   onLoadMoreLiveSessions?: () => void;
-  seed?: { transcript: { session: OrrenSession; steps: OrrenStep[] }; organizationId?: string };
+  seed?: {
+    transcript: { session: OrrenSession; steps: OrrenStep[] };
+    organizationId?: string;
+    authIdentityKey?: string;
+  };
   agents: OrrenAgentInfo[];
   effectiveSelectedAgentId: string | null;
   activeSessionId: string | null;
@@ -101,6 +105,17 @@ function isClientInvalidated(client: OrrenRestClient | null | undefined): boolea
 
 function isAbortError(err: unknown): boolean {
   return err instanceof Error && err.name === "AbortError";
+}
+
+function isSessionAccessOrNotFoundError(err: unknown): boolean {
+  if (err instanceof OrrenApiError) {
+    return err.status === 401 || err.status === 403 || err.status === 404;
+  }
+  if (err && typeof err === "object" && "status" in err) {
+    const status = (err as { status?: unknown }).status;
+    return status === 401 || status === 403 || status === 404;
+  }
+  return false;
 }
 
 function isAuthInvalidated(
@@ -302,6 +317,7 @@ function useSessionSyncEffects(
     const initial =
       p.seed &&
       p.seed.organizationId === p.organizationId &&
+      p.seed.authIdentityKey === authIdentityKey &&
       p.seed.transcript?.session._id === p.initialSessionId
         ? p.seed.transcript
         : undefined;
@@ -654,6 +670,15 @@ function useLoadSessionSteps(
         }
       } catch (err) {
         if (!isStale() && !isAbortError(err)) {
+          if (isSessionAccessOrNotFoundError(err)) {
+            p.setSteps([]);
+            p.setActiveSessionDoc(null);
+            p.setActiveAgentVersion(null);
+            p.setPendingApprovals([]);
+            p.setPendingQuestions([]);
+            p.setSessionFeedbackList([]);
+            p.setMessageQueue(EMPTY_MESSAGE_QUEUE);
+          }
           p.setError(err instanceof Error ? err.message : "Failed to load session.");
         }
       } finally {

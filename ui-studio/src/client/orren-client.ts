@@ -1,6 +1,7 @@
 import {
   ORREN_LIMIT_ERROR_CODES,
   decodeJwtExpiryMs,
+  deriveAuthIdentityKey,
   deriveTrustedOAuthOrigins,
   flushSseJsonBuffer,
   mapLimitCodeToStatus,
@@ -443,8 +444,25 @@ export class OrrenRestClient {
   }
 
   updateOptions(opts: OrrenRestClientOptions) {
-    const authChanged =
-      opts.authToken !== this.opts.authToken ||
+    const prevIdentityKey = deriveAuthIdentityKey({
+      authToken: this.opts.authToken,
+      userId: this.opts.userId,
+      organizationId: this.opts.organizationId,
+      publicEmbedId: this.opts.publicEmbedId,
+      proxyUrl: this.opts.proxyUrl,
+      gatewayUrl: this.opts.gatewayUrl,
+    });
+    const nextIdentityKey = deriveAuthIdentityKey({
+      authToken: opts.authToken,
+      userId: opts.userId,
+      organizationId: opts.organizationId,
+      publicEmbedId: opts.publicEmbedId,
+      proxyUrl: opts.proxyUrl,
+      gatewayUrl: opts.gatewayUrl,
+    });
+    const tokenChanged = opts.authToken !== this.opts.authToken;
+    const identityChanged =
+      nextIdentityKey !== prevIdentityKey ||
       opts.publicEmbedId !== this.opts.publicEmbedId ||
       opts.proxyUrl !== this.opts.proxyUrl ||
       opts.gatewayUrl !== this.opts.gatewayUrl ||
@@ -452,7 +470,7 @@ export class OrrenRestClient {
       opts.userId !== this.opts.userId ||
       opts.getClientToken !== this.opts.getClientToken;
     this.opts = opts;
-    if (authChanged) {
+    if (identityChanged) {
       this.authEpoch += 1;
       this.tokenFetchEpoch += 1;
       this.cachedToken = null;
@@ -464,6 +482,9 @@ export class OrrenRestClient {
       if (!this.authInvalidated) {
         this.authAbortController = new AbortController();
       }
+    } else if (tokenChanged) {
+      this.cachedToken = null;
+      this.cachedTokenExpiresAt = 0;
     }
   }
 
