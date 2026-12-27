@@ -137,6 +137,8 @@ function useSessionSyncEffects(
   paramsRef: React.MutableRefObject<UseSessionsLifecycleParams>,
   sessionSearch: string,
   archivedSessionsExpanded: boolean,
+  activeListSeqRef: React.MutableRefObject<number>,
+  archivedListSeqRef: React.MutableRefObject<number>,
   setters: {
     setSessionsLoading: React.Dispatch<React.SetStateAction<boolean>>;
     setSessionsLoadingMore: React.Dispatch<React.SetStateAction<boolean>>;
@@ -166,6 +168,8 @@ function useSessionSyncEffects(
 ) {
   useEffect(() => {
     const p = paramsRef.current;
+    activeListSeqRef.current += 1;
+    archivedListSeqRef.current += 1;
     p.resetStreamingState();
     p.setError(null);
     p.setActiveAgentVersion(null);
@@ -275,6 +279,7 @@ function useSessionSyncEffects(
       if (archivedExpandedRef.current) {
         void loadArchivedRef.current({ append: false });
       } else {
+        archivedListSeqRef.current += 1;
         setters.setArchivedSessions([]);
         setters.setArchivedNextCursor(null);
         setters.setArchivedSessionsHasMore(false);
@@ -287,6 +292,8 @@ function useSessionSyncEffects(
 
 function useArchivedSessionsList(
   paramsRef: React.MutableRefObject<UseSessionsLifecycleParams>,
+  authIdentityKeyRef: React.MutableRefObject<string>,
+  archivedListSeqRef: React.MutableRefObject<number>,
   previewAllSessions: OrrenSession[],
   sessionSearch: string
 ) {
@@ -319,6 +326,7 @@ function useArchivedSessionsList(
       const client = p.clientRef.current;
       if (
         !client ||
+        isClientInvalidated(client) ||
         !shouldFetchGatewaySessionList({
           persistentMode: p.persistentMode,
           hasClient: true,
@@ -327,9 +335,15 @@ function useArchivedSessionsList(
       ) {
         return;
       }
+      if (append && (!archivedNextCursor || archivedSessionsLoadingMore)) return;
       const epoch = p.sessionEpoch.current;
+      const expectedIdentity = authIdentityKeyRef.current;
+      const reqSeq = ++archivedListSeqRef.current;
+      const isStale = () =>
+        archivedListSeqRef.current !== reqSeq ||
+        p.sessionEpoch.current !== epoch ||
+        isAuthInvalidated(authIdentityKeyRef, expectedIdentity, client);
       if (append) {
-        if (!archivedNextCursor || archivedSessionsLoadingMore) return;
         setArchivedSessionsLoadingMore(true);
       } else {
         setArchivedSessionsLoading(true);
@@ -341,7 +355,7 @@ function useArchivedSessionsList(
           limit: SESSIONS_PAGE_SIZE,
           cursor: append ? archivedNextCursor : null,
         });
-        if (p.sessionEpoch.current !== epoch) return;
+        if (isStale()) return;
         const incoming = res.sessions ?? [];
         setArchivedSessions((prev) =>
           append ? mergeUniqueSessions(prev, incoming) : incoming
@@ -349,19 +363,28 @@ function useArchivedSessionsList(
         setArchivedNextCursor(res.nextCursor ?? null);
         setArchivedSessionsHasMore(!res.isDone && Boolean(res.nextCursor));
       } catch (err) {
-        if (p.sessionEpoch.current === epoch) {
+        if (!isStale() && !isAbortError(err)) {
           p.setError(
             err instanceof Error ? err.message : "Failed to load archived sessions."
           );
         }
       } finally {
-        if (p.sessionEpoch.current === epoch) {
+        if (!isStale()) {
           if (append) setArchivedSessionsLoadingMore(false);
           else setArchivedSessionsLoading(false);
         }
       }
     },
-    [archivedNextCursor, archivedSessionsLoadingMore, paramsRef, previewAllSessions, previewArchivedLimit, sessionSearch]
+    [
+      archivedListSeqRef,
+      archivedNextCursor,
+      archivedSessionsLoadingMore,
+      authIdentityKeyRef,
+      paramsRef,
+      previewAllSessions,
+      previewArchivedLimit,
+      sessionSearch,
+    ]
   );
 
   const showArchivedSessions = useCallback(async () => {
@@ -369,7 +392,10 @@ function useArchivedSessionsList(
     await loadArchivedSessions({ append: false });
   }, [loadArchivedSessions]);
 
-  const hideArchivedSessions = useCallback(() => setArchivedSessionsExpanded(false), []);
+  const hideArchivedSessions = useCallback(() => {
+    archivedListSeqRef.current += 1;
+    setArchivedSessionsExpanded(false);
+  }, [archivedListSeqRef]);
   const loadMoreArchivedSessions = useCallback(
     async () => loadArchivedSessions({ append: true }),
     [loadArchivedSessions]
@@ -522,6 +548,8 @@ function filterPreviewSessions(
 
 function useActiveSessionsPagination(
   paramsRef: React.MutableRefObject<UseSessionsLifecycleParams>,
+  authIdentityKeyRef: React.MutableRefObject<string>,
+  activeListSeqRef: React.MutableRefObject<number>,
   refreshSessionsRef: UseSessionsLifecycleParams["refreshSessionsRef"],
   hasHostList: boolean,
   previewAllSessions: OrrenSession[],
@@ -561,6 +589,7 @@ function useActiveSessionsPagination(
     const client = p.clientRef.current;
     if (
       !client ||
+      isClientInvalidated(client) ||
       !shouldFetchGatewaySessionList({
         persistentMode: p.persistentMode,
         hasHostList,
@@ -571,6 +600,12 @@ function useActiveSessionsPagination(
       return;
     }
     const epoch = p.sessionEpoch.current;
+    const expectedIdentity = authIdentityKeyRef.current;
+    const reqSeq = ++activeListSeqRef.current;
+    const isStale = () =>
+      activeListSeqRef.current !== reqSeq ||
+      p.sessionEpoch.current !== epoch ||
+      isAuthInvalidated(authIdentityKeyRef, expectedIdentity, client);
     setSessionsLoading(true);
     try {
       const res = await client.listSessions({
@@ -578,18 +613,30 @@ function useActiveSessionsPagination(
         archived: toArchivedQueryParam(sessionArchiveFilter),
         limit: SESSIONS_PAGE_SIZE,
       });
-      if (p.sessionEpoch.current !== epoch) return;
+      if (isStale()) return;
       p.setSessions(res.sessions ?? []);
       setSessionsNextCursor(res.nextCursor ?? null);
       setGatewaySessionsHasMore(!res.isDone && Boolean(res.nextCursor));
     } catch (err) {
-      if (p.sessionEpoch.current === epoch) {
+      if (!isStale() && !isAbortError(err)) {
         p.setError(err instanceof Error ? err.message : "Failed to load sessions.");
       }
     } finally {
-      if (p.sessionEpoch.current === epoch) setSessionsLoading(false);
+      if (!isStale()) setSessionsLoading(false);
     }
-  }, [hasHostList, paramsRef, previewActiveLimit, previewAllSessions, sessionArchiveFilter, sessionSearch, setGatewaySessionsHasMore, setSessionsLoading, setSessionsNextCursor]);
+  }, [
+    activeListSeqRef,
+    authIdentityKeyRef,
+    hasHostList,
+    paramsRef,
+    previewActiveLimit,
+    previewAllSessions,
+    sessionArchiveFilter,
+    sessionSearch,
+    setGatewaySessionsHasMore,
+    setSessionsLoading,
+    setSessionsNextCursor,
+  ]);
 
   useEffect(() => {
     refreshSessionsRef.current = refreshSessions;
@@ -601,12 +648,21 @@ function useActiveSessionsPagination(
     if (p.mode === "preview") { setPreviewActiveLimit((prev) => prev + SESSIONS_PAGE_SIZE); return; }
     const client = p.clientRef.current;
     if (
-      !client || !sessionsNextCursor || sessionsLoadingMore ||
+      !client ||
+      isClientInvalidated(client) ||
+      !sessionsNextCursor ||
+      sessionsLoadingMore ||
       !shouldFetchGatewaySessionList({
         persistentMode: p.persistentMode, hasClient: true, hasLiveCredentials: p.hasLiveCredentials,
       })
     ) return;
     const epoch = p.sessionEpoch.current;
+    const expectedIdentity = authIdentityKeyRef.current;
+    const reqSeq = ++activeListSeqRef.current;
+    const isStale = () =>
+      activeListSeqRef.current !== reqSeq ||
+      p.sessionEpoch.current !== epoch ||
+      isAuthInvalidated(authIdentityKeyRef, expectedIdentity, client);
     setSessionsLoadingMore(true);
     try {
       const res = await client.listSessions({
@@ -615,20 +671,33 @@ function useActiveSessionsPagination(
         limit: SESSIONS_PAGE_SIZE,
         cursor: sessionsNextCursor,
       });
-      if (p.sessionEpoch.current !== epoch) return;
+      if (isStale()) return;
       p.setSessions((prev) => mergeUniqueSessions(prev, res.sessions ?? []));
       setSessionsNextCursor(res.nextCursor ?? null);
       setGatewaySessionsHasMore(!res.isDone && Boolean(res.nextCursor));
     } catch (err) {
-      if (p.sessionEpoch.current === epoch) {
+      if (!isStale() && !isAbortError(err)) {
         p.setError(err instanceof Error ? err.message : "Failed to load more sessions.");
       }
     } finally {
-      if (p.sessionEpoch.current === epoch) {
+      if (!isStale()) {
         setSessionsLoadingMore(false);
       }
     }
-  }, [hasHostList, paramsRef, sessionArchiveFilter, sessionSearch, sessionsLoadingMore, sessionsNextCursor, setGatewaySessionsHasMore, setPreviewActiveLimit, setSessionsLoadingMore, setSessionsNextCursor]);
+  }, [
+    activeListSeqRef,
+    authIdentityKeyRef,
+    hasHostList,
+    paramsRef,
+    sessionArchiveFilter,
+    sessionSearch,
+    sessionsLoadingMore,
+    sessionsNextCursor,
+    setGatewaySessionsHasMore,
+    setPreviewActiveLimit,
+    setSessionsLoadingMore,
+    setSessionsNextCursor,
+  ]);
 
   return { refreshSessions, loadMoreSessions };
 }
@@ -659,6 +728,8 @@ export function useSessionsLifecycle(params: UseSessionsLifecycleParams) {
   const authIdentityKey = params.authIdentityKey ?? computedAuthIdentityKey;
   const authIdentityKeyRef = useRef(authIdentityKey);
   authIdentityKeyRef.current = authIdentityKey;
+  const activeListSeqRef = useRef(0);
+  const archivedListSeqRef = useRef(0);
 
   const [previewAllSessions, setPreviewAllSessions] = useState<OrrenSession[]>(() => [
     ...ORREN_SAMPLE_SESSIONS,
@@ -686,6 +757,8 @@ export function useSessionsLifecycle(params: UseSessionsLifecycleParams) {
     params.liveSessions !== undefined;
   const { refreshSessions, loadMoreSessions } = useActiveSessionsPagination(
     paramsRef,
+    authIdentityKeyRef,
+    activeListSeqRef,
     params.refreshSessionsRef,
     hasHostList,
     previewAllSessions,
@@ -719,13 +792,21 @@ export function useSessionsLifecycle(params: UseSessionsLifecycleParams) {
     sessionArchiveFilter
   );
 
-  const archived = useArchivedSessionsList(paramsRef, previewAllSessions, sessionSearch);
+  const archived = useArchivedSessionsList(
+    paramsRef,
+    authIdentityKeyRef,
+    archivedListSeqRef,
+    previewAllSessions,
+    sessionSearch
+  );
 
   useSessionSyncEffects(
     params,
     paramsRef,
     sessionSearch,
     archived.archivedSessionsExpanded,
+    activeListSeqRef,
+    archivedListSeqRef,
     {
       setSessionsLoading,
       setSessionsLoadingMore,

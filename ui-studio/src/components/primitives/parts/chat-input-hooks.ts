@@ -557,9 +557,25 @@ export function useChatInputController({
   });
 
   const { orren } = derived;
+  const authIdentityKey = orren.authIdentityKey;
+  const [syncedAuthIdentityKey, setSyncedAuthIdentityKey] = useState(authIdentityKey);
+  const prevAuthIdentityKeyRef = useRef(authIdentityKey);
   const nextEditingId = orren.editingQueuedMessage?._id ?? null;
 
-  if (nextEditingId !== syncedEditingId) {
+  if (authIdentityKey !== syncedAuthIdentityKey) {
+    setSyncedAuthIdentityKey(authIdentityKey);
+    setSyncedEditingId(nextEditingId);
+    setValue(nextEditingId ? orren.editingQueuedMessage!.content : "");
+    setStashedDraft(null);
+    setEditingAttachments(
+      nextEditingId ? orren.editingQueuedMessage!.attachments ?? [] : []
+    );
+    setComposerNotice(null);
+    setAgentMenuOpen(false);
+    setSendMenuOpen(false);
+    setMentionQuery("");
+    setDraggingOver(false);
+  } else if (nextEditingId !== syncedEditingId) {
     setSyncedEditingId(nextEditingId);
     if (nextEditingId && !syncedEditingId) {
       setStashedDraft(value);
@@ -578,6 +594,20 @@ export function useChatInputController({
       setEditingAttachments([]);
     }
   }
+
+  useEffect(() => {
+    if (prevAuthIdentityKeyRef.current === authIdentityKey) return;
+    prevAuthIdentityKeyRef.current = authIdentityKey;
+    setValue("");
+    setStashedDraft(null);
+    setEditingAttachments([]);
+    setComposerNotice(null);
+    setAgentMenuOpen(false);
+    setSendMenuOpen(false);
+    setMentionQuery("");
+    setDraggingOver(false);
+    if (textareaRef.current) textareaRef.current.style.height = "auto";
+  }, [authIdentityKey]);
 
   useChatInputGuideListener(textareaRef, setValue);
 

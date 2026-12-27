@@ -489,6 +489,104 @@ function GeneratedImageTileActions({
   );
 }
 
+function isClientInvalidated(
+  client: { isAuthInvalidated?: () => boolean } | null | undefined
+): boolean {
+  return Boolean(
+    client &&
+      typeof client.isAuthInvalidated === "function" &&
+      client.isAuthInvalidated()
+  );
+}
+
+function isAbortError(err: unknown): boolean {
+  return err instanceof Error && err.name === "AbortError";
+}
+
+function useGeneratedImageArtifactAction(
+  image: OrrenGeneratedImageItem,
+  prompt: string,
+  orrenCtx: ReturnType<typeof useOptionalOrren>
+) {
+  const mountedRef = useRef(true);
+  const authIdentityKey = orrenCtx?.authIdentityKey;
+  const authIdentityKeyRef = useRef(authIdentityKey);
+  authIdentityKeyRef.current = authIdentityKey;
+  const prevAuthIdentityKeyRef = useRef(authIdentityKey);
+
+  const [savedArtifactId, setSavedArtifactId] = useState<string | null>(
+    image.artifactId ?? null
+  );
+  const [savingToArtifacts, setSavingToArtifacts] = useState(false);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (prevAuthIdentityKeyRef.current === authIdentityKey) return;
+    prevAuthIdentityKeyRef.current = authIdentityKey;
+    setSavedArtifactId(image.artifactId ?? null);
+    setSavingToArtifacts(false);
+  }, [authIdentityKey, image.artifactId]);
+
+  const effectiveArtifactId = savedArtifactId ?? image.artifactId ?? null;
+  const canUseArtifacts =
+    Boolean(orrenCtx?.client) &&
+    !orrenCtx?.isAnonymousUser &&
+    orrenCtx?.config.behavior.allowArtifacts !== false;
+
+  const handleSaveOrOpenArtifact = async (e: React.MouseEvent) => {
+    e.stopPropagation();
+    if (!orrenCtx) return;
+    if (effectiveArtifactId) {
+      orrenCtx.openArtifact(effectiveArtifactId);
+      return;
+    }
+    const capturedClient = orrenCtx.client;
+    if (
+      !capturedClient ||
+      savingToArtifacts ||
+      isClientInvalidated(capturedClient)
+    ) {
+      return;
+    }
+    const expectedIdentity = authIdentityKeyRef.current;
+    const isStale = () =>
+      !mountedRef.current ||
+      authIdentityKeyRef.current !== expectedIdentity ||
+      isClientInvalidated(capturedClient);
+    setSavingToArtifacts(true);
+    try {
+      const res = await capturedClient.saveSessionImageAsArtifact({
+        sessionFileId: image.fileId,
+        sessionId: orrenCtx.activeSessionId ?? undefined,
+        title: prompt ? prompt.slice(0, 72) : image.filename,
+      });
+      if (isStale()) return;
+      setSavedArtifactId(res.artifact._id);
+      orrenCtx.openArtifact(res.artifact._id);
+    } catch (err) {
+      if (isStale() || isAbortError(err)) return;
+      // ignore non-fatal save error
+    } finally {
+      if (!isStale()) {
+        setSavingToArtifacts(false);
+      }
+    }
+  };
+
+  return {
+    canUseArtifacts,
+    effectiveArtifactId,
+    savingToArtifacts,
+    handleSaveOrOpenArtifact,
+  };
+}
+
 function GeneratedImageTile({
   image,
   prompt,
@@ -551,39 +649,12 @@ function GeneratedImageTile({
     return () => observer.disconnect();
   }, [image.fileId, resolvedUrl, hasError, requestFilePreviewUrl]);
 
-  const [savedArtifactId, setSavedArtifactId] = useState<string | null>(
-    image.artifactId ?? null
-  );
-  const [savingToArtifacts, setSavingToArtifacts] = useState(false);
-  const effectiveArtifactId = savedArtifactId ?? image.artifactId ?? null;
-  const canUseArtifacts =
-    Boolean(orrenCtx?.client) &&
-    !orrenCtx?.isAnonymousUser &&
-    orrenCtx?.config.behavior.allowArtifacts !== false;
-
-  const handleSaveOrOpenArtifact = async (e: React.MouseEvent) => {
-    e.stopPropagation();
-    if (!orrenCtx) return;
-    if (effectiveArtifactId) {
-      orrenCtx.openArtifact(effectiveArtifactId);
-      return;
-    }
-    if (!orrenCtx.client || savingToArtifacts) return;
-    setSavingToArtifacts(true);
-    try {
-      const res = await orrenCtx.client.saveSessionImageAsArtifact({
-        sessionFileId: image.fileId,
-        sessionId: orrenCtx.activeSessionId ?? undefined,
-        title: prompt ? prompt.slice(0, 72) : image.filename,
-      });
-      setSavedArtifactId(res.artifact._id);
-      orrenCtx.openArtifact(res.artifact._id);
-    } catch {
-      // ignore
-    } finally {
-      setSavingToArtifacts(false);
-    }
-  };
+  const {
+    canUseArtifacts,
+    effectiveArtifactId,
+    savingToArtifacts,
+    handleSaveOrOpenArtifact,
+  } = useGeneratedImageArtifactAction(image, prompt, orrenCtx);
 
   const handleDownload = (e: React.MouseEvent) => {
     e.stopPropagation();

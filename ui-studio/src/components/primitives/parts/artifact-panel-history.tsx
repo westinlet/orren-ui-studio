@@ -1,18 +1,32 @@
 "use client";
 
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import { diffLines } from "diff";
 import { Clock, RotateCcw, X } from "lucide-react";
 import { cn } from "../../../lib/utils";
+import { useOptionalOrren } from "../../../context/orren-provider";
 import type { OrrenRestClient } from "../../../client/orren-client";
 import type {
   OrrenArtifactDetail,
   OrrenArtifactVersion,
 } from "../../../types";
 
+function isClientInvalidated(client: OrrenRestClient | null | undefined): boolean {
+  return Boolean(
+    client &&
+      typeof client.isAuthInvalidated === "function" &&
+      client.isAuthInvalidated()
+  );
+}
+
+function isAbortError(err: unknown): boolean {
+  return err instanceof Error && err.name === "AbortError";
+}
+
 export interface ArtifactPanelHistoryDrawerProps {
   artifact: OrrenArtifactDetail;
   client: OrrenRestClient;
+  authIdentityKey?: string;
   canEdit: boolean;
   onRestored: () => Promise<void>;
   onClose: () => void;
@@ -21,10 +35,21 @@ export interface ArtifactPanelHistoryDrawerProps {
 export function ArtifactPanelHistoryDrawer({
   artifact,
   client,
+  authIdentityKey: propAuthIdentityKey,
   canEdit,
   onRestored,
   onClose,
 }: ArtifactPanelHistoryDrawerProps) {
+  const orrenCtx = useOptionalOrren();
+  const authIdentityKey = propAuthIdentityKey ?? orrenCtx?.authIdentityKey ?? "";
+  const mountedRef = useRef(true);
+  const authIdentityKeyRef = useRef(authIdentityKey);
+  authIdentityKeyRef.current = authIdentityKey;
+  const clientRef = useRef(client);
+  clientRef.current = client;
+  const versionsReqSeqRef = useRef(0);
+  const prevAuthIdentityKeyRef = useRef(authIdentityKey);
+
   const [versions, setVersions] = useState<OrrenArtifactVersion[]>([]);
   const [loadingVersions, setLoadingVersions] = useState(false);
   const [selectedVersionRev, setSelectedVersionRev] = useState<number | null>(
@@ -32,10 +57,41 @@ export function ArtifactPanelHistoryDrawer({
   );
 
   useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (prevAuthIdentityKeyRef.current === authIdentityKey) return;
+    prevAuthIdentityKeyRef.current = authIdentityKey;
+    versionsReqSeqRef.current += 1;
+    setVersions([]);
+    setSelectedVersionRev(null);
+    setLoadingVersions(false);
+  }, [authIdentityKey]);
+
+  useEffect(() => {
+    const capturedClient = client;
+    const expectedIdentity = authIdentityKeyRef.current;
+    const reqSeq = ++versionsReqSeqRef.current;
+    if (isClientInvalidated(capturedClient)) {
+      setLoadingVersions(false);
+      return;
+    }
+    const isStale = () =>
+      !mountedRef.current ||
+      versionsReqSeqRef.current !== reqSeq ||
+      authIdentityKeyRef.current !== expectedIdentity ||
+      clientRef.current !== capturedClient ||
+      isClientInvalidated(capturedClient);
+
     setLoadingVersions(true);
-    void client
+    void capturedClient
       .listArtifactVersions(artifact._id)
       .then((res) => {
+        if (isStale()) return;
         setVersions(res.versions);
         setSelectedVersionRev((prev) =>
           prev === null && res.versions.length > 0
@@ -43,8 +99,16 @@ export function ArtifactPanelHistoryDrawer({
             : prev
         );
       })
-      .finally(() => setLoadingVersions(false));
-  }, [artifact._id, artifact.revision, client]);
+      .catch((err) => {
+        if (isStale() || isAbortError(err)) return;
+        setVersions([]);
+      })
+      .finally(() => {
+        if (!isStale()) {
+          setLoadingVersions(false);
+        }
+      });
+  }, [artifact._id, artifact.revision, authIdentityKey, client]);
 
   const selectedVersion = useMemo(
     () => versions.find((v) => v.revision === selectedVersionRev) ?? null,
@@ -57,9 +121,23 @@ export function ArtifactPanelHistoryDrawer({
   }, [artifact.markdown, selectedVersion]);
 
   const handleRestoreVersion = async (rev: number) => {
-    await client.restoreArtifactVersion(artifact._id, rev);
-    await onRestored();
-    onClose();
+    const capturedClient = client;
+    const expectedIdentity = authIdentityKeyRef.current;
+    if (isClientInvalidated(capturedClient)) return;
+    const isStale = () =>
+      !mountedRef.current ||
+      authIdentityKeyRef.current !== expectedIdentity ||
+      clientRef.current !== capturedClient ||
+      isClientInvalidated(capturedClient);
+    try {
+      await capturedClient.restoreArtifactVersion(artifact._id, rev);
+      if (isStale()) return;
+      await onRestored();
+      if (isStale()) return;
+      onClose();
+    } catch (err) {
+      if (isStale() || isAbortError(err)) return;
+    }
   };
 
   return (

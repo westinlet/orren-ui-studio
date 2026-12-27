@@ -88,14 +88,23 @@ function openOAuthPopup(
   }, 600);
 }
 
-export function OrrenMcpConnectCard({
-  payload,
-  isConnected = false,
-  onConnected,
-  className,
-}: OrrenMcpConnectCardProps) {
+function isClientInvalidated(
+  client: { isAuthInvalidated?: () => boolean } | null | undefined
+): boolean {
+  return Boolean(
+    client &&
+      typeof client.isAuthInvalidated === "function" &&
+      client.isAuthInvalidated()
+  );
+}
+
+function useMcpConnectCardController(
+  payload: OrrenMcpConnectPayload,
+  onConnected?: (serverName: string) => void
+) {
   const {
     mode,
+    authIdentityKey,
     client,
     trustedOAuthOrigins,
     refreshMcpConnectLink,
@@ -104,23 +113,62 @@ export function OrrenMcpConnectCard({
   const [authorizing, setAuthorizing] = useState(false);
   const [justConnected, setJustConnected] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const mountedRef = useRef(true);
+  const authIdentityKeyRef = useRef(authIdentityKey);
+  authIdentityKeyRef.current = authIdentityKey;
+  const prevAuthIdentityKeyRef = useRef(authIdentityKey);
   const popupRef = useRef<Window | null>(null);
   const pollTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const previewTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const expectedOriginRef = useRef<string | null>(null);
+  const popupIdentityRef = useRef<string | null>(null);
 
-  const connected = isConnected || justConnected;
+  const clearTimers = () => {
+    if (pollTimerRef.current !== null) {
+      clearInterval(pollTimerRef.current);
+      pollTimerRef.current = null;
+    }
+    if (previewTimerRef.current !== null) {
+      clearTimeout(previewTimerRef.current);
+      previewTimerRef.current = null;
+    }
+  };
 
   useEffect(() => {
+    mountedRef.current = true;
     return () => {
-      if (pollTimerRef.current !== null) {
-        clearInterval(pollTimerRef.current);
-        pollTimerRef.current = null;
-      }
+      mountedRef.current = false;
+      clearTimers();
+      popupRef.current = null;
+      expectedOriginRef.current = null;
+      popupIdentityRef.current = null;
     };
   }, []);
 
   useEffect(() => {
+    if (prevAuthIdentityKeyRef.current === authIdentityKey) return;
+    prevAuthIdentityKeyRef.current = authIdentityKey;
+    clearTimers();
+    popupRef.current = null;
+    expectedOriginRef.current = null;
+    popupIdentityRef.current = null;
+    setAuthorizing(false);
+    setJustConnected(false);
+    setErrorMsg(null);
+  }, [authIdentityKey]);
+
+  useEffect(() => {
+    const expectedIdentity = authIdentityKey;
     const onMessage = (event: MessageEvent) => {
+      if (!mountedRef.current || authIdentityKeyRef.current !== expectedIdentity) {
+        return;
+      }
+      if (
+        popupIdentityRef.current !== null &&
+        popupIdentityRef.current !== authIdentityKeyRef.current
+      ) {
+        return;
+      }
       const expectedOrigin = expectedOriginRef.current || window.location.origin;
       if (event.origin !== expectedOrigin && event.origin !== window.location.origin) {
         return;
@@ -153,19 +201,35 @@ export function OrrenMcpConnectCard({
     };
     window.addEventListener("message", onMessage);
     return () => window.removeEventListener("message", onMessage);
-  }, [onConnected, payload.mcpServerId, payload.serverName, refreshActiveSession]);
+  }, [authIdentityKey, onConnected, payload.mcpServerId, payload.serverName, refreshActiveSession]);
 
   const handleConnect = async () => {
+    const expectedIdentity = authIdentityKeyRef.current;
+    const capturedClient = client;
+    const isStale = () =>
+      !mountedRef.current ||
+      authIdentityKeyRef.current !== expectedIdentity ||
+      isClientInvalidated(capturedClient);
+
     setErrorMsg(null);
     if (mode === "preview" || payload.connectUrl === "#sample-oauth-preview") {
       setAuthorizing(true);
-      setTimeout(() => {
+      if (previewTimerRef.current !== null) {
+        clearTimeout(previewTimerRef.current);
+      }
+      previewTimerRef.current = setTimeout(() => {
+        previewTimerRef.current = null;
+        if (!mountedRef.current || authIdentityKeyRef.current !== expectedIdentity) {
+          return;
+        }
         setAuthorizing(false);
         setJustConnected(true);
         onConnected?.(payload.serverName);
       }, 900);
       return;
     }
+
+    if (isClientInvalidated(capturedClient)) return;
 
     setAuthorizing(true);
     let targetUrl = payload.connectUrl;
@@ -176,9 +240,19 @@ export function OrrenMcpConnectCard({
     if (isExpired) {
       try {
         const refreshed = await refreshMcpConnectLink(payload.mcpServerId);
-        if (refreshed?.connectUrl) targetUrl = refreshed.connectUrl;
+        if (isStale()) return;
+        if (!refreshed?.connectUrl) {
+          setAuthorizing(false);
+          setErrorMsg("Failed to refresh OAuth connect link.");
+          return;
+        }
+        targetUrl = refreshed.connectUrl;
       } catch (err) {
+        if (isStale()) return;
         setAuthorizing(false);
+        if (err instanceof Error && err.name === "AbortError") {
+          return;
+        }
         setErrorMsg(
           err instanceof Error
             ? err.message
@@ -188,10 +262,12 @@ export function OrrenMcpConnectCard({
       }
     }
 
+    if (isStale()) return;
+
     const allowedOrigins =
       trustedOAuthOrigins ??
-      (client
-        ? client.getTrustedOrigins()
+      (capturedClient
+        ? capturedClient.getTrustedOrigins()
         : typeof window !== "undefined" && window.location?.origin
           ? [window.location.origin]
           : []);
@@ -203,10 +279,26 @@ export function OrrenMcpConnectCard({
     }
 
     expectedOriginRef.current = validated.origin;
-    openOAuthPopup(validated.safeUrl, popupRef, pollTimerRef, () =>
-      setAuthorizing(false)
-    );
+    popupIdentityRef.current = expectedIdentity;
+    openOAuthPopup(validated.safeUrl, popupRef, pollTimerRef, () => {
+      if (!isStale()) {
+        setAuthorizing(false);
+      }
+    });
   };
+
+  return { authorizing, justConnected, errorMsg, handleConnect };
+}
+
+export function OrrenMcpConnectCard({
+  payload,
+  isConnected = false,
+  onConnected,
+  className,
+}: OrrenMcpConnectCardProps) {
+  const { authorizing, justConnected, errorMsg, handleConnect } =
+    useMcpConnectCardController(payload, onConnected);
+  const connected = isConnected || justConnected;
 
   return (
     <div

@@ -575,13 +575,15 @@ export class OrrenRestClient {
       requestEpoch
     );
     this.assertAuthEpoch(requestEpoch);
-    return fetch(`${baseUrl}${path}`, {
+    const res = await fetch(`${baseUrl}${path}`, {
       ...init,
       headers: {
         ...headers,
         ...(init.headers as Record<string, string> | undefined),
       },
     });
+    this.assertAuthEpoch(requestEpoch);
+    return res;
   }
 
   private async requestJson<T>(
@@ -601,6 +603,7 @@ export class OrrenRestClient {
       false,
       requestEpoch
     );
+    this.assertAuthEpoch(requestEpoch);
 
     if (res.status === 401 && allowRetry && !this.opts.proxyUrl && !this.opts.authToken) {
       this.assertAuthEpoch(requestEpoch);
@@ -610,6 +613,7 @@ export class OrrenRestClient {
     }
 
     const data = await res.json().catch(() => ({}));
+    this.assertAuthEpoch(requestEpoch);
     if (!res.ok) {
       const payload =
         data && typeof data === "object"
@@ -1273,6 +1277,7 @@ export class OrrenRestClient {
 
   async downloadFileBlob(sessionId: string, fileId: string): Promise<Blob> {
     const requestEpoch = this.authEpoch;
+    this.assertAuthEpoch(requestEpoch);
     const path = `/sessions/${encodeURIComponent(sessionId)}/files/${encodeURIComponent(fileId)}/download`;
     const doFetch = (forceRefresh: boolean) =>
       this.fetchWithAuthSnapshot(
@@ -1283,13 +1288,18 @@ export class OrrenRestClient {
         requestEpoch
       );
     let res = await doFetch(false);
+    this.assertAuthEpoch(requestEpoch);
     if (res.status === 401 && !this.opts.proxyUrl) {
+      this.assertAuthEpoch(requestEpoch);
       res = await doFetch(true);
+      this.assertAuthEpoch(requestEpoch);
     }
     if (!res.ok) {
       throw new Error(`Failed to download file (${res.status}).`);
     }
-    return res.blob();
+    const blob = await res.blob();
+    this.assertAuthEpoch(requestEpoch);
+    return blob;
   }
 
   async uploadFile(sessionId: string, file: File): Promise<OrrenUploadedFile> {
@@ -1922,6 +1932,7 @@ export class OrrenRestClient {
     }
   ): Promise<OrrenArtifactEditResult> {
     const requestEpoch = this.authEpoch;
+    this.assertAuthEpoch(requestEpoch);
     const path = `/artifacts/${encodeURIComponent(artifactId)}${this.artifactUserQuery()}`;
     const body = JSON.stringify({
       ...payload,
@@ -1939,10 +1950,14 @@ export class OrrenRestClient {
         requestEpoch
       );
     let res = await doFetch(false);
+    this.assertAuthEpoch(requestEpoch);
     if (res.status === 401 && !this.opts.proxyUrl) {
+      this.assertAuthEpoch(requestEpoch);
       res = await doFetch(true);
+      this.assertAuthEpoch(requestEpoch);
     }
     const data = (await res.json().catch(() => ({}))) as OrrenArtifactEditResult;
+    this.assertAuthEpoch(requestEpoch);
     if (res.status === 409) {
       return { ...data, ok: false, conflict: true };
     }
@@ -2238,6 +2253,7 @@ export class OrrenRestClient {
     preview = false
   ): Promise<Blob> {
     const requestEpoch = this.authEpoch;
+    this.assertAuthEpoch(requestEpoch);
     const path = `/artifacts/${encodeURIComponent(artifactId)}/image${this.artifactUserQuery({
       preview: preview ? "1" : undefined,
     })}`;
@@ -2250,13 +2266,18 @@ export class OrrenRestClient {
         requestEpoch
       );
     let res = await doFetch(false);
+    this.assertAuthEpoch(requestEpoch);
     if (res.status === 401 && !this.opts.proxyUrl) {
+      this.assertAuthEpoch(requestEpoch);
       res = await doFetch(true);
+      this.assertAuthEpoch(requestEpoch);
     }
     if (!res.ok) {
       throw new Error(`Failed to fetch artifact image (HTTP ${res.status}).`);
     }
-    return res.blob();
+    const blob = await res.blob();
+    this.assertAuthEpoch(requestEpoch);
+    return blob;
   }
 
   /**

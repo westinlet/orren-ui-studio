@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import {
   Image,
   Modal,
@@ -550,6 +550,7 @@ function ComposerBox({
 
 export function OrrenChatInput({ style }: OrrenChatInputProps) {
   const {
+    authIdentityKey,
     config,
     theme,
     adapters,
@@ -582,6 +583,19 @@ export function OrrenChatInput({ style }: OrrenChatInputProps) {
     midRun.defaultMidRunBehavior
   );
 
+  const authIdentityKeyRef = useRef(authIdentityKey);
+  authIdentityKeyRef.current = authIdentityKey;
+  const prevAuthIdentityKeyRef = useRef(authIdentityKey);
+
+  useEffect(() => {
+    if (prevAuthIdentityKeyRef.current === authIdentityKey) return;
+    prevAuthIdentityKeyRef.current = authIdentityKey;
+    setText("");
+    setPendingFiles([]);
+    setAgentPickerOpen(false);
+    setMidRunAction(midRun.defaultMidRunBehavior);
+  }, [authIdentityKey, midRun.defaultMidRunBehavior]);
+
   useEffect(() => {
     if (editingQueuedItem) setText(editingQueuedItem.content);
   }, [editingQueuedItem]);
@@ -597,7 +611,9 @@ export function OrrenChatInput({ style }: OrrenChatInputProps) {
 
   const handlePickFiles = async () => {
     if (!adapters.pickFiles) return;
+    const expectedIdentity = authIdentityKeyRef.current;
     const picked = await adapters.pickFiles();
+    if (authIdentityKeyRef.current !== expectedIdentity) return;
     if (picked.length > 0) setPendingFiles((prev) => [...prev, ...picked]);
   };
 

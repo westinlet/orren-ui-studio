@@ -425,6 +425,12 @@ function useSessionFileDeletion(params: {
   return { removeAttachment, deleteSessionFile };
 }
 
+interface InflightUploadState {
+  seq: number;
+  targetSessionId: string | null;
+  creatingDraft: boolean;
+}
+
 function useUploadAttachment(params: {
   mode: "live" | "preview";
   readOnly: boolean;
@@ -432,10 +438,13 @@ function useUploadAttachment(params: {
   allowFileUploads: boolean;
   hasLiveCredentials: boolean;
   activeSessionId: string | null;
+  activeSessionIdRef: React.MutableRefObject<string | null>;
   effectiveSelectedAgentId: string | null;
   clientRef: React.MutableRefObject<OrrenRestClient | null>;
   sessionEpoch: React.MutableRefObject<number>;
   authIdentityKeyRef: React.MutableRefObject<string | undefined>;
+  uploadReqSeqRef: React.MutableRefObject<number>;
+  inflightUploadRef: React.MutableRefObject<InflightUploadState | null>;
   persistentPayloadRef: React.MutableRefObject<OrrenPersistentListPayload | null>;
   gallery: ReturnType<typeof useOrrenImageGallery>;
   setUploadingFile: React.Dispatch<React.SetStateAction<boolean>>;
@@ -452,10 +461,13 @@ function useUploadAttachment(params: {
     allowFileUploads,
     hasLiveCredentials,
     activeSessionId,
+    activeSessionIdRef,
     effectiveSelectedAgentId,
     clientRef,
     sessionEpoch,
     authIdentityKeyRef,
+    uploadReqSeqRef,
+    inflightUploadRef,
     persistentPayloadRef,
     gallery,
     setUploadingFile,
@@ -490,7 +502,14 @@ function useUploadAttachment(params: {
       const expectedIdentity = authIdentityKeyRef.current;
       const initialEpoch = sessionEpoch.current;
       const hadActiveSession = Boolean(activeSessionId);
+      const reqSeq = ++uploadReqSeqRef.current;
+      inflightUploadRef.current = {
+        seq: reqSeq,
+        targetSessionId: activeSessionId,
+        creatingDraft: !hadActiveSession,
+      };
       let activeEpoch = initialEpoch;
+      let sessionResolved = hadActiveSession;
       setUploadingFile(true);
       setError(null);
       try {
@@ -510,16 +529,28 @@ function useUploadAttachment(params: {
         });
         if (
           !sessionId ||
+          uploadReqSeqRef.current !== reqSeq ||
           isAuthInvalidated(authIdentityKeyRef, expectedIdentity, capturedClient) ||
           ((hadActiveSession || persistentMode) &&
-            sessionEpoch.current !== initialEpoch)
+            sessionEpoch.current !== initialEpoch) ||
+          (activeSessionIdRef.current !== null &&
+            activeSessionIdRef.current !== sessionId)
         ) {
           return;
+        }
+        sessionResolved = true;
+        if (inflightUploadRef.current?.seq === reqSeq) {
+          inflightUploadRef.current = {
+            seq: reqSeq,
+            targetSessionId: sessionId,
+            creatingDraft: false,
+          };
         }
         activeEpoch =
           hadActiveSession || persistentMode ? initialEpoch : sessionEpoch.current;
         const uploaded = await capturedClient.uploadFile(sessionId, file);
         if (
+          uploadReqSeqRef.current !== reqSeq ||
           isAuthInvalidated(authIdentityKeyRef, expectedIdentity, capturedClient) ||
           sessionEpoch.current !== activeEpoch
         ) {
@@ -530,17 +561,21 @@ function useUploadAttachment(params: {
         setSessionFiles((prev) => [uploaded, ...prev]);
       } catch (err) {
         if (
+          uploadReqSeqRef.current !== reqSeq ||
           isAuthInvalidated(authIdentityKeyRef, expectedIdentity, capturedClient) ||
-          sessionEpoch.current !== activeEpoch ||
+          (sessionResolved && sessionEpoch.current !== activeEpoch) ||
           isAbortError(err)
         ) {
           return;
         }
         setError(err instanceof Error ? err.message : "Failed to upload file.");
       } finally {
+        if (inflightUploadRef.current?.seq === reqSeq) {
+          inflightUploadRef.current = null;
+        }
         if (
-          !isAuthInvalidated(authIdentityKeyRef, expectedIdentity, capturedClient) &&
-          sessionEpoch.current === activeEpoch
+          uploadReqSeqRef.current === reqSeq &&
+          !isAuthInvalidated(authIdentityKeyRef, expectedIdentity, capturedClient)
         ) {
           setUploadingFile(false);
         }
@@ -548,6 +583,7 @@ function useUploadAttachment(params: {
     },
     [
       activeSessionId,
+      activeSessionIdRef,
       allowFileUploads,
       authIdentityKeyRef,
       clientRef,
@@ -555,6 +591,7 @@ function useUploadAttachment(params: {
       effectiveSelectedAgentId,
       gallery,
       hasLiveCredentials,
+      inflightUploadRef,
       mode,
       persistentMode,
       persistentPayloadRef,
@@ -565,6 +602,7 @@ function useUploadAttachment(params: {
       setPendingAttachments,
       setSessionFiles,
       setUploadingFile,
+      uploadReqSeqRef,
     ]
   );
 }
@@ -595,18 +633,44 @@ export function useMemoryAndFiles(params: UseMemoryAndFilesParams) {
   const authIdentityKeyRef = useRef(authIdentityKey);
   authIdentityKeyRef.current = authIdentityKey;
   const prevAuthIdentityKeyRef = useRef(authIdentityKey);
-
-  useEffect(() => {
-    setUploadingFile(false);
-  }, [authIdentityKey, activeSessionId]);
+  const activeSessionIdRef = useRef<string | null>(activeSessionId);
+  activeSessionIdRef.current = activeSessionId;
+  const prevActiveSessionIdRef = useRef<string | null>(activeSessionId);
+  const uploadReqSeqRef = useRef(0);
+  const inflightUploadRef = useRef<InflightUploadState | null>(null);
 
   useEffect(() => {
     if (prevAuthIdentityKeyRef.current === authIdentityKey) return;
     prevAuthIdentityKeyRef.current = authIdentityKey;
+    uploadReqSeqRef.current += 1;
+    inflightUploadRef.current = null;
     setSessionFiles([]);
     setPendingAttachments([]);
     setUploadingFile(false);
   }, [authIdentityKey, setPendingAttachments, setSessionFiles]);
+
+  useEffect(() => {
+    const prevSessionId = prevActiveSessionIdRef.current;
+    prevActiveSessionIdRef.current = activeSessionId;
+    if (prevSessionId === activeSessionId) return;
+
+    const inflight = inflightUploadRef.current;
+    if (
+      inflight &&
+      prevSessionId === null &&
+      activeSessionId !== null &&
+      (inflight.creatingDraft || inflight.targetSessionId === activeSessionId)
+    ) {
+      inflight.targetSessionId = activeSessionId;
+      return;
+    }
+
+    if (!inflight || inflight.targetSessionId !== activeSessionId) {
+      uploadReqSeqRef.current += 1;
+      inflightUploadRef.current = null;
+      setUploadingFile(false);
+    }
+  }, [activeSessionId]);
 
   const loadGalleryFile = useCallback(
     async (fileId: string) => {
@@ -673,10 +737,13 @@ export function useMemoryAndFiles(params: UseMemoryAndFilesParams) {
     allowFileUploads: config.behavior.allowFileUploads,
     hasLiveCredentials,
     activeSessionId,
+    activeSessionIdRef,
     effectiveSelectedAgentId,
     clientRef,
     sessionEpoch,
     authIdentityKeyRef,
+    uploadReqSeqRef,
+    inflightUploadRef,
     persistentPayloadRef,
     gallery,
     setUploadingFile,

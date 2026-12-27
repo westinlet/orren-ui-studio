@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import {
   AlertTriangle,
   Bot,
@@ -19,6 +19,7 @@ import {
   X,
 } from "lucide-react";
 import { cn } from "../../../lib/utils";
+import { useOptionalOrren } from "../../../context/orren-provider";
 import type { OrrenRestClient } from "../../../client/orren-client";
 import type {
   OrrenArtifactDetail,
@@ -268,9 +269,22 @@ export function ArtifactPanelHeader({
   );
 }
 
+function isClientInvalidated(client: OrrenRestClient | null | undefined): boolean {
+  return Boolean(
+    client &&
+      typeof client.isAuthInvalidated === "function" &&
+      client.isAuthInvalidated()
+  );
+}
+
+function isAbortError(err: unknown): boolean {
+  return err instanceof Error && err.name === "AbortError";
+}
+
 export interface ArtifactPanelMetaBarProps {
   artifact: OrrenArtifactDetail;
   client: OrrenRestClient;
+  authIdentityKey?: string;
   folders: OrrenArtifactFolder[];
   isOwner: boolean;
   onRefresh: () => Promise<void>;
@@ -281,45 +295,102 @@ export interface ArtifactPanelMetaBarProps {
 export function ArtifactPanelMetaBar({
   artifact,
   client,
+  authIdentityKey: propAuthIdentityKey,
   folders,
   isOwner,
   onRefresh,
   onArtifactChanged,
   onClose,
 }: ArtifactPanelMetaBarProps) {
+  const orrenCtx = useOptionalOrren();
+  const authIdentityKey = propAuthIdentityKey ?? orrenCtx?.authIdentityKey ?? "";
+  const mountedRef = useRef(true);
+  const authIdentityKeyRef = useRef(authIdentityKey);
+  authIdentityKeyRef.current = authIdentityKey;
+  const clientRef = useRef(client);
+  clientRef.current = client;
+  const prevAuthIdentityKeyRef = useRef(authIdentityKey);
   const [tagInput, setTagInput] = useState("");
 
-  const handleAddTag = async () => {
-    if (!tagInput.trim() || !isOwner) return;
-    await client.updateArtifactMeta(artifact._id, {
-      addTags: [tagInput.trim()],
-    });
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (prevAuthIdentityKeyRef.current === authIdentityKey) return;
+    prevAuthIdentityKeyRef.current = authIdentityKey;
     setTagInput("");
-    await onRefresh();
-    onArtifactChanged?.();
+  }, [authIdentityKey]);
+
+  const runOwnerMetaMutation = async (
+    mutation: (capturedClient: OrrenRestClient) => Promise<void>,
+    options?: {
+      beforeRefresh?: () => void;
+      skipRefresh?: boolean;
+      closeAfter?: boolean;
+    }
+  ) => {
+    if (!isOwner) return;
+    const capturedClient = client;
+    if (isClientInvalidated(capturedClient)) return;
+    const expectedIdentity = authIdentityKeyRef.current;
+    const isStale = () =>
+      !mountedRef.current ||
+      authIdentityKeyRef.current !== expectedIdentity ||
+      clientRef.current !== capturedClient ||
+      isClientInvalidated(capturedClient);
+    try {
+      await mutation(capturedClient);
+      if (isStale()) return;
+      options?.beforeRefresh?.();
+      if (!options?.skipRefresh) {
+        await onRefresh();
+        if (isStale()) return;
+      }
+      onArtifactChanged?.();
+      if (options?.closeAfter) onClose?.();
+    } catch (err) {
+      if (isStale() || isAbortError(err)) return;
+    }
+  };
+
+  const handleAddTag = async () => {
+    const tag = tagInput.trim();
+    if (!tag || !isOwner) return;
+    await runOwnerMetaMutation(
+      async (capturedClient) => {
+        await capturedClient.updateArtifactMeta(artifact._id, {
+          addTags: [tag],
+        });
+      },
+      { beforeRefresh: () => setTagInput("") }
+    );
   };
 
   const handleRemoveTag = async (tag: string) => {
-    if (!isOwner) return;
-    await client.updateArtifactMeta(artifact._id, { removeTags: [tag] });
-    await onRefresh();
-    onArtifactChanged?.();
+    await runOwnerMetaMutation(async (capturedClient) => {
+      await capturedClient.updateArtifactMeta(artifact._id, { removeTags: [tag] });
+    });
   };
 
   const handleMoveFolder = async (folderId: string) => {
-    if (!isOwner) return;
-    await client.updateArtifactMeta(artifact._id, {
-      folderId: folderId || null,
+    await runOwnerMetaMutation(async (capturedClient) => {
+      await capturedClient.updateArtifactMeta(artifact._id, {
+        folderId: folderId || null,
+      });
     });
-    await onRefresh();
-    onArtifactChanged?.();
   };
 
   const handleTrash = async () => {
-    if (!isOwner) return;
-    await client.trashArtifact(artifact._id);
-    onArtifactChanged?.();
-    onClose?.();
+    await runOwnerMetaMutation(
+      async (capturedClient) => {
+        await capturedClient.trashArtifact(artifact._id);
+      },
+      { skipRefresh: true, closeAfter: true }
+    );
   };
 
   return (

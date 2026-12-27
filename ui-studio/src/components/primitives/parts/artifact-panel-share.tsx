@@ -1,7 +1,8 @@
 "use client";
 
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import { Check, Copy, Globe, Link2, Share2, Users, X } from "lucide-react";
+import { useOptionalOrren } from "../../../context/orren-provider";
 import type { OrrenRestClient } from "../../../client/orren-client";
 import type {
   OrrenArtifactDetail,
@@ -10,9 +11,22 @@ import type {
   OrrenArtifactShareRole,
 } from "../../../types";
 
+function isClientInvalidated(client: OrrenRestClient | null | undefined): boolean {
+  return Boolean(
+    client &&
+      typeof client.isAuthInvalidated === "function" &&
+      client.isAuthInvalidated()
+  );
+}
+
+function isAbortError(err: unknown): boolean {
+  return err instanceof Error && err.name === "AbortError";
+}
+
 export interface ArtifactPanelShareDrawerProps {
   artifact: OrrenArtifactDetail;
   client: OrrenRestClient;
+  authIdentityKey?: string;
   publicShareOrigin?: string;
   onRefresh: () => Promise<void>;
   onClose: () => void;
@@ -21,72 +35,123 @@ export interface ArtifactPanelShareDrawerProps {
 function useArtifactShareState(
   artifact: OrrenArtifactDetail,
   client: OrrenRestClient,
+  authIdentityKey: string,
   publicShareOrigin: string | undefined,
   onRefresh: () => Promise<void>
 ) {
+  const mountedRef = useRef(true);
+  const authIdentityKeyRef = useRef(authIdentityKey);
+  authIdentityKeyRef.current = authIdentityKey;
+  const clientRef = useRef(client);
+  clientRef.current = client;
+  const prevAuthIdentityKeyRef = useRef(authIdentityKey);
+  const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
   const [shareEmail, setShareEmail] = useState("");
   const [shareRole, setShareRole] = useState<OrrenArtifactShareRole>("editor");
   const [shareBusy, setShareBusy] = useState(false);
   const [shareError, setShareError] = useState<string | null>(null);
   const [copiedLink, setCopiedLink] = useState(false);
 
-  const handleAddShare = async () => {
-    if (!shareEmail.trim()) return;
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      if (copyTimerRef.current !== null) {
+        clearTimeout(copyTimerRef.current);
+        copyTimerRef.current = null;
+      }
+    };
+  }, []);
+
+  useEffect(() => {
+    if (prevAuthIdentityKeyRef.current === authIdentityKey) return;
+    prevAuthIdentityKeyRef.current = authIdentityKey;
+    if (copyTimerRef.current !== null) {
+      clearTimeout(copyTimerRef.current);
+      copyTimerRef.current = null;
+    }
+    setShareEmail("");
+    setShareRole("editor");
+    setShareBusy(false);
+    setShareError(null);
+    setCopiedLink(false);
+  }, [authIdentityKey]);
+
+  const runShareAction = async (
+    action: (capturedClient: OrrenRestClient) => Promise<void>,
+    fallbackError: string,
+    afterSuccess?: () => void
+  ) => {
+    const capturedClient = client;
+    if (isClientInvalidated(capturedClient)) return;
+    const expectedIdentity = authIdentityKeyRef.current;
+    const isStale = () =>
+      !mountedRef.current ||
+      authIdentityKeyRef.current !== expectedIdentity ||
+      clientRef.current !== capturedClient ||
+      isClientInvalidated(capturedClient);
     setShareBusy(true);
     setShareError(null);
     try {
-      await client.upsertArtifactShare(artifact._id, {
-        granteeEmail: shareEmail.trim(),
-        role: shareRole,
-      });
-      setShareEmail("");
+      await action(capturedClient);
+      if (isStale()) return;
+      afterSuccess?.();
       await onRefresh();
     } catch (err) {
-      setShareError(err instanceof Error ? err.message : "Failed to share.");
+      if (isStale() || isAbortError(err)) return;
+      setShareError(err instanceof Error ? err.message : fallbackError);
     } finally {
-      setShareBusy(false);
+      if (!isStale()) setShareBusy(false);
     }
+  };
+
+  const handleAddShare = async () => {
+    const email = shareEmail.trim();
+    if (!email) return;
+    await runShareAction(
+      async (capturedClient) => {
+        await capturedClient.upsertArtifactShare(artifact._id, {
+          granteeEmail: email,
+          role: shareRole,
+        });
+      },
+      "Failed to share.",
+      () => setShareEmail("")
+    );
   };
 
   const handleRemoveShare = async (granteeUserId: string) => {
-    setShareBusy(true);
-    try {
-      await client.removeArtifactShare(artifact._id, granteeUserId);
-      await onRefresh();
-    } finally {
-      setShareBusy(false);
-    }
+    await runShareAction(
+      async (capturedClient) => {
+        await capturedClient.removeArtifactShare(artifact._id, granteeUserId);
+      },
+      "Failed to remove share."
+    );
   };
 
   const handleOrgShareChange = async (role: OrrenArtifactOrgShareRole) => {
-    setShareBusy(true);
-    try {
-      await client.setArtifactOrgShareRole(artifact._id, role);
-      await onRefresh();
-    } finally {
-      setShareBusy(false);
-    }
+    await runShareAction(
+      async (capturedClient) => {
+        await capturedClient.setArtifactOrgShareRole(artifact._id, role);
+      },
+      "Failed to update organization access."
+    );
   };
 
   const handlePublicAccessChange = async (
     access: OrrenArtifactPublicAccess,
     rotateToken = false
   ) => {
-    setShareBusy(true);
-    setShareError(null);
-    try {
-      await client.setArtifactPublicLink(artifact._id, {
-        publicAccess: access,
-        rotateToken,
-      });
-      await onRefresh();
-    } catch (err) {
-      setShareError(
-        err instanceof Error ? err.message : "Failed to update public link."
-      );
-    } finally {
-      setShareBusy(false);
-    }
+    await runShareAction(
+      async (capturedClient) => {
+        await capturedClient.setArtifactPublicLink(artifact._id, {
+          publicAccess: access,
+          rotateToken,
+        });
+      },
+      "Failed to update public link."
+    );
   };
 
   const publicLinkUrl = useMemo(() => {
@@ -100,7 +165,16 @@ function useArtifactShareState(
   const handleCopyLink = () => {
     void navigator.clipboard?.writeText(publicLinkUrl);
     setCopiedLink(true);
-    setTimeout(() => setCopiedLink(false), 1800);
+    if (copyTimerRef.current !== null) {
+      clearTimeout(copyTimerRef.current);
+    }
+    const expectedIdentity = authIdentityKeyRef.current;
+    copyTimerRef.current = setTimeout(() => {
+      copyTimerRef.current = null;
+      if (mountedRef.current && authIdentityKeyRef.current === expectedIdentity) {
+        setCopiedLink(false);
+      }
+    }, 1800);
   };
 
   return {
@@ -123,11 +197,20 @@ function useArtifactShareState(
 export function ArtifactPanelShareDrawer({
   artifact,
   client,
+  authIdentityKey: propAuthIdentityKey,
   publicShareOrigin,
   onRefresh,
   onClose,
 }: ArtifactPanelShareDrawerProps) {
-  const s = useArtifactShareState(artifact, client, publicShareOrigin, onRefresh);
+  const orrenCtx = useOptionalOrren();
+  const authIdentityKey = propAuthIdentityKey ?? orrenCtx?.authIdentityKey ?? "";
+  const s = useArtifactShareState(
+    artifact,
+    client,
+    authIdentityKey,
+    publicShareOrigin,
+    onRefresh
+  );
 
   return (
     <div className="orren-artifact-subpanel">

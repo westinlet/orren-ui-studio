@@ -302,6 +302,7 @@ function useSessionLifecycleActions(
 
 function useNativeIdentityReset(
   params: UseNativeSessionsParams,
+  sessionsListSeqRef: React.MutableRefObject<number>,
   setSessions: React.Dispatch<React.SetStateAction<OrrenSession[]>>,
   setPersistentAgents: React.Dispatch<React.SetStateAction<OrrenPersistentAgentSummary[]>>,
   resetLoadingFlags: () => void
@@ -333,6 +334,7 @@ function useNativeIdentityReset(
     if (prevAuthIdentityKeyRef.current === authIdentityKey) return;
     prevAuthIdentityKeyRef.current = authIdentityKey;
     sessionEpochRef.current += 1;
+    sessionsListSeqRef.current += 1;
     streamAbortRef.current?.abort();
     streamAbortRef.current = null;
     resetLoadingFlags();
@@ -356,6 +358,7 @@ function useNativeIdentityReset(
     initialSessionId,
     resetLoadingFlags,
     sessionEpochRef,
+    sessionsListSeqRef,
     setActiveSessionId,
     setAgents,
     setEditingQueuedItem,
@@ -375,6 +378,7 @@ function useNativeIdentityReset(
 function useNativeSessionQueries(
   params: UseNativeSessionsParams,
   authIdentityKeyRef: React.MutableRefObject<string>,
+  sessionsListSeqRef: React.MutableRefObject<number>,
   reportErrorRef: React.MutableRefObject<(err: unknown) => void>,
   onSessionChangeRef: React.MutableRefObject<((session: OrrenSession | null) => void) | undefined>,
   archiveFilter: OrrenSessionArchiveFilter,
@@ -382,7 +386,7 @@ function useNativeSessionQueries(
   setSessions: React.Dispatch<React.SetStateAction<OrrenSession[]>>,
   setPersistentAgents: React.Dispatch<React.SetStateAction<OrrenPersistentAgentSummary[]>>,
   setLoadingSessionsState: React.Dispatch<
-    React.SetStateAction<{ authIdentityKey: string; epoch: number; loading: boolean }>
+    React.SetStateAction<{ authIdentityKey: string; epoch: number; reqSeq: number; loading: boolean }>
   >,
   setLoadingStepsState: React.Dispatch<
     React.SetStateAction<{ authIdentityKey: string; sessionId: string | null; loading: boolean }>
@@ -406,13 +410,16 @@ function useNativeSessionQueries(
     if (designPreview || isNativeClientInvalidated(client)) return;
     const epoch = sessionEpochRef.current;
     const capturedIdentity = authIdentityKeyRef.current;
+    const reqSeq = ++sessionsListSeqRef.current;
     const isStale = () =>
+      sessionsListSeqRef.current !== reqSeq ||
       sessionEpochRef.current !== epoch ||
       authIdentityKeyRef.current !== capturedIdentity ||
       isNativeClientInvalidated(client);
     setLoadingSessionsState({
       authIdentityKey: capturedIdentity,
       epoch,
+      reqSeq,
       loading: true,
     });
     try {
@@ -430,7 +437,9 @@ function useNativeSessionQueries(
     } finally {
       if (!isStale()) {
         setLoadingSessionsState((prev) =>
-          prev.authIdentityKey === capturedIdentity && prev.epoch === epoch
+          prev.authIdentityKey === capturedIdentity &&
+          prev.epoch === epoch &&
+          prev.reqSeq === reqSeq
             ? { ...prev, loading: false }
             : prev
         );
@@ -445,6 +454,7 @@ function useNativeSessionQueries(
     selectedAgentId,
     sessionEpochRef,
     sessionSearch,
+    sessionsListSeqRef,
     setLoadingSessionsState,
     setSessions,
   ]);
@@ -570,10 +580,12 @@ export function useNativeSessions(params: UseNativeSessionsParams) {
   const [loadingSessionsState, setLoadingSessionsState] = useState<{
     authIdentityKey: string;
     epoch: number;
+    reqSeq: number;
     loading: boolean;
   }>(() => ({
     authIdentityKey,
     epoch: sessionEpochRef.current,
+    reqSeq: 0,
     loading: false,
   }));
   const [loadingStepsState, setLoadingStepsState] = useState<{
@@ -591,6 +603,7 @@ export function useNativeSessions(params: UseNativeSessionsParams) {
 
   const authIdentityKeyRef = useRef(authIdentityKey);
   authIdentityKeyRef.current = authIdentityKey;
+  const sessionsListSeqRef = useRef(0);
   const reportErrorRef = useRef(reportError);
   reportErrorRef.current = reportError;
   const onSessionChangeRef = useRef(onSessionChange);
@@ -600,6 +613,7 @@ export function useNativeSessions(params: UseNativeSessionsParams) {
     setLoadingSessionsState({
       authIdentityKey: authIdentityKeyRef.current,
       epoch: sessionEpochRef.current,
+      reqSeq: sessionsListSeqRef.current,
       loading: false,
     });
     setLoadingStepsState({
@@ -611,6 +625,7 @@ export function useNativeSessions(params: UseNativeSessionsParams) {
 
   useNativeIdentityReset(
     params,
+    sessionsListSeqRef,
     setSessions,
     setPersistentAgents,
     resetLoadingFlags
@@ -619,7 +634,8 @@ export function useNativeSessions(params: UseNativeSessionsParams) {
   const isLoadingSessions =
     loadingSessionsState.loading &&
     loadingSessionsState.authIdentityKey === authIdentityKey &&
-    loadingSessionsState.epoch === sessionEpochRef.current;
+    loadingSessionsState.epoch === sessionEpochRef.current &&
+    loadingSessionsState.reqSeq === sessionsListSeqRef.current;
   const isLoadingSteps =
     loadingStepsState.loading &&
     loadingStepsState.authIdentityKey === authIdentityKey &&
@@ -629,6 +645,7 @@ export function useNativeSessions(params: UseNativeSessionsParams) {
     useNativeSessionQueries(
       params,
       authIdentityKeyRef,
+      sessionsListSeqRef,
       reportErrorRef,
       onSessionChangeRef,
       archiveFilter,

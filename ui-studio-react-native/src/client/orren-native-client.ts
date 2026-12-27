@@ -794,17 +794,21 @@ export class OrrenNativeClient {
         requestEpoch
       );
       this.assertAuthEpoch(requestEpoch);
-      return fetch(url, {
+      const response = await fetch(url, {
         method,
         headers,
         body: body !== undefined ? JSON.stringify(body) : undefined,
       });
+      this.assertAuthEpoch(requestEpoch);
+      return response;
     };
 
     let res = await execute(false);
+    this.assertAuthEpoch(requestEpoch);
     if (res.status === 401 && !this.opts.authToken && !this.opts.proxyUrl) {
       this.assertAuthEpoch(requestEpoch);
       res = await execute(true);
+      this.assertAuthEpoch(requestEpoch);
     }
 
     if (!res.ok) {
@@ -812,6 +816,7 @@ export class OrrenNativeClient {
         string,
         unknown
       >;
+      this.assertAuthEpoch(requestEpoch);
       throw new OrrenApiError(
         (typeof errData.error === "string" && errData.error) ||
           `Request failed (${res.status})`,
@@ -820,7 +825,9 @@ export class OrrenNativeClient {
         res.headers.get("Retry-After")
       );
     }
-    return (await res.json()) as T;
+    const parsed = (await res.json()) as T;
+    this.assertAuthEpoch(requestEpoch);
+    return parsed;
   }
 
   public async getEndUserStatus(sessionId?: string): Promise<OrrenEndUserStatus> {
@@ -1708,20 +1715,25 @@ export class OrrenNativeClient {
         requestEpoch
       );
       this.assertAuthEpoch(requestEpoch);
-      return fetch(url, {
+      const response = await fetch(url, {
         method: "PATCH",
         headers,
         body: JSON.stringify(payload),
       });
+      this.assertAuthEpoch(requestEpoch);
+      return response;
     };
 
     let res = await execute(false);
+    this.assertAuthEpoch(requestEpoch);
     if (res.status === 401 && !this.opts.authToken && !this.opts.proxyUrl) {
       this.assertAuthEpoch(requestEpoch);
       res = await execute(true);
+      this.assertAuthEpoch(requestEpoch);
     }
 
     const data = (await res.json().catch(() => ({}))) as Record<string, unknown>;
+    this.assertAuthEpoch(requestEpoch);
     if (res.status === 409) {
       return {
         ...(data as { revision?: number; markdown?: string; error?: string }),

@@ -212,13 +212,17 @@ function useDraftGalleryImages(files: File[]): OrrenGalleryImage[] {
 }
 
 export function OrrenChatStart({ target, requirements, blocked, uploadsEnabled = true, overrides, autoFocus }: OrrenChatStartProps) {
-  const { config, resolvedAgent, agents, selectedAgentId, selectAgent, sendFirstMessage,
+  const { authIdentityKey, config, resolvedAgent, agents, selectedAgentId, selectAgent, sendFirstMessage,
     sessions, selectSession, error, clearError, openImageGallery } = useOrren();
   const [draft, setDraft] = useState("");
   const [query, setQuery] = useState("");
   const [files, setFiles] = useState<File[]>([]);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState("");
+  const mountedRef = useRef(true);
+  const authIdentityKeyRef = useRef(authIdentityKey);
+  authIdentityKeyRef.current = authIdentityKey;
+  const prevAuthIdentityKeyRef = useRef(authIdentityKey);
   const input = useRef<HTMLTextAreaElement>(null);
   const file = useRef<HTMLInputElement>(null);
   const picker = useRef<HTMLDialogElement>(null);
@@ -234,6 +238,25 @@ export function OrrenChatStart({ target, requirements, blocked, uploadsEnabled =
   const ready = !busy && !blocked && !unsupportedFiles && !!(draft.trim() || files.length);
   const recent = sessions.filter(s => !s.archivedAt).slice(0, 3);
   const draftGalleryImages = useDraftGalleryImages(files);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (prevAuthIdentityKeyRef.current === authIdentityKey) return;
+    prevAuthIdentityKeyRef.current = authIdentityKey;
+    setDraft("");
+    setFiles([]);
+    setQuery("");
+    setNotice("");
+    setBusy(false);
+    mention.current = null;
+    picker.current?.close();
+  }, [authIdentityKey]);
 
   useEffect(() => {
     if (!autoFocus) return;
@@ -272,11 +295,14 @@ export function OrrenChatStart({ target, requirements, blocked, uploadsEnabled =
 
   async function submit() {
     if (!ready) return;
+    const expectedIdentity = authIdentityKeyRef.current;
     setBusy(true);
     try {
       await sendFirstMessage(draft, allowFiles ? files : [], overrides);
     } finally {
-      setBusy(false);
+      if (mountedRef.current && authIdentityKeyRef.current === expectedIdentity) {
+        setBusy(false);
+      }
     }
   }
 
