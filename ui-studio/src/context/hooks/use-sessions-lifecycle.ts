@@ -114,6 +114,60 @@ function isAuthInvalidated(
   );
 }
 
+interface ListLoadingState {
+  authIdentityKey: string;
+  epoch: number;
+  reqSeq: number;
+  mode: "idle" | "initial" | "more";
+}
+
+function makeIdleLoadingState(
+  authIdentityKey: string,
+  epoch: number,
+  reqSeq: number
+): ListLoadingState {
+  return { authIdentityKey, epoch, reqSeq, mode: "idle" };
+}
+
+function isListLoadingMode(
+  state: ListLoadingState,
+  authIdentityKey: string,
+  epoch: number,
+  reqSeq: number,
+  mode: "initial" | "more"
+): boolean {
+  return (
+    state.mode === mode &&
+    state.authIdentityKey === authIdentityKey &&
+    state.epoch === epoch &&
+    state.reqSeq === reqSeq
+  );
+}
+
+function clearListLoadingIfMatch(
+  ref: React.MutableRefObject<ListLoadingState>,
+  setState: React.Dispatch<React.SetStateAction<ListLoadingState>>,
+  expectedIdentity: string,
+  epoch: number,
+  reqSeq: number
+): void {
+  const idle = makeIdleLoadingState(expectedIdentity, epoch, reqSeq);
+  if (
+    ref.current.authIdentityKey === expectedIdentity &&
+    ref.current.epoch === epoch &&
+    ref.current.reqSeq === reqSeq
+  ) {
+    ref.current = idle;
+  }
+  setState((prev) =>
+    prev.authIdentityKey === expectedIdentity &&
+    prev.epoch === epoch &&
+    prev.reqSeq === reqSeq
+      ? idle
+      : prev
+  );
+}
+
 function mergeUniqueSessions(
   existing: OrrenSession[],
   incoming: OrrenSession[]
@@ -140,15 +194,13 @@ function useSessionSyncEffects(
   activeListSeqRef: React.MutableRefObject<number>,
   archivedListSeqRef: React.MutableRefObject<number>,
   setters: {
-    setSessionsLoading: React.Dispatch<React.SetStateAction<boolean>>;
-    setSessionsLoadingMore: React.Dispatch<React.SetStateAction<boolean>>;
+    resetActiveLoading: () => void;
     setSessionsNextCursor: React.Dispatch<React.SetStateAction<string | null>>;
     setGatewaySessionsHasMore: React.Dispatch<React.SetStateAction<boolean>>;
     setPreviewActiveLimit: React.Dispatch<React.SetStateAction<number>>;
     setArchivedSessions: React.Dispatch<React.SetStateAction<OrrenSession[]>>;
     setArchivedSessionsExpanded: React.Dispatch<React.SetStateAction<boolean>>;
-    setArchivedSessionsLoading: React.Dispatch<React.SetStateAction<boolean>>;
-    setArchivedSessionsLoadingMore: React.Dispatch<React.SetStateAction<boolean>>;
+    resetArchivedLoading: () => void;
     setArchivedNextCursor: React.Dispatch<React.SetStateAction<string | null>>;
     setArchivedSessionsHasMore: React.Dispatch<React.SetStateAction<boolean>>;
     setPreviewArchivedLimit: React.Dispatch<React.SetStateAction<number>>;
@@ -178,15 +230,13 @@ function useSessionSyncEffects(
     p.setSessionFiles([]);
     setters.setArchivingSessionId(null);
     setters.setSwitchingAgent(false);
-    setters.setSessionsLoading(false);
-    setters.setSessionsLoadingMore(false);
+    setters.resetActiveLoading();
     setters.setSessionsNextCursor(null);
     setters.setGatewaySessionsHasMore(false);
     setters.setPreviewActiveLimit(SESSIONS_PAGE_SIZE);
     setters.setArchivedSessions([]);
     setters.setArchivedSessionsExpanded(false);
-    setters.setArchivedSessionsLoading(false);
-    setters.setArchivedSessionsLoadingMore(false);
+    setters.resetArchivedLoading();
     setters.setArchivedNextCursor(null);
     setters.setArchivedSessionsHasMore(false);
     setters.setPreviewArchivedLimit(SESSIONS_PAGE_SIZE);
@@ -280,6 +330,7 @@ function useSessionSyncEffects(
         void loadArchivedRef.current({ append: false });
       } else {
         archivedListSeqRef.current += 1;
+        setters.resetArchivedLoading();
         setters.setArchivedSessions([]);
         setters.setArchivedNextCursor(null);
         setters.setArchivedSessionsHasMore(false);
@@ -292,6 +343,7 @@ function useSessionSyncEffects(
 
 function useArchivedSessionsList(
   paramsRef: React.MutableRefObject<UseSessionsLifecycleParams>,
+  authIdentityKey: string,
   authIdentityKeyRef: React.MutableRefObject<string>,
   archivedListSeqRef: React.MutableRefObject<number>,
   previewAllSessions: OrrenSession[],
@@ -299,11 +351,29 @@ function useArchivedSessionsList(
 ) {
   const [archivedSessions, setArchivedSessions] = useState<OrrenSession[]>([]);
   const [archivedSessionsExpanded, setArchivedSessionsExpanded] = useState(false);
-  const [archivedSessionsLoading, setArchivedSessionsLoading] = useState(false);
-  const [archivedSessionsLoadingMore, setArchivedSessionsLoadingMore] = useState(false);
+  const [archivedLoadingState, setArchivedLoadingState] = useState<ListLoadingState>(
+    () =>
+      makeIdleLoadingState(
+        authIdentityKey,
+        paramsRef.current.sessionEpoch.current,
+        archivedListSeqRef.current
+      )
+  );
+  const archivedLoadingRef = useRef<ListLoadingState>(archivedLoadingState);
+  archivedLoadingRef.current = archivedLoadingState;
   const [archivedNextCursor, setArchivedNextCursor] = useState<string | null>(null);
   const [archivedSessionsHasMore, setArchivedSessionsHasMore] = useState(false);
   const [previewArchivedLimit, setPreviewArchivedLimit] = useState(SESSIONS_PAGE_SIZE);
+
+  const resetArchivedLoading = useCallback(() => {
+    const idle = makeIdleLoadingState(
+      authIdentityKeyRef.current,
+      paramsRef.current.sessionEpoch.current,
+      archivedListSeqRef.current
+    );
+    archivedLoadingRef.current = idle;
+    setArchivedLoadingState(idle);
+  }, [archivedListSeqRef, authIdentityKeyRef, paramsRef]);
 
   const loadArchivedSessions = useCallback(
     async (opts?: { append?: boolean }) => {
@@ -335,19 +405,29 @@ function useArchivedSessionsList(
       ) {
         return;
       }
-      if (append && (!archivedNextCursor || archivedSessionsLoadingMore)) return;
       const epoch = p.sessionEpoch.current;
       const expectedIdentity = authIdentityKeyRef.current;
+      const alreadyLoadingMore = isListLoadingMode(
+        archivedLoadingRef.current,
+        expectedIdentity,
+        epoch,
+        archivedListSeqRef.current,
+        "more"
+      );
+      if (append && (!archivedNextCursor || alreadyLoadingMore)) return;
       const reqSeq = ++archivedListSeqRef.current;
       const isStale = () =>
         archivedListSeqRef.current !== reqSeq ||
         p.sessionEpoch.current !== epoch ||
         isAuthInvalidated(authIdentityKeyRef, expectedIdentity, client);
-      if (append) {
-        setArchivedSessionsLoadingMore(true);
-      } else {
-        setArchivedSessionsLoading(true);
-      }
+      const nextLoading: ListLoadingState = {
+        authIdentityKey: expectedIdentity,
+        epoch,
+        reqSeq,
+        mode: append ? "more" : "initial",
+      };
+      archivedLoadingRef.current = nextLoading;
+      setArchivedLoadingState(nextLoading);
       try {
         const res = await client.listSessions({
           q: sessionSearch.trim() || undefined,
@@ -370,15 +450,19 @@ function useArchivedSessionsList(
         }
       } finally {
         if (!isStale()) {
-          if (append) setArchivedSessionsLoadingMore(false);
-          else setArchivedSessionsLoading(false);
+          clearListLoadingIfMatch(
+            archivedLoadingRef,
+            setArchivedLoadingState,
+            expectedIdentity,
+            epoch,
+            reqSeq
+          );
         }
       }
     },
     [
       archivedListSeqRef,
       archivedNextCursor,
-      archivedSessionsLoadingMore,
       authIdentityKeyRef,
       paramsRef,
       previewAllSessions,
@@ -394,11 +478,28 @@ function useArchivedSessionsList(
 
   const hideArchivedSessions = useCallback(() => {
     archivedListSeqRef.current += 1;
+    resetArchivedLoading();
     setArchivedSessionsExpanded(false);
-  }, [archivedListSeqRef]);
+  }, [archivedListSeqRef, resetArchivedLoading]);
   const loadMoreArchivedSessions = useCallback(
     async () => loadArchivedSessions({ append: true }),
     [loadArchivedSessions]
+  );
+
+  const currentEpoch = paramsRef.current.sessionEpoch.current;
+  const archivedSessionsLoading = isListLoadingMode(
+    archivedLoadingState,
+    authIdentityKey,
+    currentEpoch,
+    archivedListSeqRef.current,
+    "initial"
+  );
+  const archivedSessionsLoadingMore = isListLoadingMode(
+    archivedLoadingState,
+    authIdentityKey,
+    currentEpoch,
+    archivedListSeqRef.current,
+    "more"
   );
 
   return {
@@ -407,9 +508,8 @@ function useArchivedSessionsList(
     archivedSessionsExpanded,
     setArchivedSessionsExpanded,
     archivedSessionsLoading,
-    setArchivedSessionsLoading,
     archivedSessionsLoadingMore,
-    setArchivedSessionsLoadingMore,
+    resetArchivedLoading,
     archivedSessionsHasMore,
     setArchivedNextCursor,
     setArchivedSessionsHasMore,
@@ -556,22 +656,20 @@ function useActiveSessionsPagination(
   sessionArchiveFilter: OrrenSessionArchiveFilter,
   sessionSearch: string,
   state: {
-    sessionsLoadingMore: boolean;
+    activeLoadingRef: React.MutableRefObject<ListLoadingState>;
     sessionsNextCursor: string | null;
     previewActiveLimit: number;
-    setSessionsLoading: React.Dispatch<React.SetStateAction<boolean>>;
-    setSessionsLoadingMore: React.Dispatch<React.SetStateAction<boolean>>;
+    setActiveLoadingState: React.Dispatch<React.SetStateAction<ListLoadingState>>;
     setSessionsNextCursor: React.Dispatch<React.SetStateAction<string | null>>;
     setGatewaySessionsHasMore: React.Dispatch<React.SetStateAction<boolean>>;
     setPreviewActiveLimit: React.Dispatch<React.SetStateAction<number>>;
   }
 ) {
   const {
-    sessionsLoadingMore,
+    activeLoadingRef,
     sessionsNextCursor,
     previewActiveLimit,
-    setSessionsLoading,
-    setSessionsLoadingMore,
+    setActiveLoadingState,
     setSessionsNextCursor,
     setGatewaySessionsHasMore,
     setPreviewActiveLimit,
@@ -606,7 +704,14 @@ function useActiveSessionsPagination(
       activeListSeqRef.current !== reqSeq ||
       p.sessionEpoch.current !== epoch ||
       isAuthInvalidated(authIdentityKeyRef, expectedIdentity, client);
-    setSessionsLoading(true);
+    const nextLoading: ListLoadingState = {
+      authIdentityKey: expectedIdentity,
+      epoch,
+      reqSeq,
+      mode: "initial",
+    };
+    activeLoadingRef.current = nextLoading;
+    setActiveLoadingState(nextLoading);
     try {
       const res = await client.listSessions({
         q: sessionSearch.trim() || undefined,
@@ -622,10 +727,19 @@ function useActiveSessionsPagination(
         p.setError(err instanceof Error ? err.message : "Failed to load sessions.");
       }
     } finally {
-      if (!isStale()) setSessionsLoading(false);
+      if (!isStale()) {
+        clearListLoadingIfMatch(
+          activeLoadingRef,
+          setActiveLoadingState,
+          expectedIdentity,
+          epoch,
+          reqSeq
+        );
+      }
     }
   }, [
     activeListSeqRef,
+    activeLoadingRef,
     authIdentityKeyRef,
     hasHostList,
     paramsRef,
@@ -633,8 +747,8 @@ function useActiveSessionsPagination(
     previewAllSessions,
     sessionArchiveFilter,
     sessionSearch,
+    setActiveLoadingState,
     setGatewaySessionsHasMore,
-    setSessionsLoading,
     setSessionsNextCursor,
   ]);
 
@@ -647,23 +761,37 @@ function useActiveSessionsPagination(
     if (hasHostList) { p.onLoadMoreLiveSessions?.(); return; }
     if (p.mode === "preview") { setPreviewActiveLimit((prev) => prev + SESSIONS_PAGE_SIZE); return; }
     const client = p.clientRef.current;
+    const epoch = p.sessionEpoch.current;
+    const expectedIdentity = authIdentityKeyRef.current;
+    const alreadyLoadingMore = isListLoadingMode(
+      activeLoadingRef.current,
+      expectedIdentity,
+      epoch,
+      activeListSeqRef.current,
+      "more"
+    );
     if (
       !client ||
       isClientInvalidated(client) ||
       !sessionsNextCursor ||
-      sessionsLoadingMore ||
+      alreadyLoadingMore ||
       !shouldFetchGatewaySessionList({
         persistentMode: p.persistentMode, hasClient: true, hasLiveCredentials: p.hasLiveCredentials,
       })
     ) return;
-    const epoch = p.sessionEpoch.current;
-    const expectedIdentity = authIdentityKeyRef.current;
     const reqSeq = ++activeListSeqRef.current;
     const isStale = () =>
       activeListSeqRef.current !== reqSeq ||
       p.sessionEpoch.current !== epoch ||
       isAuthInvalidated(authIdentityKeyRef, expectedIdentity, client);
-    setSessionsLoadingMore(true);
+    const nextLoading: ListLoadingState = {
+      authIdentityKey: expectedIdentity,
+      epoch,
+      reqSeq,
+      mode: "more",
+    };
+    activeLoadingRef.current = nextLoading;
+    setActiveLoadingState(nextLoading);
     try {
       const res = await client.listSessions({
         q: sessionSearch.trim() || undefined,
@@ -681,32 +809,35 @@ function useActiveSessionsPagination(
       }
     } finally {
       if (!isStale()) {
-        setSessionsLoadingMore(false);
+        clearListLoadingIfMatch(
+          activeLoadingRef,
+          setActiveLoadingState,
+          expectedIdentity,
+          epoch,
+          reqSeq
+        );
       }
     }
   }, [
     activeListSeqRef,
+    activeLoadingRef,
     authIdentityKeyRef,
     hasHostList,
     paramsRef,
     sessionArchiveFilter,
     sessionSearch,
-    sessionsLoadingMore,
     sessionsNextCursor,
+    setActiveLoadingState,
     setGatewaySessionsHasMore,
     setPreviewActiveLimit,
-    setSessionsLoadingMore,
     setSessionsNextCursor,
   ]);
 
   return { refreshSessions, loadMoreSessions };
 }
 
-export function useSessionsLifecycle(params: UseSessionsLifecycleParams) {
-  const paramsRef = useRef(params);
-  paramsRef.current = params;
-
-  const computedAuthIdentityKey = useMemo(
+function useResolvedAuthIdentityKey(params: UseSessionsLifecycleParams): string {
+  const computed = useMemo(
     () =>
       deriveAuthIdentityKey({
         authToken: params.authToken,
@@ -725,7 +856,92 @@ export function useSessionsLifecycle(params: UseSessionsLifecycleParams) {
       params.gatewayUrl,
     ]
   );
-  const authIdentityKey = params.authIdentityKey ?? computedAuthIdentityKey;
+  return params.authIdentityKey ?? computed;
+}
+
+function useActiveLoadingSlots(
+  authIdentityKey: string,
+  authIdentityKeyRef: React.MutableRefObject<string>,
+  paramsRef: React.MutableRefObject<UseSessionsLifecycleParams>,
+  activeListSeqRef: React.MutableRefObject<number>
+) {
+  const [activeInitialState, setActiveInitialState] = useState<ListLoadingState>(() =>
+    makeIdleLoadingState(
+      authIdentityKey,
+      paramsRef.current.sessionEpoch.current,
+      activeListSeqRef.current
+    )
+  );
+  const [activeMoreState, setActiveMoreState] = useState<ListLoadingState>(() =>
+    makeIdleLoadingState(
+      authIdentityKey,
+      paramsRef.current.sessionEpoch.current,
+      activeListSeqRef.current
+    )
+  );
+  const activeLoadingRef = useRef<ListLoadingState>(
+    activeMoreState.mode === "more" ? activeMoreState : activeInitialState
+  );
+  activeLoadingRef.current =
+    activeMoreState.mode === "more" ? activeMoreState : activeInitialState;
+
+  const setActiveLoadingState: React.Dispatch<React.SetStateAction<ListLoadingState>> =
+    useCallback((next) => {
+      const resolved =
+        typeof next === "function" ? next(activeLoadingRef.current) : next;
+      activeLoadingRef.current = resolved;
+      setActiveInitialState(
+        resolved.mode === "initial"
+          ? resolved
+          : makeIdleLoadingState(resolved.authIdentityKey, resolved.epoch, resolved.reqSeq)
+      );
+      setActiveMoreState(
+        resolved.mode === "more"
+          ? resolved
+          : makeIdleLoadingState(resolved.authIdentityKey, resolved.epoch, resolved.reqSeq)
+      );
+    }, []);
+
+  const resetActiveLoading = useCallback(() => {
+    setActiveLoadingState(
+      makeIdleLoadingState(
+        authIdentityKeyRef.current,
+        paramsRef.current.sessionEpoch.current,
+        activeListSeqRef.current
+      )
+    );
+  }, [activeListSeqRef, authIdentityKeyRef, paramsRef, setActiveLoadingState]);
+
+  const currentEpoch = paramsRef.current.sessionEpoch.current;
+  const sessionsLoading = isListLoadingMode(
+    activeInitialState,
+    authIdentityKey,
+    currentEpoch,
+    activeListSeqRef.current,
+    "initial"
+  );
+  const sessionsLoadingMore = isListLoadingMode(
+    activeMoreState,
+    authIdentityKey,
+    currentEpoch,
+    activeListSeqRef.current,
+    "more"
+  );
+
+  return {
+    activeLoadingRef,
+    setActiveLoadingState,
+    resetActiveLoading,
+    sessionsLoading,
+    sessionsLoadingMore,
+  };
+}
+
+export function useSessionsLifecycle(params: UseSessionsLifecycleParams) {
+  const paramsRef = useRef(params);
+  paramsRef.current = params;
+
+  const authIdentityKey = useResolvedAuthIdentityKey(params);
   const authIdentityKeyRef = useRef(authIdentityKey);
   authIdentityKeyRef.current = authIdentityKey;
   const activeListSeqRef = useRef(0);
@@ -734,8 +950,18 @@ export function useSessionsLifecycle(params: UseSessionsLifecycleParams) {
   const [previewAllSessions, setPreviewAllSessions] = useState<OrrenSession[]>(() => [
     ...ORREN_SAMPLE_SESSIONS,
   ]);
-  const [sessionsLoading, setSessionsLoading] = useState(false);
-  const [sessionsLoadingMore, setSessionsLoadingMore] = useState(false);
+  const {
+    activeLoadingRef,
+    setActiveLoadingState,
+    resetActiveLoading,
+    sessionsLoading,
+    sessionsLoadingMore,
+  } = useActiveLoadingSlots(
+    authIdentityKey,
+    authIdentityKeyRef,
+    paramsRef,
+    activeListSeqRef
+  );
   const [sessionsNextCursor, setSessionsNextCursor] = useState<string | null>(null);
   const [gatewaySessionsHasMore, setGatewaySessionsHasMore] = useState(false);
   const [previewActiveLimit, setPreviewActiveLimit] = useState(SESSIONS_PAGE_SIZE);
@@ -744,11 +970,6 @@ export function useSessionsLifecycle(params: UseSessionsLifecycleParams) {
     useState<OrrenSessionArchiveFilter>("active");
   const [archivingSessionId, setArchivingSessionId] = useState<string | null>(null);
   const [switchingAgent, setSwitchingAgent] = useState(false);
-
-  useEffect(() => {
-    setSwitchingAgent(false);
-    setArchivingSessionId(null);
-  }, [authIdentityKey, params.activeSessionId]);
 
   const hasHostList =
     params.mode === "live" &&
@@ -765,11 +986,10 @@ export function useSessionsLifecycle(params: UseSessionsLifecycleParams) {
     sessionArchiveFilter,
     sessionSearch,
     {
-      sessionsLoadingMore,
+      activeLoadingRef,
       sessionsNextCursor,
       previewActiveLimit,
-      setSessionsLoading,
-      setSessionsLoadingMore,
+      setActiveLoadingState,
       setSessionsNextCursor,
       setGatewaySessionsHasMore,
       setPreviewActiveLimit,
@@ -794,11 +1014,22 @@ export function useSessionsLifecycle(params: UseSessionsLifecycleParams) {
 
   const archived = useArchivedSessionsList(
     paramsRef,
+    authIdentityKey,
     authIdentityKeyRef,
     archivedListSeqRef,
     previewAllSessions,
     sessionSearch
   );
+
+  useEffect(() => {
+    setSwitchingAgent(false);
+    setArchivingSessionId(null);
+    if (activeLoadingRef.current.epoch !== paramsRef.current.sessionEpoch.current) {
+      resetActiveLoading();
+    }
+    archived.resetArchivedLoading();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [authIdentityKey, params.activeSessionId]);
 
   useSessionSyncEffects(
     params,
@@ -808,15 +1039,13 @@ export function useSessionsLifecycle(params: UseSessionsLifecycleParams) {
     activeListSeqRef,
     archivedListSeqRef,
     {
-      setSessionsLoading,
-      setSessionsLoadingMore,
+      resetActiveLoading,
       setSessionsNextCursor,
       setGatewaySessionsHasMore,
       setPreviewActiveLimit,
       setArchivedSessions: archived.setArchivedSessions,
       setArchivedSessionsExpanded: archived.setArchivedSessionsExpanded,
-      setArchivedSessionsLoading: archived.setArchivedSessionsLoading,
-      setArchivedSessionsLoadingMore: archived.setArchivedSessionsLoadingMore,
+      resetArchivedLoading: archived.resetArchivedLoading,
       setArchivedNextCursor: archived.setArchivedNextCursor,
       setArchivedSessionsHasMore: archived.setArchivedSessionsHasMore,
       setPreviewArchivedLimit: archived.setPreviewArchivedLimit,

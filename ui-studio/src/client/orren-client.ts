@@ -223,23 +223,48 @@ function getOrCreateVisitorId(publicEmbedId: string): string {
 
 async function consumeSseResponse(
   res: Response,
-  onEvent: (event: OrrenStreamEvent) => void
+  onEvent: (event: OrrenStreamEvent) => void,
+  assertEpoch?: () => void
 ): Promise<void> {
+  assertEpoch?.();
   if (!res.body) return;
   const reader = res.body.getReader();
   const decoder = new TextDecoder();
   const bufferRef = { value: "" };
+  const guardedOnEvent = (event: OrrenStreamEvent) => {
+    assertEpoch?.();
+    onEvent(event);
+  };
 
-  while (true) {
-    const { value, done } = await reader.read();
-    if (done) break;
-    parseSseJsonChunk(decoder.decode(value, { stream: true }), bufferRef, onEvent);
+  try {
+    while (true) {
+      assertEpoch?.();
+      const { value, done } = await reader.read();
+      assertEpoch?.();
+      if (done) break;
+      parseSseJsonChunk(
+        decoder.decode(value, { stream: true }),
+        bufferRef,
+        guardedOnEvent
+      );
+    }
+    assertEpoch?.();
+    const trailingDecoded = decoder.decode();
+    if (trailingDecoded) {
+      parseSseJsonChunk(trailingDecoded, bufferRef, guardedOnEvent);
+    }
+    assertEpoch?.();
+    flushSseJsonBuffer(bufferRef, guardedOnEvent);
+  } catch (err) {
+    void reader.cancel().catch(() => {});
+    throw err;
+  } finally {
+    try {
+      reader.releaseLock();
+    } catch {
+      // ignore
+    }
   }
-  const trailingDecoded = decoder.decode();
-  if (trailingDecoded) {
-    parseSseJsonChunk(trailingDecoded, bufferRef, onEvent);
-  }
-  flushSseJsonBuffer(bufferRef, onEvent);
 }
 
 export class OrrenApiError extends Error {
@@ -793,12 +818,15 @@ export class OrrenRestClient {
       );
 
     let res = await doFetch(false);
+    this.assertAuthEpoch(requestEpoch);
     if (res.status === 401 && !this.opts.proxyUrl) {
       res = await doFetch(true);
+      this.assertAuthEpoch(requestEpoch);
     }
 
     if (!res.ok) {
       const errData = await res.json().catch(() => ({}));
+      this.assertAuthEpoch(requestEpoch);
       throw new Error(
         (errData as { error?: string }).error ||
           `Failed to resolve approval (${res.status})`
@@ -809,7 +837,9 @@ export class OrrenRestClient {
     if (!contentType.includes("text/event-stream") || !res.body) {
       return;
     }
-    await consumeSseResponse(res, onEvent);
+    await consumeSseResponse(res, onEvent, () =>
+      this.assertAuthEpoch(requestEpoch)
+    );
   }
 
   async listToolApprovalPreferences(
@@ -875,11 +905,15 @@ export class OrrenRestClient {
         requestEpoch
       );
     let res = await doFetch(false);
+    this.assertAuthEpoch(requestEpoch);
     if (res.status === 401 && !this.opts.proxyUrl) {
       res = await doFetch(true);
+      this.assertAuthEpoch(requestEpoch);
     }
     if (!res.ok) return;
-    await consumeSseResponse(res, onEvent);
+    await consumeSseResponse(res, onEvent, () =>
+      this.assertAuthEpoch(requestEpoch)
+    );
   }
 
   async updateSessionContext(
@@ -964,12 +998,15 @@ export class OrrenRestClient {
       );
 
     let res = await doFetch(false);
+    this.assertAuthEpoch(requestEpoch);
     if (res.status === 401 && !this.opts.proxyUrl) {
       res = await doFetch(true);
+      this.assertAuthEpoch(requestEpoch);
     }
 
     if (!res.ok) {
       const errData = await res.json().catch(() => ({}));
+      this.assertAuthEpoch(requestEpoch);
       const payload =
         errData && typeof errData === "object"
           ? (errData as Record<string, unknown>)
@@ -986,6 +1023,7 @@ export class OrrenRestClient {
     const contentType = res.headers.get("content-type") || "";
     if (!contentType.includes("text/event-stream") || !res.body) {
       const json = await res.json().catch(() => ({}));
+      this.assertAuthEpoch(requestEpoch);
       if ((json as { steered?: boolean }).steered) {
         onEvent({ type: "steer_injected", content: payload.content });
       } else {
@@ -994,7 +1032,9 @@ export class OrrenRestClient {
       return;
     }
 
-    await consumeSseResponse(res, onEvent);
+    await consumeSseResponse(res, onEvent, () =>
+      this.assertAuthEpoch(requestEpoch)
+    );
   }
 
   async steerSession(
@@ -1464,12 +1504,15 @@ export class OrrenRestClient {
       );
 
     let res = await doFetch(false);
+    this.assertAuthEpoch(requestEpoch);
     if (res.status === 401 && !this.opts.proxyUrl) {
       res = await doFetch(true);
+      this.assertAuthEpoch(requestEpoch);
     }
 
     if (!res.ok) {
       const errData = await res.json().catch(() => ({}));
+      this.assertAuthEpoch(requestEpoch);
       throw new Error(
         (errData as { error?: string }).error ||
           `Failed to submit answer (${res.status})`
@@ -1481,7 +1524,9 @@ export class OrrenRestClient {
       return;
     }
 
-    await consumeSseResponse(res, onEvent);
+    await consumeSseResponse(res, onEvent, () =>
+      this.assertAuthEpoch(requestEpoch)
+    );
   }
 
   async listSessionFeedback(
@@ -1551,11 +1596,14 @@ export class OrrenRestClient {
       );
 
     let res = await doFetch(false);
+    this.assertAuthEpoch(requestEpoch);
     if (res.status === 401 && !this.opts.proxyUrl) {
       res = await doFetch(true);
+      this.assertAuthEpoch(requestEpoch);
     }
     if (!res.ok) {
       const errData = await res.json().catch(() => ({}));
+      this.assertAuthEpoch(requestEpoch);
       throw new Error(
         (errData as { error?: string }).error ||
           `Failed to submit feedback (${res.status})`
@@ -1565,7 +1613,9 @@ export class OrrenRestClient {
     if (!contentType.includes("text/event-stream") || !res.body) {
       return;
     }
-    await consumeSseResponse(res, onEvent);
+    await consumeSseResponse(res, onEvent, () =>
+      this.assertAuthEpoch(requestEpoch)
+    );
   }
 
   async deleteSessionFeedback(
@@ -2315,28 +2365,41 @@ export class OrrenRestClient {
     const reader = res.body.getReader();
     const decoder = new TextDecoder();
     const bufferRef = { value: "" };
+    const guardedOnParsed = (parsed: Record<string, unknown>) => {
+      this.assertAuthEpoch(requestEpoch);
+      onParsed(parsed);
+    };
     try {
       while (true) {
+        this.assertAuthEpoch(requestEpoch);
         const { done, value } = await reader.read();
+        this.assertAuthEpoch(requestEpoch);
         if (done) break;
         parseSseJsonChunk(
           decoder.decode(value, { stream: true }),
           bufferRef,
-          onParsed
+          guardedOnParsed
         );
       }
+      this.assertAuthEpoch(requestEpoch);
       const trailingDecoded = decoder.decode();
       if (trailingDecoded) {
-        parseSseJsonChunk(trailingDecoded, bufferRef, onParsed);
+        parseSseJsonChunk(trailingDecoded, bufferRef, guardedOnParsed);
       }
-      flushSseJsonBuffer(bufferRef, onParsed);
+      this.assertAuthEpoch(requestEpoch);
+      flushSseJsonBuffer(bufferRef, guardedOnParsed);
     } catch (err) {
+      void reader.cancel().catch(() => {});
       if (signal?.aborted || (err instanceof Error && err.name === "AbortError")) {
         return;
       }
       throw err;
     } finally {
-      reader.releaseLock();
+      try {
+        reader.releaseLock();
+      } catch {
+        // ignore
+      }
     }
   }
 

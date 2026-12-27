@@ -150,7 +150,7 @@ function makeStubPlugin(globalKey, extraVirtual = {}) {
         namespace: "icons-stub",
       }));
       b.onLoad({ filter: /.*/, namespace: "icons-stub" }, () => ({
-        contents: `const I = () => null; export { I as AlertTriangle, I as ArrowUp, I as BookmarkPlus, I as Bot, I as Check, I as CheckCircle2, I as ChevronDown, I as ChevronLeft, I as ChevronRight, I as Clock, I as Copy, I as Download, I as Edit3, I as ExternalLink, I as Eye, I as FileText, I as Folder, I as FolderOpen, I as Globe, I as History, I as Image, I as KeyRound, I as Link2, I as Loader2, I as Maximize2, I as MessageSquare, I as Paperclip, I as Plug, I as RefreshCw, I as RotateCcw, I as Search, I as Share2, I as Sparkles, I as Tag, I as Trash2, I as Users, I as X };`,
+        contents: `const I = () => null; export { I as AlertTriangle, I as ArrowUp, I as BookmarkPlus, I as Bot, I as Brain, I as Check, I as CheckCircle2, I as ChevronDown, I as ChevronLeft, I as ChevronRight, I as Clock, I as Copy, I as Download, I as Edit3, I as ExternalLink, I as Eye, I as FileText, I as Folder, I as FolderOpen, I as Globe, I as History, I as Image, I as KeyRound, I as Link2, I as Loader2, I as Maximize2, I as MessageSquare, I as Paperclip, I as Plug, I as RefreshCw, I as RotateCcw, I as Search, I as Share2, I as Sparkles, I as Tag, I as Trash2, I as Users, I as X };`,
         loader: "js",
       }));
       for (const [pattern, contents] of Object.entries(extraVirtual)) {
@@ -978,5 +978,561 @@ test("Web and RN session list pagination enforce monotonic request sequence and 
     rnRt.unmount();
     delete globalThis.__isoWebLifeHooks;
     delete globalThis.__isoRnSessHooks;
+  }
+});
+
+test("OrrenMcpConnectCard closes popups on identity swap/unmount and strictly validates postMessage source and origin", async () => {
+  const rt = createHookRuntime();
+  globalThis.__isoMcpStrictHooks = rt.hooks;
+  let ctx = {};
+  globalThis.__isoMcpStrictCtx = () => ctx;
+
+  const { OrrenMcpConnectCard } = await loadBundledTs(
+    ["ui-studio", "src", "components", "primitives", "orren-mcp-connect-card.tsx"],
+    [makeStubPlugin("__isoMcpStrictHooks", { "orren-provider$": `export const useOrren = () => globalThis.__isoMcpStrictCtx();` })],
+    { jsx: "automatic" }
+  );
+
+  const origWindow = globalThis.window;
+  const listeners = new Set();
+  const popups = [];
+  globalThis.window = {
+    location: { origin: "https://host.example" },
+    screenX: 0,
+    screenY: 0,
+    outerWidth: 1000,
+    outerHeight: 800,
+    open: () => {
+      const p = { closed: false, closeCalls: 0, close() { this.closed = true; this.closeCalls += 1; } };
+      popups.push(p);
+      return p;
+    },
+    addEventListener: (type, fn) => { if (type === "message") listeners.add(fn); },
+    removeEventListener: (type, fn) => { if (type === "message") listeners.delete(fn); },
+  };
+  const dispatchMsg = (event) => { for (const fn of [...listeners]) fn(event); };
+
+  try {
+    const connectedServers = [];
+    const renderCard = (idKey) => {
+      ctx = {
+        mode: "live",
+        authIdentityKey: idKey,
+        client: { isAuthInvalidated: () => false, getTrustedOrigins: () => ["https://oauth.example"] },
+        trustedOAuthOrigins: ["https://oauth.example"],
+        refreshMcpConnectLink: async () => null,
+        refreshActiveSession: async () => {},
+      };
+      rt.resetCursors();
+      const tree = OrrenMcpConnectCard({
+        payload: {
+          mcpServerId: "srv_1",
+          serverName: "Linear",
+          connectUrl: "https://oauth.example/api/mcp-oauth/start?token=valid",
+          expiresAt: Date.now() + 60_000,
+        },
+        onConnected: (name) => connectedServers.push(name),
+      });
+      rt.runEffects();
+      return tree;
+    };
+
+    // 1. Idle card (no active popup) rejects same-origin postMessage
+    let tree = renderCard("user_a");
+    dispatchMsg({
+      origin: "https://host.example",
+      source: { other: true },
+      data: { type: "orren:mcp_oauth_connected", mcpServerId: "srv_1" },
+    });
+    assert.deepEqual(connectedServers, [], "Idle card without active popup must ignore postMessage");
+
+    // 2. Open popup: spoofed source and wrong origin are rejected; matching popup+origin succeeds
+    let btn = findElements(tree, (n) => n.type === "button")[0];
+    await btn.props.onClick();
+    assert.equal(popups.length, 1);
+    const popupA = popups[0];
+
+    dispatchMsg({
+      origin: "https://oauth.example",
+      source: { spoofed: true },
+      data: { type: "orren:mcp_oauth_connected", mcpServerId: "srv_1" },
+    });
+    dispatchMsg({
+      origin: "https://host.example",
+      source: popupA,
+      data: { type: "orren:mcp_oauth_connected", mcpServerId: "srv_1" },
+    });
+    assert.deepEqual(connectedServers, [], "Spoofed source or non-matching origin must be ignored");
+
+    // 3. Identity swap closes User A's popup and ignores late postMessage from it
+    tree = renderCard("user_b");
+    assert.equal(popupA.closeCalls, 1, "Auth identity swap must close previous popup");
+    dispatchMsg({
+      origin: "https://oauth.example",
+      source: popupA,
+      data: { type: "orren:mcp_oauth_connected", mcpServerId: "srv_1" },
+    });
+    assert.deepEqual(connectedServers, [], "Late postMessage from previous identity popup must be ignored");
+
+    // 4. User B opens popup -> matching postMessage succeeds -> unmount closes popup
+    btn = findElements(tree, (n) => n.type === "button")[0];
+    await btn.props.onClick();
+    assert.equal(popups.length, 2);
+    const popupB = popups[1];
+    dispatchMsg({
+      origin: "https://oauth.example",
+      source: popupB,
+      data: { type: "orren:mcp_oauth_connected", mcpServerId: "srv_1" },
+    });
+    assert.deepEqual(connectedServers, ["Linear"]);
+    rt.unmount();
+    assert.equal(popupB.closeCalls, 1, "Unmount must close active popup");
+  } finally {
+    rt.unmount();
+    globalThis.window = origWindow;
+    delete globalThis.__isoMcpStrictHooks;
+    delete globalThis.__isoMcpStrictCtx;
+  }
+});
+
+test("useSessionsLifecycle never deadlocks pagination flags after superseding refresh, hide, or sessionEpoch bump", async () => {
+  const rt = createHookRuntime();
+  globalThis.__isoDeadlockHooks = rt.hooks;
+  const { useSessionsLifecycle } = await loadBundledTs(
+    ["ui-studio", "src", "context", "hooks", "use-sessions-lifecycle.ts"],
+    [makeStubPlugin("__isoDeadlockHooks")]
+  );
+
+  try {
+    let sessions = [];
+    const sessionEpoch = { current: 1 };
+    const queue = [];
+    let callCount = 0;
+    const client = {
+      isAuthInvalidated: () => false,
+      listSessions: () => {
+        callCount += 1;
+        const d = createDeferred();
+        queue.push(d);
+        return d.promise;
+      },
+    };
+    const render = (activeSessionId = null) => {
+      rt.resetCursors();
+      const api = useSessionsLifecycle({
+        mode: "live", readOnly: false, persistentMode: false, config: { layout: {} },
+        hasLiveCredentials: true, authIdentityKey: "user_a", liveSessionsHasMore: false,
+        liveSessionsLoadingMore: false, agents: [], effectiveSelectedAgentId: null,
+        activeSessionId, isRunning: false, previewStepsMap: {},
+        clientRef: { current: client }, sessionEpoch, sessionContextRef: { current: null },
+        previewQueueMapRef: { current: {} }, loadSessionStepsRef: { current: null },
+        refreshSessionsRef: { current: null },
+        setSelectedAgentId: () => {}, setActiveSessionId: () => {}, setActiveSessionDoc: () => {},
+        setActiveAgentVersion: () => {},
+        setSessions: (next) => { sessions = typeof next === "function" ? next(sessions) : next; },
+        setSteps: () => {}, setPreviewStepsMap: () => {}, setStepsLoading: () => {},
+        setPendingApprovals: () => {}, setPendingQuestions: () => {}, setSessionFeedbackList: () => {},
+        setPendingAttachments: () => {}, setSessionFiles: () => {}, setPreviewQueueMap: () => {},
+        setMessageQueue: () => {}, setError: () => {}, gatewaySessions: sessions,
+        resetStreamingState: () => { sessionEpoch.current += 1; },
+        attachToRunStream: async () => {}, refreshSessionFilesFor: async () => {},
+        resolveOutgoingContexts: async () => ({}), runPreviewSimulation: () => {},
+      });
+      rt.runEffects();
+      return api;
+    };
+
+    // Initial refresh returns cursor so loadMoreSessions is enabled
+    let api = render();
+    queue.shift().resolve({ sessions: [{ _id: "s1" }], nextCursor: "c1", isDone: false });
+    await new Promise((r) => setTimeout(r, 0));
+    api = render();
+
+    // Start loadMoreSessions, then supersede it with refreshSessions
+    const staleMore = api.loadMoreSessions();
+    api = render();
+    assert.equal(api.effectiveSessionsLoadingMore, true);
+    const supersededRefresh = api.refreshSessions();
+    api = render();
+    assert.equal(api.effectiveSessionsLoadingMore, false, "Superseding refresh must clear loadingMore immediately");
+    assert.equal(api.sessionsLoading, true);
+    queue.shift().resolve({ sessions: [{ _id: "stale_p2" }], nextCursor: "c2", isDone: false });
+    await staleMore;
+    queue.shift().resolve({ sessions: [{ _id: "s1_fresh" }], nextCursor: "c_fresh", isDone: false });
+    await supersededRefresh;
+    api = render();
+    assert.equal(api.sessionsLoading, false);
+    assert.equal(api.effectiveSessionsLoadingMore, false);
+
+    // Start loadMoreSessions again, then bump sessionEpoch (as selectSession does)
+    const epochStaleMore = api.loadMoreSessions();
+    api = render();
+    assert.equal(api.effectiveSessionsLoadingMore, true);
+    sessionEpoch.current += 1;
+    api = render("s1_fresh");
+    assert.equal(api.effectiveSessionsLoadingMore, false, "Epoch bump must clear loadingMore immediately");
+    queue.shift().resolve({ sessions: [{ _id: "stale_epoch" }], nextCursor: null, isDone: true });
+    await epochStaleMore;
+
+    // Subsequent loadMoreSessions must NOT be deadlocked
+    const beforeCalls = callCount;
+    const recoveredMore = api.loadMoreSessions();
+    assert.equal(callCount, beforeCalls + 1, "loadMoreSessions must not deadlock after superseded calls");
+    queue.shift().resolve({ sessions: [{ _id: "s2_ok" }], nextCursor: null, isDone: true });
+    await recoveredMore;
+
+    // Archived pagination: start loadMoreArchivedSessions, then supersede via hideArchivedSessions
+    const showProm = api.showArchivedSessions();
+    queue.shift().resolve({ sessions: [{ _id: "a1", archivedAt: 1 }], nextCursor: "ac1", isDone: false });
+    await showProm;
+    api = render("s1_fresh");
+    const staleArchMore = api.loadMoreArchivedSessions();
+    api = render("s1_fresh");
+    assert.equal(api.archivedSessionsLoadingMore, true);
+    api.hideArchivedSessions();
+    api = render("s1_fresh");
+    assert.equal(api.archivedSessionsLoadingMore, false, "hideArchivedSessions must clear archivedSessionsLoadingMore");
+    queue.shift().resolve({ sessions: [{ _id: "a_stale", archivedAt: 2 }], nextCursor: null, isDone: true });
+    await staleArchMore;
+    const archCallsBefore = callCount;
+    const nextArchMore = api.loadMoreArchivedSessions();
+    assert.equal(callCount, archCallsBefore + 1, "loadMoreArchivedSessions must not deadlock after hide");
+    queue.shift().resolve({ sessions: [{ _id: "a2", archivedAt: 3 }], nextCursor: null, isDone: true });
+    await nextArchMore;
+  } finally {
+    rt.unmount();
+    delete globalThis.__isoDeadlockHooks;
+  }
+});
+
+test("Web and RN SSE streaming clients abort and drop late chunks when auth epoch changes mid-stream", async () => {
+  const { OrrenRestClient } = await import(pathToFileURL(webDistEsm).href);
+  const { OrrenNativeClient } = await loadBundledTs(
+    ["ui-studio-react-native", "src", "client", "orren-native-client.ts"],
+    [
+      {
+        name: "rn-attest-sse-stub",
+        setup(b) {
+          b.onResolve({ filter: /native-attestation/ }, (a) => ({
+            path: a.path,
+            namespace: "rn-sse-stub",
+          }));
+          b.onLoad({ filter: /.*/, namespace: "rn-sse-stub" }, () => ({
+            contents: `export const createNativeAttestationProvider = () => ({ platform: "ios", ensureDeviceKey: async () => ({ keyId: "k", jkt: "j" }), attest: async () => ({}), signChallenge: async () => "sig", createPoPHeader: async () => "pop" });`,
+            loader: "js",
+          }));
+        },
+      },
+    ]
+  );
+
+  const origFetch = globalThis.fetch;
+  const origXhr = globalThis.XMLHttpRequest;
+  const enc = new TextEncoder();
+
+  function makeControllableSseResponse() {
+    const readDef = createDeferred();
+    let cancelled = false;
+    const res = {
+      ok: true,
+      status: 200,
+      headers: new Headers({ "content-type": "text/event-stream" }),
+      body: {
+        getReader: () => ({
+          read: () => readDef.promise,
+          cancel: async () => { cancelled = true; },
+          releaseLock: () => {},
+        }),
+      },
+    };
+    return { res, readDef, isCancelled: () => cancelled };
+  }
+
+  try {
+    // 1. Web sendMessageStream: invalidate mid-stream while reader.read() is pending
+    const webStream = makeControllableSseResponse();
+    globalThis.fetch = async () => webStream.res;
+    const webEvents = [];
+    const webClient = new OrrenRestClient({ gatewayUrl: "https://gw.example", authToken: "tok_a" });
+    const webProm = webClient.sendMessageStream("s1", { content: "hi" }, (e) => webEvents.push(e));
+    await new Promise((r) => setTimeout(r, 0));
+    webClient.invalidateAuth();
+    webStream.readDef.resolve({ done: false, value: enc.encode('data: {"type":"text_delta","delta":"secret"}\n\n') });
+    await assert.rejects(webProm, { name: "AbortError" });
+    assert.deepEqual(webEvents, [], "Web SSE stream must not deliver events after auth invalidation");
+    assert.equal(webStream.isCancelled(), true, "Web SSE reader must be cancelled on auth invalidation");
+
+    // 2. Web sendMessageStream JSON fallback: invalidate while res.json() is pending
+    const jsonDef = createDeferred();
+    globalThis.fetch = async () => ({
+      ok: true,
+      status: 200,
+      headers: new Headers({ "content-type": "application/json" }),
+      body: null,
+      json: () => jsonDef.promise,
+    });
+    const webJsonEvents = [];
+    const webJsonClient = new OrrenRestClient({ gatewayUrl: "https://gw.example", authToken: "tok_a" });
+    const webJsonProm = webJsonClient.sendMessageStream("s1", { content: "hi" }, (e) => webJsonEvents.push(e));
+    await new Promise((r) => setTimeout(r, 0));
+    webJsonClient.invalidateAuth();
+    jsonDef.resolve({ steered: true });
+    await assert.rejects(webJsonProm, { name: "AbortError" });
+    assert.deepEqual(webJsonEvents, []);
+
+    // 3. Web readSseJsonStream (subscribeArtifactStream): drops stale chunks and cancels reader
+    const artStream = makeControllableSseResponse();
+    globalThis.fetch = async () => artStream.res;
+    const artEvents = [];
+    const artClient = new OrrenRestClient({ gatewayUrl: "https://gw.example", authToken: "tok_a" });
+    const artProm = artClient.subscribeArtifactStream("a1", (e) => artEvents.push(e));
+    await new Promise((r) => setTimeout(r, 0));
+    artClient.invalidateAuth();
+    artStream.readDef.resolve({ done: false, value: enc.encode('data: {"type":"artifact_updated"}\n\n') });
+    await artProm;
+    assert.deepEqual(artEvents, []);
+    assert.equal(artStream.isCancelled(), true);
+
+    // 4. RN streamSse (fetch ReadableStream fallback): invalidation mid-read cancels & rejects
+    delete globalThis.XMLHttpRequest;
+    const rnStream = makeControllableSseResponse();
+    globalThis.fetch = async () => rnStream.res;
+    const rnFetchEvents = [];
+    const rnFetchClient = new OrrenNativeClient({ gatewayUrl: "https://gw.example", authToken: "tok_a" });
+    const rnFetchProm = rnFetchClient.streamSse("POST", "/sessions/s1/messages", { content: "hi" }, (e) => rnFetchEvents.push(e));
+    await new Promise((r) => setTimeout(r, 0));
+    rnFetchClient.invalidateAuth();
+    rnStream.readDef.resolve({ done: false, value: enc.encode('data: {"type":"text_delta","delta":"secret"}\n\n') });
+    await assert.rejects(rnFetchProm, { name: "AbortError" });
+    assert.deepEqual(rnFetchEvents, []);
+    assert.equal(rnStream.isCancelled(), true);
+
+    // 5. RN streamSse (XHR path): invalidation during XHR progress aborts XHR and rejects with AbortError
+    let lastXhr = null;
+    globalThis.XMLHttpRequest = class MockXhr {
+      constructor() {
+        this.status = 200;
+        this.readyState = 1;
+        this.responseText = "";
+        this.aborted = false;
+        lastXhr = this;
+      }
+      open() {}
+      setRequestHeader() {}
+      getResponseHeader() { return "text/event-stream"; }
+      abort() { this.aborted = true; }
+      send() {}
+    };
+    const rnXhrEvents = [];
+    const rnXhrClient = new OrrenNativeClient({ gatewayUrl: "https://gw.example", authToken: "tok_a" });
+    const rnXhrProm = rnXhrClient.streamSse("POST", "/sessions/s1/messages", { content: "hi" }, (e) => rnXhrEvents.push(e));
+    await new Promise((r) => setTimeout(r, 0));
+    rnXhrClient.invalidateAuth();
+    lastXhr.responseText = 'data: {"type":"text_delta","delta":"leaked"}\n\n';
+    lastXhr.onprogress();
+    await assert.rejects(rnXhrProm, { name: "AbortError" });
+    assert.equal(lastXhr.aborted, true, "Stale XHR stream must abort underlying XHR");
+    assert.deepEqual(rnXhrEvents, [], "Stale XHR stream must not emit events");
+  } finally {
+    globalThis.fetch = origFetch;
+    if (origXhr === undefined) delete globalThis.XMLHttpRequest;
+    else globalThis.XMLHttpRequest = origXhr;
+  }
+});
+
+test("OrrenMemoryButton closes drawer and OrrenMemoryDrawer resets saving/savedFlag on authIdentityKey swap", async () => {
+  const btnRt = createHookRuntime();
+  const drawerRt = createHookRuntime();
+  globalThis.__isoMemBtnHooks = btnRt.hooks;
+  globalThis.__isoMemDrawerHooks = drawerRt.hooks;
+
+  let memCtx = {};
+  globalThis.__isoMemDrawerCtx = () => memCtx;
+
+  const makeDrawerMod = (hookKey) =>
+    loadBundledTs(
+      ["ui-studio", "src", "components", "primitives", "orren-memory-drawer.tsx"],
+      [
+        makeStubPlugin(hookKey, {
+          "^react-dom$": "export const createPortal = (node) => node;",
+          "orren-provider$": "export const useOrren = () => globalThis.__isoMemDrawerCtx();",
+          "orren-memory-drawer-parts$":
+            "export const MemoryScopeChips = () => null; export const MemoryToolbar = () => null; export const MemoryBody = (props) => ({ type: 'MemoryBody', props });",
+        }),
+      ],
+      { jsx: "automatic" }
+    );
+
+  const [{ OrrenMemoryButton }, { OrrenMemoryDrawer }] = await Promise.all([
+    makeDrawerMod("__isoMemBtnHooks"),
+    makeDrawerMod("__isoMemDrawerHooks"),
+  ]);
+
+  const origWindow = globalThis.window;
+  globalThis.window = {
+    addEventListener: () => {},
+    removeEventListener: () => {},
+  };
+
+  try {
+    const renderBtn = (idKey) => {
+      memCtx = {
+        authIdentityKey: idKey,
+        config: { behavior: { allowMemoryManagement: true } },
+        readOnly: false,
+        isAnonymousUser: false,
+      };
+      btnRt.resetCursors();
+      const tree = OrrenMemoryButton({});
+      btnRt.runEffects();
+      return tree;
+    };
+    let btnTree = renderBtn("user_a");
+    findElements(btnTree, (n) => n.type === "button")[0].props.onClick();
+    btnTree = renderBtn("user_a");
+    assert.equal(findElements(btnTree, (n) => typeof n.type === "function" && n.type.name === "OrrenMemoryDrawer")[0].props.open, true);
+    renderBtn("user_b");
+    btnTree = renderBtn("user_b");
+    assert.equal(findElements(btnTree, (n) => typeof n.type === "function" && n.type.name === "OrrenMemoryDrawer")[0].props.open, false);
+
+    // 2. OrrenMemoryDrawer resets saving & savedFlag when authIdentityKey swaps mid-save
+    const writeDef = createDeferred();
+    const renderDrawer = (idKey, open = true) => {
+      memCtx = {
+        authIdentityKey: idKey,
+        themeCssVars: {},
+        activeSession: null,
+        selectedAgentId: null,
+        resolvedAgent: { name: "Bot" },
+        getMemoryOverview: async () => ({ userMemory: { usedBytes: 1, limitBytes: 100, fileCount: 1, maxFiles: 10, updatedAt: 1 }, agentMemories: [] }),
+        listMemoryFiles: async () => ({ scope: "user", files: [{ path: "MEMORY.md", byteSize: 4, lineCount: 1, updatedAt: 1 }], usedBytes: 4, limitBytes: 100, maxFiles: 10 }),
+        readMemoryFile: async () => ({ file: { path: "MEMORY.md", content: "hi", byteSize: 2, lineCount: 1, updatedAt: 1 } }),
+        writeMemoryFile: () => writeDef.promise,
+        deleteMemoryFile: async () => ({ freedBytes: 0 }),
+      };
+      drawerRt.resetCursors();
+      const tree = OrrenMemoryDrawer({ open, onClose: () => {} });
+      drawerRt.runEffects();
+      return tree;
+    };
+    renderDrawer("user_a", true);
+    await new Promise((r) => setTimeout(r, 10));
+    let drawerTree = renderDrawer("user_a", true);
+    const bodyEl = findElements(drawerTree, (n) => n.type?.name === "MemoryBody")[0];
+    const saveProm = bodyEl.props.onSave();
+    drawerTree = renderDrawer("user_a", true);
+    assert.equal(findElements(drawerTree, (n) => n.type?.name === "MemoryBody")[0].props.saving, true);
+
+    // Switch identity while save is still pending -> saving must reset to false immediately
+    renderDrawer("user_b", true);
+    drawerTree = renderDrawer("user_b", true);
+    assert.equal(findElements(drawerTree, (n) => n.type?.name === "MemoryBody")[0].props.saving, false);
+    writeDef.resolve({ path: "MEMORY.md" });
+    await saveProm;
+    drawerTree = renderDrawer("user_b", true);
+    assert.equal(findElements(drawerTree, (n) => n.type?.name === "MemoryBody")[0].props.saving, false);
+    assert.equal(findElements(drawerTree, (n) => n.type?.name === "MemoryBody")[0].props.savedFlag, false);
+  } finally {
+    btnRt.unmount();
+    drawerRt.unmount();
+    globalThis.window = origWindow;
+    delete globalThis.__isoMemBtnHooks;
+    delete globalThis.__isoMemDrawerHooks;
+    delete globalThis.__isoMemDrawerCtx;
+  }
+});
+
+test("RN AuthenticatedImage clears source on dependency change and drops stale effect/retry resolutions", async () => {
+  const imgRt = createHookRuntime();
+  globalThis.__isoRnImgHooks = imgRt.hooks;
+  let rnImgCtx = {};
+  globalThis.__isoRnImgCtx = () => rnImgCtx;
+
+  const { OrrenMessageAttachments } = await loadBundledTs(
+    ["ui-studio-react-native", "src", "components", "primitives", "orren-image-gallery.tsx"],
+    [
+      makeStubPlugin("__isoRnImgHooks", {
+        "^react-native$":
+          `export const ActivityIndicator = "ActivityIndicator"; export const Image = "Image"; export const Modal = "Modal"; export const Pressable = "Pressable"; export const SafeAreaView = "SafeAreaView"; export const ScrollView = "ScrollView"; export const Text = "Text"; export const View = "View";`,
+        "orren-provider$": "export const useOrren = () => globalThis.__isoRnImgCtx();",
+      }),
+    ],
+    { jsx: "automatic" }
+  );
+
+  try {
+    const pending = [];
+    let invalidated = false;
+    const mockClient = {
+      isAuthInvalidated: () => invalidated,
+      getAuthenticatedImageSource: (sessionId, fileId) => {
+        const d = createDeferred();
+        pending.push({ sessionId, fileId, d });
+        return d.promise;
+      },
+    };
+    const renderImg = ({ authIdentityKey = "rn_a", sessionId = "s1", fileId = "f1" } = {}) => {
+      rnImgCtx = {
+        authIdentityKey,
+        client: mockClient,
+        config: { layout: { imageAttachmentDisplay: "thumbnails" } },
+        theme: { radiusSm: 6, colors: { border: "#ddd", surface: "#f5f5f5", mutedText: "#666", text: "#000" } },
+        openGallery: () => {},
+      };
+      const container = OrrenMessageAttachments({
+        attachments: [{ fileId, filename: "photo.png", mimeType: "image/png" }],
+        sessionId,
+      });
+      const authImgNode = findElements(
+        container,
+        (n) => typeof n.type === "function" && n.type.name === "AuthenticatedImage"
+      )[0];
+      imgRt.resetCursors();
+      const tree = authImgNode.type(authImgNode.props);
+      imgRt.runEffects();
+      return tree;
+    };
+
+    // 1. Load initial image for user A
+    renderImg({ authIdentityKey: "rn_a", sessionId: "s1", fileId: "f1" });
+    assert.equal(pending.length, 1);
+    pending.shift().d.resolve({ uri: "https://gw.example/s1/f1", headers: { Authorization: "Bearer a" } });
+    await new Promise((r) => setTimeout(r, 0));
+    let tree = renderImg({ authIdentityKey: "rn_a", sessionId: "s1", fileId: "f1" });
+    assert.equal(tree.type.name || tree.type, "Image");
+    assert.equal(tree.props.source.uri, "https://gw.example/s1/f1");
+
+    // 2. Trigger handleImageError retry, then swap authIdentityKey before retry resolves
+    tree.props.onError();
+    assert.equal(pending.length, 1);
+    const staleRetry = pending.shift();
+    renderImg({ authIdentityKey: "rn_b", sessionId: "s2", fileId: "f2" });
+    tree = renderImg({ authIdentityKey: "rn_b", sessionId: "s2", fileId: "f2" });
+    assert.notEqual(tree.type.name || tree.type, "Image", "Source must clear immediately on identity/session change");
+    staleRetry.d.resolve({ uri: "https://gw.example/s1/f1-stale", headers: { Authorization: "Bearer a" } });
+    await new Promise((r) => setTimeout(r, 0));
+    tree = renderImg({ authIdentityKey: "rn_b", sessionId: "s2", fileId: "f2" });
+    assert.notEqual(tree.type.name || tree.type, "Image", "Stale retry resolution must be dropped");
+
+    // 3. Switching to undefined sessionId clears source immediately and drops in-flight fetch
+    const inFlightB = pending.shift();
+    renderImg({ authIdentityKey: "rn_b", sessionId: undefined, fileId: "f2" });
+    inFlightB.d.resolve({ uri: "https://gw.example/s2/f2" });
+    await new Promise((r) => setTimeout(r, 0));
+    tree = renderImg({ authIdentityKey: "rn_b", sessionId: undefined, fileId: "f2" });
+    assert.notEqual(tree.type.name || tree.type, "Image", "Clearing sessionId must clear source and ignore stale load");
+
+    // 4. Auth invalidation mid-fetch prevents applying resolved image source
+    renderImg({ authIdentityKey: "rn_c", sessionId: "s3", fileId: "f3" });
+    const inFlightC = pending.shift();
+    invalidated = true;
+    inFlightC.d.resolve({ uri: "https://gw.example/s3/f3" });
+    await new Promise((r) => setTimeout(r, 0));
+    tree = renderImg({ authIdentityKey: "rn_c", sessionId: "s3", fileId: "f3" });
+    assert.notEqual(tree.type.name || tree.type, "Image", "Invalidated client must never write image source");
+  } finally {
+    imgRt.unmount();
+    delete globalThis.__isoRnImgHooks;
+    delete globalThis.__isoRnImgCtx;
   }
 });

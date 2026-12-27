@@ -243,6 +243,7 @@ function useMemoryDrawerData(open: boolean) {
 }
 
 interface MemoryDrawerActionsParams {
+  open: boolean;
   scope: OrrenMemoryScope;
   agentId: string | undefined;
   selectedPath: string | null;
@@ -267,10 +268,35 @@ interface MemoryDrawerActionsParams {
 }
 
 function useMemoryDrawerActions(params: MemoryDrawerActionsParams) {
-  const { listMemoryFiles, readMemoryFile, writeMemoryFile, deleteMemoryFile } =
-    useOrren();
+  const {
+    authIdentityKey,
+    listMemoryFiles,
+    readMemoryFile,
+    writeMemoryFile,
+    deleteMemoryFile,
+  } = useOrren();
   const [saving, setSaving] = useState(false);
   const [savedFlag, setSavedFlag] = useState(false);
+  const savedTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const clearSavedTimer = useCallback(() => {
+    if (savedTimerRef.current !== null) {
+      clearTimeout(savedTimerRef.current);
+      savedTimerRef.current = null;
+    }
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      clearSavedTimer();
+    };
+  }, [clearSavedTimer]);
+
+  useEffect(() => {
+    clearSavedTimer();
+    setSaving(false);
+    setSavedFlag(false);
+  }, [params.open, authIdentityKey, clearSavedTimer]);
 
   const selectScope = async (
     nextScope: OrrenMemoryScope,
@@ -328,8 +354,14 @@ function useMemoryDrawerActions(params: MemoryDrawerActionsParams) {
         content: params.draft,
       });
       if (params.authIdentityKeyRef.current !== capturedAuthKey) return;
+      clearSavedTimer();
       setSavedFlag(true);
-      setTimeout(() => setSavedFlag(false), 1500);
+      savedTimerRef.current = setTimeout(() => {
+        savedTimerRef.current = null;
+        if (params.authIdentityKeyRef.current === capturedAuthKey) {
+          setSavedFlag(false);
+        }
+      }, 1500);
       await params.loadOverview();
       if (params.authIdentityKeyRef.current !== capturedAuthKey) return;
       await params.loadFiles(params.scope, params.agentId);
@@ -389,21 +421,22 @@ function useMemoryDrawerActions(params: MemoryDrawerActionsParams) {
     }
   };
 
-  const handleDelete = async (path: string) => {
+  const runDeleteOperation = async (
+    options: { path?: string; agentId?: string; clearAll?: boolean },
+    fallbackMessage: string
+  ) => {
     const capturedAuthKey = params.authIdentityKeyRef.current;
     setSaving(true);
     params.setError(null);
     try {
-      await deleteMemoryFile(params.scope, { path, agentId: params.agentId });
+      await deleteMemoryFile(params.scope, options);
       if (params.authIdentityKeyRef.current !== capturedAuthKey) return;
       await params.loadOverview();
       if (params.authIdentityKeyRef.current !== capturedAuthKey) return;
       await params.loadFiles(params.scope, params.agentId);
     } catch (err) {
       if (params.authIdentityKeyRef.current !== capturedAuthKey) return;
-      params.setError(
-        err instanceof Error ? err.message : "Failed to delete file."
-      );
+      params.setError(err instanceof Error ? err.message : fallbackMessage);
     } finally {
       if (params.authIdentityKeyRef.current === capturedAuthKey) {
         setSaving(false);
@@ -411,30 +444,14 @@ function useMemoryDrawerActions(params: MemoryDrawerActionsParams) {
     }
   };
 
-  const handleClearScope = async () => {
-    const capturedAuthKey = params.authIdentityKeyRef.current;
-    setSaving(true);
-    params.setError(null);
-    try {
-      await deleteMemoryFile(params.scope, {
-        agentId: params.agentId,
-        clearAll: true,
-      });
-      if (params.authIdentityKeyRef.current !== capturedAuthKey) return;
-      await params.loadOverview();
-      if (params.authIdentityKeyRef.current !== capturedAuthKey) return;
-      await params.loadFiles(params.scope, params.agentId);
-    } catch (err) {
-      if (params.authIdentityKeyRef.current !== capturedAuthKey) return;
-      params.setError(
-        err instanceof Error ? err.message : "Failed to clear memory."
-      );
-    } finally {
-      if (params.authIdentityKeyRef.current === capturedAuthKey) {
-        setSaving(false);
-      }
-    }
-  };
+  const handleDelete = (path: string) =>
+    runDeleteOperation({ path, agentId: params.agentId }, "Failed to delete file.");
+
+  const handleClearScope = () =>
+    runDeleteOperation(
+      { agentId: params.agentId, clearAll: true },
+      "Failed to clear memory."
+    );
 
   return {
     saving,
@@ -472,6 +489,7 @@ export function OrrenMemoryDrawer({
   }, [open, onClose]);
 
   const actions = useMemoryDrawerActions({
+    open,
     scope: data.scope,
     agentId: data.agentId,
     selectedPath: data.selectedPath,
@@ -589,8 +607,12 @@ export function OrrenMemoryButton({
   className,
   showLabel = false,
 }: OrrenMemoryButtonProps) {
-  const { config, readOnly, isAnonymousUser } = useOrren();
+  const { authIdentityKey, config, readOnly, isAnonymousUser } = useOrren();
   const [open, setOpen] = useState(false);
+
+  useEffect(() => {
+    setOpen(false);
+  }, [authIdentityKey]);
 
   if (
     readOnly ||

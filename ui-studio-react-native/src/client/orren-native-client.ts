@@ -856,6 +856,256 @@ export class OrrenNativeClient {
     }
   }
 
+  private streamSseViaXhr(
+    method: string,
+    url: string,
+    headers: Record<string, string>,
+    body: unknown | undefined,
+    onEvent: (event: OrrenStreamEvent) => void,
+    requestEpoch: number,
+    signal?: AbortSignal
+  ): Promise<void> {
+    return new Promise<void>((resolve, reject) => {
+      const xhr = new XMLHttpRequest();
+      const bufferRef = { value: "" };
+      let lastIndex = 0;
+      let settled = false;
+
+      const isEpochStale = () =>
+        this.authInvalidated || this.authEpoch !== requestEpoch;
+
+      const onAbort = () => {
+        try {
+          xhr.abort();
+        } catch {
+          // ignore
+        }
+        if (!settled) {
+          settled = true;
+          cleanup();
+          resolve();
+        }
+      };
+
+      const cleanup = () => {
+        signal?.removeEventListener("abort", onAbort);
+      };
+
+      const abortIfStale = (): boolean => {
+        if (!isEpochStale()) return false;
+        if (!settled) {
+          settled = true;
+          cleanup();
+          try {
+            xhr.abort();
+          } catch {
+            // ignore
+          }
+          reject(this.createAuthEpochAbortError());
+        }
+        return true;
+      };
+
+      if (abortIfStale()) return;
+
+      if (signal) {
+        if (signal.aborted) {
+          settled = true;
+          resolve();
+          return;
+        }
+        signal.addEventListener("abort", onAbort, { once: true });
+      }
+
+      xhr.open(method, url, true);
+      for (const [k, v] of Object.entries(headers)) {
+        xhr.setRequestHeader(k, v);
+      }
+
+      const isJsonResponse = () => {
+        const ct =
+          typeof xhr.getResponseHeader === "function"
+            ? (xhr.getResponseHeader("Content-Type") || "").toLowerCase()
+            : "";
+        return ct.includes("application/json") && !ct.includes("text/event-stream");
+      };
+
+      const guardedOnEvent = (event: OrrenStreamEvent) => {
+        if (abortIfStale()) return;
+        onEvent(event);
+      };
+
+      const flushDelta = () => {
+        if (abortIfStale()) return;
+        if (isJsonResponse()) return;
+        const text = xhr.responseText || "";
+        if (text.length > lastIndex) {
+          const delta = text.slice(lastIndex);
+          lastIndex = text.length;
+          parseSseChunk(delta, bufferRef, guardedOnEvent);
+        }
+      };
+
+      xhr.onprogress = flushDelta;
+      xhr.onreadystatechange = () => {
+        if (xhr.readyState === 3 || xhr.readyState === 4) {
+          flushDelta();
+        }
+      };
+      xhr.onload = () => {
+        if (abortIfStale() || settled) return;
+        cleanup();
+        if (xhr.status >= 200 && xhr.status < 300) {
+          if (isJsonResponse()) {
+            let parsedJson: Record<string, unknown> = {};
+            try {
+              const raw = JSON.parse(xhr.responseText || "{}") as unknown;
+              if (raw && typeof raw === "object" && !Array.isArray(raw)) {
+                parsedJson = raw as Record<string, unknown>;
+              }
+            } catch {
+              // ignore malformed JSON
+            }
+            if (abortIfStale() || settled) return;
+            this.emitJsonStreamFallback(parsedJson, body, guardedOnEvent);
+            if (!settled) {
+              settled = true;
+              resolve();
+            }
+            return;
+          }
+          flushDelta();
+          if (abortIfStale() || settled) return;
+          flushSseJsonBuffer(bufferRef, guardedOnEvent);
+          if (!settled) {
+            settled = true;
+            resolve();
+          }
+        } else {
+          let errData: Record<string, unknown> | undefined;
+          try {
+            const parsed = JSON.parse(xhr.responseText) as unknown;
+            if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+              errData = parsed as Record<string, unknown>;
+            }
+          } catch {
+            // ignore non-JSON error body
+          }
+          const msg =
+            (errData && typeof errData.error === "string" && errData.error) ||
+            `Stream request failed (${xhr.status})`;
+          const retryAfter =
+            typeof xhr.getResponseHeader === "function"
+              ? xhr.getResponseHeader("Retry-After")
+              : null;
+          settled = true;
+          reject(new OrrenApiError(msg, xhr.status, errData, retryAfter));
+        }
+      };
+      xhr.onerror = () => {
+        if (abortIfStale() || settled) return;
+        settled = true;
+        cleanup();
+        reject(new Error("Network error while streaming response."));
+      };
+      xhr.onabort = () => {
+        if (settled) return;
+        cleanup();
+        settled = true;
+        if (isEpochStale()) {
+          reject(this.createAuthEpochAbortError());
+        } else {
+          resolve();
+        }
+      };
+
+      xhr.send(body !== undefined ? JSON.stringify(body) : null);
+    });
+  }
+
+  private async streamSseViaFetch(
+    method: string,
+    url: string,
+    headers: Record<string, string>,
+    body: unknown | undefined,
+    onEvent: (event: OrrenStreamEvent) => void,
+    requestEpoch: number,
+    signal?: AbortSignal
+  ): Promise<void> {
+    const res = await fetch(url, {
+      method,
+      headers,
+      body: body !== undefined ? JSON.stringify(body) : undefined,
+      signal,
+    });
+    this.assertAuthEpoch(requestEpoch);
+    if (!res.ok) {
+      const errData = (await res.json().catch(() => ({}))) as Record<
+        string,
+        unknown
+      >;
+      this.assertAuthEpoch(requestEpoch);
+      throw new OrrenApiError(
+        (typeof errData.error === "string" && errData.error) ||
+          `Stream failed (${res.status})`,
+        res.status,
+        errData,
+        res.headers.get("Retry-After")
+      );
+    }
+    const contentType = (res.headers.get("content-type") || "").toLowerCase();
+    if (!contentType.includes("text/event-stream") || !res.body) {
+      const parsedJson = (await res.json().catch(() => ({}))) as Record<
+        string,
+        unknown
+      >;
+      this.assertAuthEpoch(requestEpoch);
+      this.emitJsonStreamFallback(parsedJson, body, onEvent);
+      return;
+    }
+    const reader = res.body.getReader();
+    const decoder = new TextDecoder();
+    const bufferRef = { value: "" };
+    const guardedOnEvent = (event: OrrenStreamEvent) => {
+      this.assertAuthEpoch(requestEpoch);
+      onEvent(event);
+    };
+    try {
+      while (true) {
+        this.assertAuthEpoch(requestEpoch);
+        const { value, done } = await reader.read();
+        if (this.authInvalidated || this.authEpoch !== requestEpoch) {
+          void reader.cancel().catch(() => {});
+          throw this.createAuthEpochAbortError();
+        }
+        if (done) break;
+        parseSseChunk(
+          decoder.decode(value, { stream: true }),
+          bufferRef,
+          guardedOnEvent
+        );
+      }
+      this.assertAuthEpoch(requestEpoch);
+      const trailingDecoded = decoder.decode();
+      if (trailingDecoded) {
+        parseSseChunk(trailingDecoded, bufferRef, guardedOnEvent);
+      }
+      this.assertAuthEpoch(requestEpoch);
+      flushSseJsonBuffer(bufferRef, guardedOnEvent);
+    } catch (err) {
+      if (this.authInvalidated || this.authEpoch !== requestEpoch) {
+        void reader.cancel().catch(() => {});
+      }
+      throw err;
+    } finally {
+      try {
+        reader.releaseLock();
+      } catch {
+        // ignore
+      }
+    }
+  }
+
   private async streamSseAttempt(
     method: string,
     path: string,
@@ -882,156 +1132,27 @@ export class OrrenNativeClient {
     this.assertAuthEpoch(requestEpoch);
 
     if (typeof XMLHttpRequest !== "undefined") {
-      await new Promise<void>((resolve, reject) => {
-        const xhr = new XMLHttpRequest();
-        const bufferRef = { value: "" };
-        let lastIndex = 0;
-
-        const onAbort = () => {
-          try {
-            xhr.abort();
-          } catch {
-            // ignore
-          }
-          resolve();
-        };
-        if (signal) {
-          if (signal.aborted) {
-            resolve();
-            return;
-          }
-          signal.addEventListener("abort", onAbort, { once: true });
-        }
-
-        const cleanup = () => {
-          signal?.removeEventListener("abort", onAbort);
-        };
-
-        xhr.open(method, url, true);
-        for (const [k, v] of Object.entries(headers)) {
-          xhr.setRequestHeader(k, v);
-        }
-
-        const isJsonResponse = () => {
-          const ct =
-            typeof xhr.getResponseHeader === "function"
-              ? (xhr.getResponseHeader("Content-Type") || "").toLowerCase()
-              : "";
-          return ct.includes("application/json") && !ct.includes("text/event-stream");
-        };
-
-        const flushDelta = () => {
-          if (isJsonResponse()) return;
-          const text = xhr.responseText || "";
-          if (text.length > lastIndex) {
-            const delta = text.slice(lastIndex);
-            lastIndex = text.length;
-            parseSseChunk(delta, bufferRef, onEvent);
-          }
-        };
-
-        xhr.onprogress = flushDelta;
-        xhr.onreadystatechange = () => {
-          if (xhr.readyState === 3 || xhr.readyState === 4) {
-            flushDelta();
-          }
-        };
-        xhr.onload = () => {
-          cleanup();
-          if (xhr.status >= 200 && xhr.status < 300) {
-            if (isJsonResponse()) {
-              let parsedJson: Record<string, unknown> = {};
-              try {
-                const raw = JSON.parse(xhr.responseText || "{}") as unknown;
-                if (raw && typeof raw === "object" && !Array.isArray(raw)) {
-                  parsedJson = raw as Record<string, unknown>;
-                }
-              } catch {
-                // ignore malformed JSON
-              }
-              this.emitJsonStreamFallback(parsedJson, body, onEvent);
-              resolve();
-              return;
-            }
-            flushDelta();
-            flushSseJsonBuffer(bufferRef, onEvent);
-            resolve();
-          } else {
-            let errData: Record<string, unknown> | undefined;
-            try {
-              const parsed = JSON.parse(xhr.responseText) as unknown;
-              if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
-                errData = parsed as Record<string, unknown>;
-              }
-            } catch {
-              // ignore non-JSON error body
-            }
-            const msg =
-              (errData && typeof errData.error === "string" && errData.error) ||
-              `Stream request failed (${xhr.status})`;
-            const retryAfter =
-              typeof xhr.getResponseHeader === "function"
-                ? xhr.getResponseHeader("Retry-After")
-                : null;
-            reject(new OrrenApiError(msg, xhr.status, errData, retryAfter));
-          }
-        };
-        xhr.onerror = () => {
-          cleanup();
-          reject(new Error("Network error while streaming response."));
-        };
-        xhr.onabort = () => {
-          cleanup();
-          resolve();
-        };
-
-        xhr.send(body !== undefined ? JSON.stringify(body) : null);
-      });
-      return;
-    }
-
-    // Fallback: fetch ReadableStream
-    const res = await fetch(url, {
-      method,
-      headers,
-      body: body !== undefined ? JSON.stringify(body) : undefined,
-      signal,
-    });
-    if (!res.ok) {
-      const errData = (await res.json().catch(() => ({}))) as Record<
-        string,
-        unknown
-      >;
-      throw new OrrenApiError(
-        (typeof errData.error === "string" && errData.error) ||
-          `Stream failed (${res.status})`,
-        res.status,
-        errData,
-        res.headers.get("Retry-After")
+      await this.streamSseViaXhr(
+        method,
+        url,
+        headers,
+        body,
+        onEvent,
+        requestEpoch,
+        signal
       );
-    }
-    const contentType = (res.headers.get("content-type") || "").toLowerCase();
-    if (!contentType.includes("text/event-stream") || !res.body) {
-      const parsedJson = (await res.json().catch(() => ({}))) as Record<
-        string,
-        unknown
-      >;
-      this.emitJsonStreamFallback(parsedJson, body, onEvent);
       return;
     }
-    const reader = res.body.getReader();
-    const decoder = new TextDecoder();
-    const bufferRef = { value: "" };
-    while (true) {
-      const { value, done } = await reader.read();
-      if (done) break;
-      parseSseChunk(decoder.decode(value, { stream: true }), bufferRef, onEvent);
-    }
-    const trailingDecoded = decoder.decode();
-    if (trailingDecoded) {
-      parseSseChunk(trailingDecoded, bufferRef, onEvent);
-    }
-    flushSseJsonBuffer(bufferRef, onEvent);
+
+    await this.streamSseViaFetch(
+      method,
+      url,
+      headers,
+      body,
+      onEvent,
+      requestEpoch,
+      signal
+    );
   }
 
   /**

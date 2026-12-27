@@ -30,48 +30,69 @@ function AuthenticatedImage({
   style: Record<string, unknown>;
   resizeMode?: "cover" | "contain";
 }) {
-  const { client, theme } = useOrren();
+  const { client, theme, authIdentityKey } = useOrren();
   const [source, setSource] = useState<{
     uri: string;
     headers?: Record<string, string>;
   } | null>(localUri ? { uri: localUri } : null);
   const retriedRef = useRef(false);
-  const activeRef = useRef(true);
+  const reqSeqRef = useRef(0);
 
   useEffect(() => {
-    activeRef.current = true;
+    const seq = ++reqSeqRef.current;
+    let cancelled = false;
     retriedRef.current = false;
     if (localUri) {
       setSource({ uri: localUri });
       return () => {
-        activeRef.current = false;
+        cancelled = true;
+        reqSeqRef.current += 1;
       };
     }
-    if (!sessionId) {
+    setSource(null);
+    if (!sessionId || client.isAuthInvalidated()) {
       return () => {
-        activeRef.current = false;
+        cancelled = true;
+        reqSeqRef.current += 1;
       };
     }
     client
       .getAuthenticatedImageSource(sessionId, fileId)
       .then((src) => {
-        if (activeRef.current) setSource(src);
+        if (
+          !cancelled &&
+          reqSeqRef.current === seq &&
+          !client.isAuthInvalidated()
+        ) {
+          setSource(src);
+        }
       })
       .catch(() => {
         // ignore
       });
     return () => {
-      activeRef.current = false;
+      cancelled = true;
+      reqSeqRef.current += 1;
     };
-  }, [client, fileId, localUri, sessionId]);
+  }, [authIdentityKey, client, fileId, localUri, sessionId]);
 
   const handleImageError = () => {
-    if (retriedRef.current || localUri || !sessionId) return;
+    if (
+      retriedRef.current ||
+      localUri ||
+      !sessionId ||
+      client.isAuthInvalidated()
+    ) {
+      return;
+    }
     retriedRef.current = true;
+    const seq = ++reqSeqRef.current;
     client
       .getAuthenticatedImageSource(sessionId, fileId)
       .then((freshSrc) => {
-        if (activeRef.current) setSource(freshSrc);
+        if (reqSeqRef.current === seq && !client.isAuthInvalidated()) {
+          setSource(freshSrc);
+        }
       })
       .catch(() => {
         // ignore

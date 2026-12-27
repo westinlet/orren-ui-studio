@@ -134,14 +134,23 @@ function useMcpConnectCardController(
     }
   };
 
+  const closeActivePopup = () => {
+    try {
+      popupRef.current?.close();
+    } catch {
+      // ignore cross-origin or already-closed popup errors
+    }
+    popupRef.current = null;
+    expectedOriginRef.current = null;
+    popupIdentityRef.current = null;
+  };
+
   useEffect(() => {
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
       clearTimers();
-      popupRef.current = null;
-      expectedOriginRef.current = null;
-      popupIdentityRef.current = null;
+      closeActivePopup();
     };
   }, []);
 
@@ -149,9 +158,7 @@ function useMcpConnectCardController(
     if (prevAuthIdentityKeyRef.current === authIdentityKey) return;
     prevAuthIdentityKeyRef.current = authIdentityKey;
     clearTimers();
-    popupRef.current = null;
-    expectedOriginRef.current = null;
-    popupIdentityRef.current = null;
+    closeActivePopup();
     setAuthorizing(false);
     setJustConnected(false);
     setErrorMsg(null);
@@ -164,16 +171,12 @@ function useMcpConnectCardController(
         return;
       }
       if (
-        popupIdentityRef.current !== null &&
-        popupIdentityRef.current !== authIdentityKeyRef.current
+        !popupRef.current ||
+        popupIdentityRef.current !== authIdentityKeyRef.current ||
+        !expectedOriginRef.current ||
+        event.origin !== expectedOriginRef.current ||
+        event.source !== popupRef.current
       ) {
-        return;
-      }
-      const expectedOrigin = expectedOriginRef.current || window.location.origin;
-      if (event.origin !== expectedOrigin && event.origin !== window.location.origin) {
-        return;
-      }
-      if (popupRef.current && event.source && event.source !== popupRef.current) {
         return;
       }
       const data = event.data as {
