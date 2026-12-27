@@ -891,18 +891,28 @@ export class OrrenNativeClient {
         signal?.removeEventListener("abort", onAbort);
       };
 
+      const settleReject = (err: unknown) => {
+        if (settled) return;
+        settled = true;
+        cleanup();
+        reject(err);
+      };
+
+      const abortAndReject = (err: unknown) => {
+        if (settled) return;
+        settled = true;
+        cleanup();
+        try {
+          xhr.abort();
+        } catch {
+          // ignore
+        }
+        reject(err);
+      };
+
       const abortIfStale = (): boolean => {
         if (!isEpochStale()) return false;
-        if (!settled) {
-          settled = true;
-          cleanup();
-          try {
-            xhr.abort();
-          } catch {
-            // ignore
-          }
-          reject(this.createAuthEpochAbortError());
-        }
+        abortAndReject(this.createAuthEpochAbortError());
         return true;
       };
 
@@ -946,10 +956,20 @@ export class OrrenNativeClient {
         }
       };
 
-      xhr.onprogress = flushDelta;
+      xhr.onprogress = () => {
+        try {
+          flushDelta();
+        } catch (err) {
+          abortAndReject(err);
+        }
+      };
       xhr.onreadystatechange = () => {
         if (xhr.readyState === 3 || xhr.readyState === 4) {
-          flushDelta();
+          try {
+            flushDelta();
+          } catch (err) {
+            abortAndReject(err);
+          }
         }
       };
       xhr.onload = () => {
@@ -967,16 +987,26 @@ export class OrrenNativeClient {
               // ignore malformed JSON
             }
             if (abortIfStale() || settled) return;
-            this.emitJsonStreamFallback(parsedJson, body, guardedOnEvent);
+            try {
+              this.emitJsonStreamFallback(parsedJson, body, guardedOnEvent);
+            } catch (err) {
+              abortAndReject(err);
+              return;
+            }
             if (!settled) {
               settled = true;
               resolve();
             }
             return;
           }
-          flushDelta();
-          if (abortIfStale() || settled) return;
-          flushSseJsonBuffer(bufferRef, guardedOnEvent);
+          try {
+            flushDelta();
+            if (abortIfStale() || settled) return;
+            flushSseJsonBuffer(bufferRef, guardedOnEvent);
+          } catch (err) {
+            abortAndReject(err);
+            return;
+          }
           if (!settled) {
             settled = true;
             resolve();
@@ -998,15 +1028,12 @@ export class OrrenNativeClient {
             typeof xhr.getResponseHeader === "function"
               ? xhr.getResponseHeader("Retry-After")
               : null;
-          settled = true;
-          reject(new OrrenApiError(msg, xhr.status, errData, retryAfter));
+          settleReject(new OrrenApiError(msg, xhr.status, errData, retryAfter));
         }
       };
       xhr.onerror = () => {
         if (abortIfStale() || settled) return;
-        settled = true;
-        cleanup();
-        reject(new Error("Network error while streaming response."));
+        settleReject(new Error("Network error while streaming response."));
       };
       xhr.onabort = () => {
         if (settled) return;

@@ -144,6 +144,18 @@ function isListLoadingMode(
   );
 }
 
+function isListLoadingActive(
+  state: ListLoadingState,
+  authIdentityKey: string,
+  epoch: number,
+  reqSeq: number
+): boolean {
+  return (
+    isListLoadingMode(state, authIdentityKey, epoch, reqSeq, "initial") ||
+    isListLoadingMode(state, authIdentityKey, epoch, reqSeq, "more")
+  );
+}
+
 function clearListLoadingIfMatch(
   ref: React.MutableRefObject<ListLoadingState>,
   setState: React.Dispatch<React.SetStateAction<ListLoadingState>>,
@@ -190,6 +202,7 @@ function useSessionSyncEffects(
   params: UseSessionsLifecycleParams,
   paramsRef: React.MutableRefObject<UseSessionsLifecycleParams>,
   sessionSearch: string,
+  sessionArchiveFilter: OrrenSessionArchiveFilter,
   archivedSessionsExpanded: boolean,
   activeListSeqRef: React.MutableRefObject<number>,
   archivedListSeqRef: React.MutableRefObject<number>,
@@ -318,6 +331,30 @@ function useSessionSyncEffects(
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [params.initialSessionId]);
 
+  const prevSearchFilterRef = useRef({
+    search: sessionSearch,
+    filter: sessionArchiveFilter,
+  });
+
+  useEffect(() => {
+    const prev = prevSearchFilterRef.current;
+    const searchChanged = prev.search !== sessionSearch;
+    const filterChanged = prev.filter !== sessionArchiveFilter;
+    prevSearchFilterRef.current = {
+      search: sessionSearch,
+      filter: sessionArchiveFilter,
+    };
+    if (searchChanged || filterChanged) {
+      setters.setSessionsNextCursor(null);
+      setters.setGatewaySessionsHasMore(false);
+    }
+    if (searchChanged) {
+      setters.setArchivedNextCursor(null);
+      setters.setArchivedSessionsHasMore(false);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [sessionSearch, sessionArchiveFilter]);
+
   const archivedExpandedRef = useRef(archivedSessionsExpanded);
   archivedExpandedRef.current = archivedSessionsExpanded;
   const loadArchivedRef = useRef(loadArchivedSessions);
@@ -407,14 +444,13 @@ function useArchivedSessionsList(
       }
       const epoch = p.sessionEpoch.current;
       const expectedIdentity = authIdentityKeyRef.current;
-      const alreadyLoadingMore = isListLoadingMode(
+      const alreadyLoading = isListLoadingActive(
         archivedLoadingRef.current,
         expectedIdentity,
         epoch,
-        archivedListSeqRef.current,
-        "more"
+        archivedListSeqRef.current
       );
-      if (append && (!archivedNextCursor || alreadyLoadingMore)) return;
+      if (append && (!archivedNextCursor || alreadyLoading)) return;
       const reqSeq = ++archivedListSeqRef.current;
       const isStale = () =>
         archivedListSeqRef.current !== reqSeq ||
@@ -763,18 +799,17 @@ function useActiveSessionsPagination(
     const client = p.clientRef.current;
     const epoch = p.sessionEpoch.current;
     const expectedIdentity = authIdentityKeyRef.current;
-    const alreadyLoadingMore = isListLoadingMode(
+    const alreadyLoading = isListLoadingActive(
       activeLoadingRef.current,
       expectedIdentity,
       epoch,
-      activeListSeqRef.current,
-      "more"
+      activeListSeqRef.current
     );
     if (
       !client ||
       isClientInvalidated(client) ||
       !sessionsNextCursor ||
-      alreadyLoadingMore ||
+      alreadyLoading ||
       !shouldFetchGatewaySessionList({
         persistentMode: p.persistentMode, hasClient: true, hasLiveCredentials: p.hasLiveCredentials,
       })
@@ -1035,6 +1070,7 @@ export function useSessionsLifecycle(params: UseSessionsLifecycleParams) {
     params,
     paramsRef,
     sessionSearch,
+    sessionArchiveFilter,
     archived.archivedSessionsExpanded,
     activeListSeqRef,
     archivedListSeqRef,

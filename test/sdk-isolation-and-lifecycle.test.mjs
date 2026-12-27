@@ -1536,3 +1536,377 @@ test("RN AuthenticatedImage clears source on dependency change and drops stale e
     delete globalThis.__isoRnImgCtx;
   }
 });
+
+test("SSE JSON parser propagates callback errors and RN XHR stream aborts and rejects cleanly", async () => {
+  const { parseSseJsonChunk, flushSseJsonBuffer } = await loadBundledTs(
+    ["core", "src", "sse.ts"],
+    []
+  );
+  const { OrrenRestClient } = await import(pathToFileURL(webDistEsm).href);
+  const { OrrenNativeClient } = await loadBundledTs(
+    ["ui-studio-react-native", "src", "client", "orren-native-client.ts"],
+    [
+      {
+        name: "rn-attest-sse-err-stub",
+        setup(b) {
+          b.onResolve({ filter: /native-attestation/ }, (a) => ({
+            path: a.path,
+            namespace: "rn-sse-err-stub",
+          }));
+          b.onLoad({ filter: /.*/, namespace: "rn-sse-err-stub" }, () => ({
+            contents: `export const createNativeAttestationProvider = () => ({ platform: "ios", ensureDeviceKey: async () => ({ keyId: "k", jkt: "j" }), attest: async () => ({}), signChallenge: async () => "sig", createPoPHeader: async () => "pop" });`,
+            loader: "js",
+          }));
+        },
+      },
+    ]
+  );
+
+  // 1. parseSseJsonChunk ignores malformed JSON but propagates onEvent exceptions
+  const seen = [];
+  const buf1 = { value: "" };
+  parseSseJsonChunk('data: {broken\n\ndata: {"type":"ok"}\n\n', buf1, (e) => seen.push(e));
+  assert.deepEqual(seen, [{ type: "ok" }]);
+
+  const abortErr = new Error("aborted");
+  abortErr.name = "AbortError";
+  assert.throws(
+    () =>
+      parseSseJsonChunk('data: {"type":"first"}\n\ndata: {"type":"second"}\n\n', { value: "" }, () => {
+        throw abortErr;
+      }),
+    { name: "AbortError" }
+  );
+  assert.throws(
+    () =>
+      flushSseJsonBuffer({ value: 'data: {"type":"tail"}' }, () => {
+        throw abortErr;
+      }),
+    { name: "AbortError" }
+  );
+
+  const origFetch = globalThis.fetch;
+  const origXhr = globalThis.XMLHttpRequest;
+  try {
+    // 2. Web SSE: auth invalidation inside first event callback halts second event in same chunk
+    const enc = new TextEncoder();
+    let reads = 0;
+    let cancelled = false;
+    globalThis.fetch = async () => ({
+      ok: true,
+      status: 200,
+      headers: new Headers({ "content-type": "text/event-stream" }),
+      body: {
+        getReader: () => ({
+          read: async () => {
+            reads += 1;
+            if (reads === 1) {
+              return {
+                done: false,
+                value: enc.encode('data: {"type":"a"}\n\ndata: {"type":"b"}\n\n'),
+              };
+            }
+            return { done: true, value: undefined };
+          },
+          cancel: async () => { cancelled = true; },
+          releaseLock: () => {},
+        }),
+      },
+    });
+    const webClient = new OrrenRestClient({ gatewayUrl: "https://gw.example", authToken: "tok_a" });
+    const received = [];
+    await assert.rejects(
+      webClient.sendMessageStream("s1", { content: "hi" }, (ev) => {
+        received.push(ev.type);
+        webClient.invalidateAuth();
+      }),
+      { name: "AbortError" }
+    );
+    assert.deepEqual(received, ["a"]);
+    assert.equal(cancelled, true);
+
+    // 3. RN XHR: callback error during onprogress & onload flush aborts XHR and rejects promise
+    let lastXhr = null;
+    globalThis.XMLHttpRequest = class MockXhr {
+      constructor() {
+        this.status = 200;
+        this.readyState = 3;
+        this.responseText = "";
+        this.aborted = false;
+        lastXhr = this;
+      }
+      open() {}
+      setRequestHeader() {}
+      getResponseHeader() { return "text/event-stream"; }
+      abort() {
+        this.aborted = true;
+        this.onabort?.();
+      }
+      send() {}
+    };
+
+    const rnClient1 = new OrrenNativeClient({ gatewayUrl: "https://gw.example", authToken: "tok_a" });
+    const p1 = rnClient1.streamSse("POST", "/sessions/s1/messages", { content: "hi" }, () => {
+      throw new Error("callback boom");
+    });
+    await new Promise((r) => setTimeout(r, 0));
+    lastXhr.responseText = 'data: {"type":"text_delta","delta":"x"}\n\n';
+    lastXhr.onprogress();
+    await assert.rejects(p1, { message: "callback boom" });
+    assert.equal(lastXhr.aborted, true);
+
+    const rnClient2 = new OrrenNativeClient({ gatewayUrl: "https://gw.example", authToken: "tok_a" });
+    const p2 = rnClient2.streamSse("POST", "/sessions/s1/messages", { content: "hi" }, () => {
+      throw new Error("flush boom");
+    });
+    await new Promise((r) => setTimeout(r, 0));
+    lastXhr.readyState = 4;
+    lastXhr.responseText = 'data: {"type":"tail_only"}';
+    lastXhr.onload();
+    await assert.rejects(p2, { message: "flush boom" });
+    assert.equal(lastXhr.aborted, true);
+  } finally {
+    globalThis.fetch = origFetch;
+    if (origXhr === undefined) delete globalThis.XMLHttpRequest;
+    else globalThis.XMLHttpRequest = origXhr;
+  }
+});
+
+test("OrrenMemoryDrawer aborts stale post-mutation updates across scope switch, close, and overlapping mutations", async () => {
+  const drawerRt = createHookRuntime();
+  globalThis.__isoMemMutHooks = drawerRt.hooks;
+  let memCtx = {};
+  globalThis.__isoMemMutCtx = () => memCtx;
+
+  const { OrrenMemoryDrawer } = await loadBundledTs(
+    ["ui-studio", "src", "components", "primitives", "orren-memory-drawer.tsx"],
+    [
+      makeStubPlugin("__isoMemMutHooks", {
+        "^react-dom$": "export const createPortal = (node) => node;",
+        "orren-provider$": "export const useOrren = () => globalThis.__isoMemMutCtx();",
+        "orren-memory-drawer-parts$":
+          "export const MemoryScopeChips = (props) => ({ type: 'MemoryScopeChips', props }); export const MemoryToolbar = (props) => ({ type: 'MemoryToolbar', props }); export const MemoryBody = (props) => ({ type: 'MemoryBody', props });",
+      }),
+    ],
+    { jsx: "automatic" }
+  );
+
+  const origWindow = globalThis.window;
+  globalThis.window = { addEventListener: () => {}, removeEventListener: () => {} };
+
+  try {
+    let overviewCalls = 0;
+    let listCalls = 0;
+    let writeImpl = async () => ({ path: "MEMORY.md" });
+    let deleteImpl = async () => ({ freedBytes: 0 });
+
+    const renderDrawer = (open = true) => {
+      memCtx = {
+        authIdentityKey: "user_a",
+        themeCssVars: {},
+        activeSession: null,
+        selectedAgentId: "ag_1",
+        resolvedAgent: { name: "Bot" },
+        getMemoryOverview: async () => {
+          overviewCalls += 1;
+          return {
+            userMemory: { usedBytes: 4, limitBytes: 100, fileCount: 1, maxFiles: 10, updatedAt: 1 },
+            agentMemories: [],
+          };
+        },
+        listMemoryFiles: async () => {
+          listCalls += 1;
+          return {
+            scope: "user",
+            files: [{ path: "MEMORY.md", byteSize: 4, lineCount: 1, updatedAt: 1 }],
+            usedBytes: 4,
+            limitBytes: 100,
+            maxFiles: 10,
+          };
+        },
+        readMemoryFile: async () => ({
+          file: { path: "MEMORY.md", content: "hi", byteSize: 2, lineCount: 1, updatedAt: 1 },
+        }),
+        writeMemoryFile: (arg) => writeImpl(arg),
+        deleteMemoryFile: (scope, opts) => deleteImpl(scope, opts),
+      };
+      drawerRt.resetCursors();
+      const tree = OrrenMemoryDrawer({ open, onClose: () => {} });
+      drawerRt.runEffects();
+      return tree;
+    };
+
+    renderDrawer(true);
+    await new Promise((r) => setTimeout(r, 10));
+    let tree = renderDrawer(true);
+
+    // 1. Scope switch during in-flight save drops stale post-save overview/list refetches
+    const saveDef1 = createDeferred();
+    writeImpl = () => saveDef1.promise;
+    const body1 = findElements(tree, (n) => n.type?.name === "MemoryBody")[0];
+    const saveProm1 = body1.props.onSave();
+    const chips1 = findElements(tree, (n) => n.type?.name === "MemoryScopeChips")[0];
+    await chips1.props.onSelectScope("agent", "ag_1");
+    const ovBefore = overviewCalls;
+    const listBefore = listCalls;
+    saveDef1.resolve({ path: "MEMORY.md" });
+    await saveProm1;
+    assert.equal(overviewCalls, ovBefore, "Stale save after scope switch must not refetch overview");
+    assert.equal(listCalls, listBefore, "Stale save after scope switch must not refetch files");
+
+    // 2. Closing drawer during in-flight create aborts post-create refetches
+    tree = renderDrawer(true);
+    const toolbar = findElements(tree, (n) => n.type?.name === "MemoryToolbar")[0];
+    toolbar.props.onNewPathChange("notes.md");
+    tree = renderDrawer(true);
+    const createDef = createDeferred();
+    writeImpl = () => createDef.promise;
+    const createProm = findElements(tree, (n) => n.type?.name === "MemoryToolbar")[0].props.onCreate();
+    renderDrawer(false);
+    const ovClosed = overviewCalls;
+    const listClosed = listCalls;
+    createDef.resolve({ path: "notes.md" });
+    await createProm;
+    assert.equal(overviewCalls, ovClosed, "Closed drawer must not refetch overview after create");
+    assert.equal(listCalls, listClosed, "Closed drawer must not refetch files after create");
+
+    // 3. Overlapping delete failure must not clear saving flag owned by newer save
+    renderDrawer(true);
+    await new Promise((r) => setTimeout(r, 10));
+    tree = renderDrawer(true);
+    const delDef = createDeferred();
+    const saveDef2 = createDeferred();
+    deleteImpl = () => delDef.promise;
+    writeImpl = () => saveDef2.promise;
+    const delProm = findElements(tree, (n) => n.type?.name === "MemoryBody")[0].props.onDeleteFile("MEMORY.md");
+    const saveProm2 = findElements(tree, (n) => n.type?.name === "MemoryBody")[0].props.onSave();
+    delDef.reject(new Error("stale delete failed"));
+    await delProm;
+    tree = renderDrawer(true);
+    assert.equal(
+      findElements(tree, (n) => n.type?.name === "MemoryBody")[0].props.saving,
+      true,
+      "Stale mutation finally must not clear saving flag of newer mutation"
+    );
+    assert.equal(
+      findElements(tree, (n) => n.props?.className === "orren-memory-error").length,
+      0,
+      "Stale mutation error must be suppressed"
+    );
+    saveDef2.resolve({ path: "MEMORY.md" });
+    await saveProm2;
+    await new Promise((r) => setTimeout(r, 10));
+    tree = renderDrawer(true);
+    assert.equal(findElements(tree, (n) => n.type?.name === "MemoryBody")[0].props.saving, false);
+  } finally {
+    drawerRt.unmount();
+    globalThis.window = origWindow;
+    delete globalThis.__isoMemMutHooks;
+    delete globalThis.__isoMemMutCtx;
+  }
+});
+
+test("useSessionsLifecycle resets cursors on search/filter changes and blocks loadMore during initial refresh", async () => {
+  const rt = createHookRuntime();
+  globalThis.__isoCursorHooks = rt.hooks;
+  const { useSessionsLifecycle } = await loadBundledTs(
+    ["ui-studio", "src", "context", "hooks", "use-sessions-lifecycle.ts"],
+    [makeStubPlugin("__isoCursorHooks")]
+  );
+
+  try {
+    let sessions = [];
+    const sessionEpoch = { current: 1 };
+    const calls = [];
+    const client = {
+      isAuthInvalidated: () => false,
+      listSessions: (args) => {
+        const d = createDeferred();
+        calls.push({ args, d });
+        return d.promise;
+      },
+    };
+    const render = () => {
+      rt.resetCursors();
+      const api = useSessionsLifecycle({
+        mode: "live", readOnly: false, persistentMode: false, config: { layout: {} },
+        hasLiveCredentials: true, authIdentityKey: "user_a", liveSessionsHasMore: false,
+        liveSessionsLoadingMore: false, agents: [], effectiveSelectedAgentId: null,
+        activeSessionId: null, isRunning: false, previewStepsMap: {},
+        clientRef: { current: client }, sessionEpoch, sessionContextRef: { current: null },
+        previewQueueMapRef: { current: {} }, loadSessionStepsRef: { current: null },
+        refreshSessionsRef: { current: null },
+        setSelectedAgentId: () => {}, setActiveSessionId: () => {}, setActiveSessionDoc: () => {},
+        setActiveAgentVersion: () => {},
+        setSessions: (next) => { sessions = typeof next === "function" ? next(sessions) : next; },
+        setSteps: () => {}, setPreviewStepsMap: () => {}, setStepsLoading: () => {},
+        setPendingApprovals: () => {}, setPendingQuestions: () => {}, setSessionFeedbackList: () => {},
+        setPendingAttachments: () => {}, setSessionFiles: () => {}, setPreviewQueueMap: () => {},
+        setMessageQueue: () => {}, setError: () => {}, gatewaySessions: sessions,
+        resetStreamingState: () => {}, attachToRunStream: async () => {},
+        refreshSessionFilesFor: async () => {}, resolveOutgoingContexts: async () => ({}),
+        runPreviewSimulation: () => {},
+      });
+      rt.runEffects();
+      return api;
+    };
+
+    // Seed active + archived cursors
+    let api = render();
+    calls.shift().d.resolve({ sessions: [{ _id: "s1" }], nextCursor: "cur_active", isDone: false });
+    await new Promise((r) => setTimeout(r, 0));
+    api = render();
+    const showArch = api.showArchivedSessions();
+    calls.shift().d.resolve({ sessions: [{ _id: "a1", archivedAt: 1 }], nextCursor: "cur_arch", isDone: false });
+    await showArch;
+    api = render();
+    assert.equal(api.sessionsHasMore, true);
+    assert.equal(api.archivedSessionsHasMore, true);
+
+    // 1. In-flight initial refresh blocks loadMoreSessions and loadMoreArchivedSessions
+    const initialRefresh = api.refreshSessions();
+    const callsAfterInit = calls.length;
+    await api.loadMoreSessions();
+    assert.equal(calls.length, callsAfterInit, "loadMoreSessions must bail while initial refresh is active");
+    calls.shift().d.resolve({ sessions: [{ _id: "s1b" }], nextCursor: "cur_active_2", isDone: false });
+    await initialRefresh;
+
+    const initialArch = api.showArchivedSessions();
+    const callsAfterArchInit = calls.length;
+    await api.loadMoreArchivedSessions();
+    assert.equal(calls.length, callsAfterArchInit, "loadMoreArchivedSessions must bail while initial archived load is active");
+    calls.shift().d.resolve({ sessions: [{ _id: "a1b", archivedAt: 2 }], nextCursor: "cur_arch_2", isDone: false });
+    await initialArch;
+    api = render();
+    assert.equal(api.sessionsHasMore, true);
+    assert.equal(api.archivedSessionsHasMore, true);
+
+    // 2. Changing sessionSearch immediately clears both active and archived cursors before debounce
+    api.setSessionSearch("needle");
+    render();
+    api = render();
+    assert.equal(api.sessionsHasMore, false, "sessionSearch change must immediately clear sessionsHasMore");
+    assert.equal(api.archivedSessionsHasMore, false, "sessionSearch change must immediately clear archivedSessionsHasMore");
+    const callsBeforeSearchMore = calls.length;
+    await api.loadMoreSessions();
+    await api.loadMoreArchivedSessions();
+    assert.equal(calls.length, callsBeforeSearchMore, "loadMore must not fire with stale cursor during search debounce");
+
+    // 3. Re-seed active cursor, then change sessionArchiveFilter -> clears active cursor immediately
+    const refProm = api.refreshSessions();
+    calls.shift().d.resolve({ sessions: [{ _id: "s2" }], nextCursor: "cur_filter", isDone: false });
+    await refProm;
+    api = render();
+    assert.equal(api.sessionsHasMore, true);
+    api.setSessionArchiveFilter("archived");
+    render();
+    api = render();
+    assert.equal(api.sessionsHasMore, false, "sessionArchiveFilter change must immediately clear sessionsHasMore");
+    const callsBeforeFilterMore = calls.length;
+    await api.loadMoreSessions();
+    assert.equal(calls.length, callsBeforeFilterMore, "loadMoreSessions must not fire with stale cursor after filter change");
+  } finally {
+    rt.unmount();
+    delete globalThis.__isoCursorHooks;
+  }
+});

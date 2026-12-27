@@ -267,6 +267,47 @@ interface MemoryDrawerActionsParams {
   ) => Promise<void>;
 }
 
+function buildMemoryWriteRequest(
+  scope: OrrenMemoryScope,
+  agentId: string | undefined,
+  path: string,
+  content: string
+) {
+  return {
+    scope,
+    ...(scope === "agent" && agentId ? { agentId } : {}),
+    path,
+    content,
+  };
+}
+
+async function selectMemoryFileWithEpoch(
+  params: MemoryDrawerActionsParams,
+  readMemoryFile: (
+    scope: OrrenMemoryScope,
+    path: string,
+    agentId?: string
+  ) => Promise<{ file: OrrenMemoryFileContent }>,
+  path: string
+) {
+  const epoch = ++params.loadEpochRef.current;
+  const capturedAuthKey = params.authIdentityKeyRef.current;
+  const isStale = () =>
+    params.loadEpochRef.current !== epoch ||
+    params.authIdentityKeyRef.current !== capturedAuthKey;
+  params.setSelectedPath(path);
+  params.setError(null);
+  try {
+    const res = await readMemoryFile(params.scope, path, params.agentId);
+    if (isStale()) return;
+    params.setActiveFile(res.file);
+    params.setDraft(res.file.content);
+  } catch (err) {
+    if (isStale()) return;
+    params.setError(err instanceof Error ? err.message : "Failed to read file.");
+  }
+}
+
 function useMemoryDrawerActions(params: MemoryDrawerActionsParams) {
   const {
     authIdentityKey,
@@ -278,6 +319,9 @@ function useMemoryDrawerActions(params: MemoryDrawerActionsParams) {
   const [saving, setSaving] = useState(false);
   const [savedFlag, setSavedFlag] = useState(false);
   const savedTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const openRef = useRef(params.open);
+  openRef.current = params.open;
+  const mutationSeqRef = useRef(0);
 
   const clearSavedTimer = useCallback(() => {
     if (savedTimerRef.current !== null) {
@@ -288,20 +332,59 @@ function useMemoryDrawerActions(params: MemoryDrawerActionsParams) {
 
   useEffect(() => {
     return () => {
+      mutationSeqRef.current += 1;
       clearSavedTimer();
     };
   }, [clearSavedTimer]);
 
   useEffect(() => {
+    mutationSeqRef.current += 1;
     clearSavedTimer();
     setSaving(false);
     setSavedFlag(false);
   }, [params.open, authIdentityKey, clearSavedTimer]);
 
+  const runGuardedMutation = async (
+    work: (
+      isStale: () => boolean,
+      seq: number,
+      capturedAuthKey: string
+    ) => Promise<void>,
+    fallbackMessage: string
+  ) => {
+    const seq = ++mutationSeqRef.current;
+    const capturedEpoch = params.loadEpochRef.current;
+    const capturedAuthKey = params.authIdentityKeyRef.current;
+    const isStale = () =>
+      !openRef.current ||
+      params.loadEpochRef.current !== capturedEpoch ||
+      mutationSeqRef.current !== seq ||
+      params.authIdentityKeyRef.current !== capturedAuthKey;
+    setSaving(true);
+    params.setError(null);
+    try {
+      await work(isStale, seq, capturedAuthKey);
+    } catch (err) {
+      if (isStale()) return;
+      params.setError(err instanceof Error ? err.message : fallbackMessage);
+    } finally {
+      if (
+        mutationSeqRef.current === seq &&
+        params.authIdentityKeyRef.current === capturedAuthKey
+      ) {
+        setSaving(false);
+      }
+    }
+  };
+
   const selectScope = async (
     nextScope: OrrenMemoryScope,
     nextAgentId?: string
   ) => {
+    mutationSeqRef.current += 1;
+    clearSavedTimer();
+    setSaving(false);
+    setSavedFlag(false);
     params.setScope(nextScope);
     params.setAgentId(nextAgentId);
     params.setSelectedPath(null);
@@ -311,94 +394,59 @@ function useMemoryDrawerActions(params: MemoryDrawerActionsParams) {
     await params.loadFiles(nextScope, nextAgentId);
   };
 
-  const selectFile = async (path: string) => {
-    const epoch = ++params.loadEpochRef.current;
-    const capturedAuthKey = params.authIdentityKeyRef.current;
-    params.setSelectedPath(path);
-    params.setError(null);
-    try {
-      const res = await readMemoryFile(params.scope, path, params.agentId);
-      if (
-        params.loadEpochRef.current !== epoch ||
-        params.authIdentityKeyRef.current !== capturedAuthKey
-      ) {
-        return;
-      }
-      params.setActiveFile(res.file);
-      params.setDraft(res.file.content);
-    } catch (err) {
-      if (
-        params.loadEpochRef.current !== epoch ||
-        params.authIdentityKeyRef.current !== capturedAuthKey
-      ) {
-        return;
-      }
-      params.setError(
-        err instanceof Error ? err.message : "Failed to read file."
-      );
-    }
-  };
+  const selectFile = (path: string) =>
+    selectMemoryFileWithEpoch(params, readMemoryFile, path);
 
   const handleSave = async () => {
-    if (!params.selectedPath) return;
-    const capturedAuthKey = params.authIdentityKeyRef.current;
-    setSaving(true);
-    params.setError(null);
-    try {
-      await writeMemoryFile({
-        scope: params.scope,
-        ...(params.scope === "agent" && params.agentId
-          ? { agentId: params.agentId }
-          : {}),
-        path: params.selectedPath,
-        content: params.draft,
-      });
-      if (params.authIdentityKeyRef.current !== capturedAuthKey) return;
+    const selectedPath = params.selectedPath;
+    if (!selectedPath) return;
+    await runGuardedMutation(async (isStale, seq, capturedAuthKey) => {
+      await writeMemoryFile(
+        buildMemoryWriteRequest(
+          params.scope,
+          params.agentId,
+          selectedPath,
+          params.draft
+        )
+      );
+      if (isStale()) return;
       clearSavedTimer();
       setSavedFlag(true);
       savedTimerRef.current = setTimeout(() => {
         savedTimerRef.current = null;
-        if (params.authIdentityKeyRef.current === capturedAuthKey) {
+        if (
+          openRef.current &&
+          mutationSeqRef.current === seq &&
+          params.authIdentityKeyRef.current === capturedAuthKey
+        ) {
           setSavedFlag(false);
         }
       }, 1500);
       await params.loadOverview();
-      if (params.authIdentityKeyRef.current !== capturedAuthKey) return;
+      if (isStale()) return;
       await params.loadFiles(params.scope, params.agentId);
-    } catch (err) {
-      if (params.authIdentityKeyRef.current !== capturedAuthKey) return;
-      params.setError(
-        err instanceof Error ? err.message : "Failed to save memory."
-      );
-    } finally {
-      if (params.authIdentityKeyRef.current === capturedAuthKey) {
-        setSaving(false);
-      }
-    }
+    }, "Failed to save memory.");
   };
 
   const handleCreate = async () => {
     const trimmed = params.newPath.trim();
     if (!trimmed) return;
-    const capturedAuthKey = params.authIdentityKeyRef.current;
-    setSaving(true);
-    params.setError(null);
-    try {
-      const res = await writeMemoryFile({
-        scope: params.scope,
-        ...(params.scope === "agent" && params.agentId
-          ? { agentId: params.agentId }
-          : {}),
-        path: trimmed,
-        content: `# ${trimmed.replace(/\.md$/i, "")}\n\n`,
-      });
-      if (params.authIdentityKeyRef.current !== capturedAuthKey) return;
+    await runGuardedMutation(async (isStale) => {
+      const res = await writeMemoryFile(
+        buildMemoryWriteRequest(
+          params.scope,
+          params.agentId,
+          trimmed,
+          `# ${trimmed.replace(/\.md$/i, "")}\n\n`
+        )
+      );
+      if (isStale()) return;
       params.setCreating(false);
       params.setNewPath("notes.md");
       await params.loadOverview();
-      if (params.authIdentityKeyRef.current !== capturedAuthKey) return;
+      if (isStale()) return;
       const list = await listMemoryFiles(params.scope, params.agentId);
-      if (params.authIdentityKeyRef.current !== capturedAuthKey) return;
+      if (isStale()) return;
       params.setFileList(list);
       params.setSelectedPath(res.path);
       const readRes = await readMemoryFile(
@@ -406,42 +454,23 @@ function useMemoryDrawerActions(params: MemoryDrawerActionsParams) {
         res.path,
         params.agentId
       );
-      if (params.authIdentityKeyRef.current !== capturedAuthKey) return;
+      if (isStale()) return;
       params.setActiveFile(readRes.file);
       params.setDraft(readRes.file.content);
-    } catch (err) {
-      if (params.authIdentityKeyRef.current !== capturedAuthKey) return;
-      params.setError(
-        err instanceof Error ? err.message : "Failed to create file."
-      );
-    } finally {
-      if (params.authIdentityKeyRef.current === capturedAuthKey) {
-        setSaving(false);
-      }
-    }
+    }, "Failed to create file.");
   };
 
   const runDeleteOperation = async (
     options: { path?: string; agentId?: string; clearAll?: boolean },
     fallbackMessage: string
   ) => {
-    const capturedAuthKey = params.authIdentityKeyRef.current;
-    setSaving(true);
-    params.setError(null);
-    try {
+    await runGuardedMutation(async (isStale) => {
       await deleteMemoryFile(params.scope, options);
-      if (params.authIdentityKeyRef.current !== capturedAuthKey) return;
+      if (isStale()) return;
       await params.loadOverview();
-      if (params.authIdentityKeyRef.current !== capturedAuthKey) return;
+      if (isStale()) return;
       await params.loadFiles(params.scope, params.agentId);
-    } catch (err) {
-      if (params.authIdentityKeyRef.current !== capturedAuthKey) return;
-      params.setError(err instanceof Error ? err.message : fallbackMessage);
-    } finally {
-      if (params.authIdentityKeyRef.current === capturedAuthKey) {
-        setSaving(false);
-      }
-    }
+    }, fallbackMessage);
   };
 
   const handleDelete = (path: string) =>

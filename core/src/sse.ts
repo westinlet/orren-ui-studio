@@ -128,11 +128,14 @@ export function parseSseJsonChunk<TEvent = Record<string, unknown>>(
     if (!frame) continue;
     const raw = frame.data.trim();
     if (!raw || raw === "[DONE]") continue;
+    let parsed: TEvent;
     try {
-      onEvent(JSON.parse(raw) as TEvent);
+      parsed = JSON.parse(raw) as TEvent;
     } catch {
       // Ignore malformed JSON frames
+      continue;
     }
+    onEvent(parsed);
   }
 }
 
@@ -151,11 +154,14 @@ export function flushSseJsonBuffer<TEvent = Record<string, unknown>>(
   if (!frame) return;
   const raw = frame.data.trim();
   if (!raw || raw === "[DONE]") return;
+  let parsed: TEvent;
   try {
-    onEvent(JSON.parse(raw) as TEvent);
+    parsed = JSON.parse(raw) as TEvent;
   } catch {
     // Ignore malformed trailing JSON frame
+    return;
   }
+  onEvent(parsed);
 }
 
 /**
