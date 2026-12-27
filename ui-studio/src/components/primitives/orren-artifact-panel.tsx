@@ -233,6 +233,90 @@ function useArtifactPanelUiState(artifactId: string, authIdentityKey: string) {
   };
 }
 
+function ArtifactPanelDrawers({
+  artifact,
+  authIdentityKey,
+  client,
+  folders,
+  publicShareOrigin,
+  doc,
+  showTags,
+  showShare,
+  showHistory,
+  setShowShare,
+  setShowHistory,
+  onArtifactChanged,
+  onClose,
+}: {
+  artifact: OrrenArtifactDetail;
+  authIdentityKey: string;
+  client: OrrenRestClient;
+  folders: OrrenArtifactFolder[];
+  publicShareOrigin?: string;
+  doc: ReturnType<typeof useArtifactPanelDocument>;
+  showTags: boolean;
+  showShare: boolean;
+  showHistory: boolean;
+  setShowShare: React.Dispatch<React.SetStateAction<boolean>>;
+  setShowHistory: React.Dispatch<React.SetStateAction<boolean>>;
+  onArtifactChanged?: () => void;
+  onClose?: () => void;
+}) {
+  return (
+    <>
+      {showTags && (
+        <ArtifactPanelMetaBar
+          artifact={artifact}
+          authIdentityKey={authIdentityKey}
+          client={client}
+          folders={folders}
+          isOwner={doc.isOwner}
+          onRefresh={() => doc.loadArtifact({ silent: true })}
+          onArtifactChanged={onArtifactChanged}
+          onClose={onClose}
+        />
+      )}
+
+      {doc.conflictData && (
+        <ArtifactPanelConflictBanner
+          conflictData={doc.conflictData}
+          onReloadLatest={() => void doc.loadArtifact({ forceReplaceDraft: true })}
+          onKeepMine={() =>
+            void doc.commitPageSave(doc.latestDraftRef.current, {
+              forceOverwrite: true,
+            })
+          }
+        />
+      )}
+
+      {showShare && doc.isOwner && (
+        <ArtifactPanelShareDrawer
+          artifact={artifact}
+          authIdentityKey={authIdentityKey}
+          client={client}
+          publicShareOrigin={publicShareOrigin}
+          onRefresh={() => doc.loadArtifact({ silent: true })}
+          onClose={() => setShowShare(false)}
+        />
+      )}
+
+      {showHistory && artifact.type === "page" && (
+        <ArtifactPanelHistoryDrawer
+          artifact={artifact}
+          authIdentityKey={authIdentityKey}
+          client={client}
+          canEdit={doc.canEdit}
+          onRestored={async () => {
+            await doc.loadArtifact({ forceReplaceDraft: true });
+            onArtifactChanged?.();
+          }}
+          onClose={() => setShowHistory(false)}
+        />
+      )}
+    </>
+  );
+}
+
 export function OrrenArtifactPanel({
   artifactId,
   client,
@@ -367,52 +451,21 @@ export function OrrenArtifactPanel({
         onClose={onClose}
       />
 
-      {showTags && (
-        <ArtifactPanelMetaBar
-          artifact={artifact}
-          client={client}
-          folders={folders}
-          isOwner={doc.isOwner}
-          onRefresh={() => doc.loadArtifact({ silent: true })}
-          onArtifactChanged={onArtifactChanged}
-          onClose={onClose}
-        />
-      )}
-
-      {doc.conflictData && (
-        <ArtifactPanelConflictBanner
-          conflictData={doc.conflictData}
-          onReloadLatest={() => void doc.loadArtifact({ forceReplaceDraft: true })}
-          onKeepMine={() =>
-            void doc.commitPageSave(doc.latestDraftRef.current, {
-              forceOverwrite: true,
-            })
-          }
-        />
-      )}
-
-      {showShare && doc.isOwner && (
-        <ArtifactPanelShareDrawer
-          artifact={artifact}
-          client={client}
-          publicShareOrigin={publicShareOrigin}
-          onRefresh={() => doc.loadArtifact({ silent: true })}
-          onClose={() => setShowShare(false)}
-        />
-      )}
-
-      {showHistory && artifact.type === "page" && (
-        <ArtifactPanelHistoryDrawer
-          artifact={artifact}
-          client={client}
-          canEdit={doc.canEdit}
-          onRestored={async () => {
-            await doc.loadArtifact({ forceReplaceDraft: true });
-            onArtifactChanged?.();
-          }}
-          onClose={() => setShowHistory(false)}
-        />
-      )}
+      <ArtifactPanelDrawers
+        artifact={artifact}
+        authIdentityKey={authIdentityKey}
+        client={client}
+        folders={folders}
+        publicShareOrigin={publicShareOrigin}
+        doc={doc}
+        showTags={showTags}
+        showShare={showShare}
+        showHistory={showHistory}
+        setShowShare={setShowShare}
+        setShowHistory={setShowHistory}
+        onArtifactChanged={onArtifactChanged}
+        onClose={onClose}
+      />
 
       <ArtifactPanelBody
         artifact={artifact}

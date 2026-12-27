@@ -16,6 +16,7 @@ import type {
   OrrenEndUserStatus,
   OrrenLimitEventInfo,
   OrrenNativeAdapters,
+  OrrenStorageAdapter,
 } from "../../types";
 
 export interface UseNativeConfigAndLimitsParams {
@@ -45,7 +46,8 @@ function createAuthAbortError(): Error {
 
 function useNativeClientSync(
   clientOpts: OrrenNativeClientOptions,
-  authIdentityKey: string
+  authIdentityKey: string,
+  adapterStorage?: OrrenStorageAdapter
 ): OrrenNativeClient {
   const clientInstanceKey = JSON.stringify([
     authIdentityKey,
@@ -93,6 +95,7 @@ function useNativeClientSync(
     () => (allowedOAuthOriginsKey ? allowedOAuthOriginsKey.split("|") : undefined),
     [allowedOAuthOriginsKey]
   );
+  const effectiveStorage = clientOpts.storage ?? adapterStorage;
   const normalizedClientOpts = useMemo<OrrenNativeClientOptions>(
     () => ({
       gatewayUrl: clientOpts.gatewayUrl,
@@ -105,7 +108,7 @@ function useNativeClientSync(
       mobileEmbedId: clientOpts.mobileEmbedId,
       useMobileAttestation: clientOpts.useMobileAttestation,
       attestationProvider: clientOpts.attestationProvider,
-      storage: clientOpts.storage,
+      storage: effectiveStorage,
       androidCloudProjectNumber: clientOpts.androidCloudProjectNumber,
       agentId: clientOpts.agentId,
       environment: clientOpts.environment,
@@ -129,7 +132,7 @@ function useNativeClientSync(
       clientOpts.mobileEmbedId,
       clientOpts.useMobileAttestation,
       clientOpts.attestationProvider,
-      clientOpts.storage,
+      effectiveStorage,
       clientOpts.androidCloudProjectNumber,
       clientOpts.agentId,
       clientOpts.environment,
@@ -314,7 +317,11 @@ export function useNativeConfigAndLimits({
   const activeIdentityRef = useRef(authIdentityKey);
   activeIdentityRef.current = authIdentityKey;
 
-  const client = useNativeClientSync(clientOpts, authIdentityKey);
+  const client = useNativeClientSync(
+    clientOpts,
+    authIdentityKey,
+    customAdapters?.storage
+  );
 
   const allowedOAuthOriginsKey = clientOpts.allowedOAuthOrigins?.join("|") ?? "";
   const trustedOAuthOrigins = useMemo(

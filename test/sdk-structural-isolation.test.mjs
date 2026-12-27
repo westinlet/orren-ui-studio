@@ -1726,3 +1726,402 @@ test("RN OrrenNativeClient stale-epoch forceRefresh aborts without wiping cache 
   assert.equal(await attestClient.resolveAccessToken(false), rnTokB);
   assert.equal(nextGetTokenCalls, 1);
 });
+
+function createMockStorage() {
+  const store = new Map();
+  const calls = { get: [], set: [], remove: [] };
+  return {
+    store,
+    calls,
+    adapter: {
+      getItem: async (k) => {
+        calls.get.push(k);
+        return store.has(k) ? store.get(k) : null;
+      },
+      setItem: async (k, v) => {
+        calls.set.push([k, v]);
+        store.set(k, v);
+      },
+      removeItem: async (k) => {
+        calls.remove.push(k);
+        store.delete(k);
+      },
+    },
+  };
+}
+
+test("RN useNativeConfigAndLimits forwards adapters.storage into OrrenNativeClient and persists attestation markers", async () => {
+  const rt = createReconcilingReactRuntime();
+  globalThis.__rnStorageFwdHooks = rt.hooks;
+  const capturedProviderStorages = [];
+  globalThis.__rnStorageFwdCreateProvider = (storage) => {
+    capturedProviderStorages.push(storage);
+    return {
+      platform: "ios",
+      isSupported: async () => true,
+      ensureDeviceKey: async (embedId) => {
+        const keyStorageKey = `orren_ios_attest_key_${embedId}`;
+        const existing = await storage?.getItem(keyStorageKey);
+        if (existing) return { keyId: existing };
+        const generated = `key_${embedId}_1`;
+        await storage?.setItem(keyStorageKey, generated);
+        return { keyId: generated };
+      },
+      attest: async () => ({ attestationObject: "attest_obj_1" }),
+      signChallenge: async () => "sig_1",
+      createPoPHeader: async () => "pop_1",
+    };
+  };
+
+  const origFetch = globalThis.fetch;
+  const fetchCalls = [];
+  globalThis.fetch = async (url) => {
+    const u = String(url);
+    fetchCalls.push(u);
+    if (u.includes("/embed/configs/")) {
+      return new Response(JSON.stringify({ config: {}, allowedAgents: [] }), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      });
+    }
+    if (u.endsWith("/challenge")) {
+      return new Response(JSON.stringify({ challenge: "chal_1" }), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      });
+    }
+    if (u.endsWith("/attest")) {
+      return new Response(
+        JSON.stringify({
+          token: "tok_attested_1",
+          expiresAt: Date.now() + 300_000,
+          keyId: "key_emb_mobile_1_1",
+          requirePoP: true,
+        }),
+        { status: 200, headers: { "content-type": "application/json" } }
+      );
+    }
+    return new Response(JSON.stringify({ allowed: true }), {
+      status: 200,
+      headers: { "content-type": "application/json" },
+    });
+  };
+
+  try {
+    const { useNativeConfigAndLimits } = await loadBundledTs(
+      ["ui-studio-react-native", "src", "context", "hooks", "use-native-config-and-limits.ts"],
+      [
+        makeReconcilerStubPlugin("__rnStorageFwdHooks", {
+          "^react-native$":
+            "export const Linking = { openURL: async () => {} }; export const useColorScheme = () => 'light'; export const Platform = { OS: 'ios', select: (obj) => obj.ios ?? obj.default };",
+          "native-attestation$":
+            "export const createNativeAttestationProvider = (storage) => globalThis.__rnStorageFwdCreateProvider(storage);",
+        }),
+      ]
+    );
+
+    const adapterStorageA = createMockStorage();
+    const adapterStorageB = createMockStorage();
+    const explicitClientStorage = createMockStorage();
+    let capturedEnv = null;
+
+    function Host(props) {
+      capturedEnv = useNativeConfigAndLimits({
+        clientOpts: props.clientOpts,
+        authIdentityKey: props.authIdentityKey,
+        customAdapters: props.customAdapters,
+        designPreview: true,
+        selectedAgentId: null,
+        setAgents: () => {},
+        setSelectedAgentId: () => {},
+        setError: () => {},
+      });
+      return null;
+    }
+
+    // 1. adapters.storage is forwarded to OrrenNativeClient & createNativeAttestationProvider
+    rt.render(
+      rt.hooks.jsx(Host, {
+        clientOpts: { gatewayUrl: "https://gw.example", mobileEmbedId: "emb_mobile_1" },
+        authIdentityKey: "mobile_id_1",
+        customAdapters: { storage: adapterStorageA.adapter },
+      })
+    );
+    assert.equal(capturedProviderStorages.length, 1);
+    assert.equal(
+      capturedProviderStorages[0],
+      adapterStorageA.adapter,
+      "adapters.storage must be wired into OrrenNativeClient and createNativeAttestationProvider"
+    );
+
+    // 2. First attestation persists both keyId and attested marker to adapterStorageA
+    const firstAttest = await capturedEnv.client.ensureAttestedDevice();
+    assert.equal(firstAttest.keyId, "key_emb_mobile_1_1");
+    assert.equal(
+      adapterStorageA.store.get("orren_ios_attest_key_emb_mobile_1"),
+      "key_emb_mobile_1_1"
+    );
+    assert.equal(
+      adapterStorageA.store.get("orren_attested_ok_emb_mobile_1"),
+      "key_emb_mobile_1_1",
+      "Attestation marker must be persisted to the forwarded storage adapter"
+    );
+    assert.equal(
+      fetchCalls.filter((u) => u.endsWith("/attest")).length,
+      1
+    );
+
+    // 3. Simulated cold restart with same adapters.storage skips re-attestation via persisted marker
+    rt.unmount();
+    rt.render(
+      rt.hooks.jsx(Host, {
+        clientOpts: { gatewayUrl: "https://gw.example", mobileEmbedId: "emb_mobile_1" },
+        authIdentityKey: "mobile_id_1",
+        customAdapters: { storage: adapterStorageA.adapter },
+      })
+    );
+    const coldRestartAttest = await capturedEnv.client.ensureAttestedDevice();
+    assert.equal(coldRestartAttest.keyId, "key_emb_mobile_1_1");
+    assert.equal(
+      fetchCalls.filter((u) => u.endsWith("/attest")).length,
+      1,
+      "Persisted attestation marker must prevent redundant re-attestation after cold restart"
+    );
+
+    // 4. Updating adapters.storage propagates to client.updateOptions & createNativeAttestationProvider
+    rt.render(
+      rt.hooks.jsx(Host, {
+        clientOpts: { gatewayUrl: "https://gw.example", mobileEmbedId: "emb_mobile_1" },
+        authIdentityKey: "mobile_id_1",
+        customAdapters: { storage: adapterStorageB.adapter },
+      })
+    );
+    assert.equal(
+      capturedProviderStorages[capturedProviderStorages.length - 1],
+      adapterStorageB.adapter,
+      "Updating adapters.storage must update the active OrrenNativeClient storage adapter"
+    );
+
+    // 5. Explicit clientOpts.storage takes precedence over adapters.storage
+    rt.render(
+      rt.hooks.jsx(Host, {
+        clientOpts: {
+          gatewayUrl: "https://gw.example",
+          mobileEmbedId: "emb_mobile_1",
+          storage: explicitClientStorage.adapter,
+        },
+        authIdentityKey: "mobile_id_1",
+        customAdapters: { storage: adapterStorageB.adapter },
+      })
+    );
+    assert.equal(
+      capturedProviderStorages[capturedProviderStorages.length - 1],
+      explicitClientStorage.adapter,
+      "Explicit clientOpts.storage must take precedence over adapters.storage"
+    );
+  } finally {
+    rt.unmount();
+    globalThis.fetch = origFetch;
+    delete globalThis.__rnStorageFwdHooks;
+    delete globalThis.__rnStorageFwdCreateProvider;
+  }
+});
+
+test("Standalone OrrenArtifactPanel forwards authIdentityKey to MetaBar, ShareDrawer, and HistoryDrawer", async () => {
+  const rt = createReconcilingReactRuntime();
+  globalThis.__artPanelFwdHooks = rt.hooks;
+  const captured = {
+    header: null,
+    metaBar: [],
+    shareDrawer: [],
+    historyDrawer: [],
+  };
+  globalThis.__artPanelFwdCap = captured;
+
+  const sampleArtifact = {
+    _id: "art_1",
+    type: "page",
+    title: "Design Doc",
+    revision: 3,
+    markdown: "# Hello",
+    path: "/Design Doc",
+    folderId: null,
+    tags: ["spec"],
+    comments: [],
+    presence: [],
+    shares: [],
+    orgShareRole: "none",
+    publicAccess: "off",
+    publicShareToken: null,
+  };
+  globalThis.__artPanelFwdArtifact = sampleArtifact;
+
+  const { OrrenArtifactPanel } = await loadBundledTs(
+    ["ui-studio", "src", "components", "primitives", "orren-artifact-panel.tsx"],
+    [
+      makeReconcilerStubPlugin("__artPanelFwdHooks", {
+        "^clsx$": "export const clsx = (...a) => a.filter(Boolean).join(' '); export default clsx;",
+        "^tailwind-merge$": "export const twMerge = (s) => s;",
+        "^lucide-react$": "export const AlertTriangle = () => null; export const Loader2 = () => null;",
+        "orren-provider$": "export const useOptionalOrren = () => null;",
+        "orren-document-editor$": "export const OrrenDocumentEditor = () => null;",
+        "parts/artifact-panel-image$": "export const ArtifactImageView = () => null;",
+        "parts/artifact-panel-comments$": "export const ArtifactCommentsSidebar = () => null;",
+        "parts/artifact-panel-hooks$": `
+          export const useArtifactPanelDocument = () => ({
+            artifact: globalThis.__artPanelFwdArtifact,
+            loading: false,
+            error: null,
+            setError: () => {},
+            titleDraft: "Design Doc",
+            setTitleDraft: () => {},
+            handleTitleBlur: async () => {},
+            markdownDraft: "# Hello",
+            baseRevision: 3,
+            canEdit: true,
+            canComment: true,
+            isOwner: true,
+            saveState: "idle",
+            conflictData: null,
+            latestDraftRef: { current: "# Hello" },
+            handleMarkdownChange: () => {},
+            commitPageSave: async () => {},
+            loadArtifact: async () => {},
+          });
+          export const useArtifactPanelSyncEffects = () => ({ imageObjectUrl: null });
+          export const useArtifactPanelComments = () => ({
+            commentFilter: "open",
+            setCommentFilter: () => {},
+            rootComments: [],
+            visibleRootComments: [],
+            repliesByParent: new Map(),
+            openComments: [],
+            addressedComments: [],
+            activeCommentId: null,
+            setActiveCommentId: () => {},
+            pendingAnchor: null,
+            setPendingAnchor: () => {},
+            newCommentBody: "",
+            setNewCommentBody: () => {},
+            handleCreateComment: async () => {},
+            replyDrafts: {},
+            setReplyDrafts: () => {},
+            handleReplyComment: async () => {},
+            selectedCommentIds: [],
+            setSelectedCommentIds: () => {},
+            batchInstruction: "",
+            setBatchInstruction: () => {},
+            sendingToAgent: false,
+            handleAcceptAllAddressed: async () => {},
+            handleToggleCommentStatus: async () => {},
+            handleSendCommentsToAgent: async () => {},
+            navigateComment: () => {},
+          });
+        `,
+        "parts/artifact-panel-header$": `
+          export const ArtifactPanelHeader = (props) => {
+            globalThis.__artPanelFwdCap.header = props;
+            return null;
+          };
+          export const ArtifactPanelMetaBar = (props) => {
+            globalThis.__artPanelFwdCap.metaBar.push(props);
+            return null;
+          };
+          export const ArtifactPanelConflictBanner = () => null;
+        `,
+        "parts/artifact-panel-share$": `
+          export const ArtifactPanelShareDrawer = (props) => {
+            globalThis.__artPanelFwdCap.shareDrawer.push(props);
+            return null;
+          };
+        `,
+        "parts/artifact-panel-history$": `
+          export const ArtifactPanelHistoryDrawer = (props) => {
+            globalThis.__artPanelFwdCap.historyDrawer.push(props);
+            return null;
+          };
+        `,
+      }),
+    ],
+    { jsx: "automatic" }
+  );
+
+  try {
+    const mockClient = {
+      getArtifactImageUrl: (id) => `https://gw.example/artifacts/${id}/image`,
+    };
+    const renderPanel = (authIdentityKey) =>
+      rt.render(
+        rt.hooks.jsx(OrrenArtifactPanel, {
+          artifactId: "art_1",
+          client: mockClient,
+          authIdentityKey,
+        })
+      );
+
+    // 1. Mount standalone outside OrrenProvider with user A identity
+    renderPanel("standalone_user_a");
+    assert.ok(captured.header);
+
+    // Open MetaBar (tags), ShareDrawer, and HistoryDrawer one by one
+    captured.header.onToggleTags();
+    renderPanel("standalone_user_a");
+    assert.equal(captured.metaBar.length, 1);
+    assert.equal(
+      captured.metaBar[0].authIdentityKey,
+      "standalone_user_a",
+      "ArtifactPanelMetaBar must receive forwarded authIdentityKey"
+    );
+
+    captured.header.onToggleShare();
+    renderPanel("standalone_user_a");
+    assert.equal(captured.shareDrawer.length, 1);
+    assert.equal(
+      captured.shareDrawer[0].authIdentityKey,
+      "standalone_user_a",
+      "ArtifactPanelShareDrawer must receive forwarded authIdentityKey"
+    );
+
+    captured.header.onToggleHistory();
+    renderPanel("standalone_user_a");
+    assert.equal(captured.historyDrawer.length, 1);
+    assert.equal(
+      captured.historyDrawer[0].authIdentityKey,
+      "standalone_user_a",
+      "ArtifactPanelHistoryDrawer must receive forwarded authIdentityKey"
+    );
+
+    // 2. Switching authIdentityKey resets drawers and forwards the new identity when reopened
+    renderPanel("standalone_user_b");
+    renderPanel("standalone_user_b");
+    assert.equal(captured.header.showTags, false);
+    assert.equal(captured.header.showShare, false);
+    assert.equal(captured.header.showHistory, false);
+
+    captured.header.onToggleTags();
+    renderPanel("standalone_user_b");
+    assert.equal(
+      captured.metaBar[captured.metaBar.length - 1].authIdentityKey,
+      "standalone_user_b"
+    );
+
+    captured.header.onToggleShare();
+    renderPanel("standalone_user_b");
+    assert.equal(
+      captured.shareDrawer[captured.shareDrawer.length - 1].authIdentityKey,
+      "standalone_user_b"
+    );
+
+    captured.header.onToggleHistory();
+    renderPanel("standalone_user_b");
+    assert.equal(
+      captured.historyDrawer[captured.historyDrawer.length - 1].authIdentityKey,
+      "standalone_user_b"
+    );
+  } finally {
+    rt.unmount();
+    delete globalThis.__artPanelFwdHooks;
+    delete globalThis.__artPanelFwdCap;
+    delete globalThis.__artPanelFwdArtifact;
+  }
+});
