@@ -213,7 +213,8 @@ export function buildProviderContextValue(
     openImageGallery: memFiles.gallery.openImageGallery,
     closeImageGallery: memFiles.gallery.closeImageGallery,
     setGalleryIndex: memFiles.gallery.setGalleryIndex,
-    client: env.clientRef.current,
+    client:
+      mode === "live" && env.hasLiveCredentials ? env.clientRef.current : null,
     activeArtifactId: artifacts.activeArtifactId,
     artifactRefreshSignal: artifacts.artifactRefreshSignal,
     artifactOpenSignal: artifacts.artifactOpenSignal,

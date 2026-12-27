@@ -201,14 +201,24 @@ function SessionArtifactsPopover({
                 type="button"
                 className="orren-subtle-btn"
                 onClick={async () => {
+                  if (client.isAuthInvalidated?.()) return;
                   const expectedIdentity = authIdentityKeyRef.current;
-                  const created = await client.createArtifactPage({
-                    title: "Untitled Page",
-                    content: "# Untitled Page\n\n",
-                  });
-                  if (authIdentityKeyRef.current !== expectedIdentity) return;
-                  setArtifactsOpen(false);
-                  openArtifact(created.artifact._id);
+                  try {
+                    const created = await client.createArtifactPage({
+                      title: "Untitled Page",
+                      content: "# Untitled Page\n\n",
+                    });
+                    if (
+                      authIdentityKeyRef.current !== expectedIdentity ||
+                      client.isAuthInvalidated?.()
+                    ) {
+                      return;
+                    }
+                    setArtifactsOpen(false);
+                    openArtifact(created.artifact._id);
+                  } catch {
+                    // Ignore failed page creation so rejected requests do not leak unhandled rejections.
+                  }
                 }}
               >
                 <Plus size={12} /> New Page

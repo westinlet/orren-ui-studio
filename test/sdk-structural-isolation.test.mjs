@@ -2125,3 +2125,386 @@ test("Standalone OrrenArtifactPanel forwards authIdentityKey to MetaBar, ShareDr
     delete globalThis.__artPanelFwdArtifact;
   }
 });
+
+function makeProviderValueParts({ mode, hasLiveCredentials, client }) {
+  const noop = () => {};
+  const asyncNoop = async () => {};
+  const asyncNull = async () => null;
+  return {
+    props: {},
+    mode,
+    authIdentityKey: "user_1",
+    readOnly: false,
+    persistentMode: false,
+    core: {
+      activeSessionId: null,
+      activeSessionDoc: null,
+      activeAgentVersion: null,
+      steps: [],
+      stepsLoading: false,
+      isRunning: false,
+      isCompacting: false,
+      streamingThinking: "",
+      streamingText: "",
+      liveTools: [],
+      pendingApprovals: [],
+      resolvingApprovalId: null,
+      pendingQuestions: [],
+      resolvingQuestionId: null,
+      sessionFeedbackList: [],
+      pendingAttachments: [],
+      sessionFiles: [],
+      messageQueue: { paused: false, pauseReason: null, items: [] },
+      editingQueuedMessage: null,
+      error: null,
+      setError: noop,
+    },
+    env: {
+      hasLiveCredentials,
+      config: {},
+      agents: [],
+      effectiveSelectedAgentId: null,
+      selectedAgent: null,
+      cssVars: {},
+      clientRef: { current: client },
+      endUserStatus: null,
+      limitError: null,
+      refreshEndUserStatus: asyncNull,
+    },
+    artifacts: {
+      activeArtifactId: null,
+      artifactRefreshSignal: 0,
+      artifactOpenSignal: 0,
+      openArtifact: noop,
+      closeArtifact: noop,
+    },
+    databases: {
+      activeDatabaseId: null,
+      activeTableId: null,
+      databaseRefreshSignal: 0,
+      databaseOpenSignal: 0,
+      openDatabase: noop,
+      closeDatabase: noop,
+    },
+    previewSim: { simulateStream: noop },
+    stream: {
+      steer: asyncNoop,
+      cancel: asyncNoop,
+      compactSession: asyncNoop,
+      pauseSession: asyncNoop,
+      updateMcpPlaceholders: asyncNoop,
+      updateCliPlaceholders: asyncNoop,
+      updateSessionContext: asyncNoop,
+      refreshMcpConnectLink: asyncNull,
+    },
+    sess: {
+      switchingAgent: false,
+      sessions: [],
+      hasHostList: false,
+      sessionsLoading: false,
+      sessionsHasMore: false,
+      effectiveSessionsLoadingMore: false,
+      loadMoreSessions: asyncNoop,
+      archivedSessions: [],
+      archivedSessionsExpanded: false,
+      archivedSessionsLoading: false,
+      archivedSessionsLoadingMore: false,
+      archivedSessionsHasMore: false,
+      showArchivedSessions: asyncNoop,
+      hideArchivedSessions: noop,
+      loadMoreArchivedSessions: asyncNoop,
+      sessionSearch: "",
+      setSessionSearch: noop,
+      sessionArchiveFilter: "active",
+      setSessionArchiveFilter: noop,
+      archivingSessionId: null,
+      refreshSessions: asyncNoop,
+      refreshActiveSession: asyncNoop,
+      selectSession: asyncNoop,
+      selectAgent: asyncNoop,
+      createNewSession: asyncNull,
+      beginDraft: noop,
+      sendFirstMessage: asyncNoop,
+      archiveSession: asyncNull,
+      unarchiveSession: asyncNull,
+    },
+    queueApi: {
+      queueBusy: false,
+      midRunDefaultOverride: null,
+      setMidRunDefaultOverride: noop,
+      enqueueMessage: asyncNoop,
+      startEditingQueuedMessage: asyncNoop,
+      saveEditingQueuedMessage: asyncNoop,
+      cancelEditingQueuedMessage: asyncNoop,
+      updateQueuedMessage: asyncNoop,
+      deleteQueuedMessage: asyncNoop,
+      clearMessageQueue: asyncNoop,
+      reorderMessageQueue: asyncNoop,
+      pauseMessageQueue: asyncNoop,
+      resumeMessageQueue: asyncNoop,
+      sendQueuedMessageNow: asyncNoop,
+    },
+    approvals: {
+      sessionFeedback: null,
+      messageFeedbackByStepId: {},
+      submittingFeedbackKey: null,
+      toolApprovalPreferences: [],
+      toolApprovalPreferencesLoading: false,
+      revokingPreferenceId: null,
+      resolveToolApproval: asyncNoop,
+      resolveUserQuestion: asyncNoop,
+      submitFeedback: asyncNull,
+      deleteFeedback: asyncNoop,
+      refreshToolApprovalPreferences: asyncNoop,
+      revokeToolApprovalPreference: asyncNoop,
+    },
+    memFiles: {
+      uploadingFile: false,
+      uploadAttachment: asyncNoop,
+      removeAttachment: asyncNoop,
+      refreshSessionFiles: asyncNoop,
+      deleteSessionFile: asyncNoop,
+      getMemoryOverview: async () => ({}),
+      listMemoryFiles: async () => ({}),
+      readMemoryFile: async () => ({}),
+      writeMemoryFile: async () => ({}),
+      deleteMemoryFile: async () => ({}),
+      gallery: {
+        downloadSessionFile: asyncNoop,
+        filePreviewUrls: {},
+        filePreviewErrors: {},
+        requestFilePreviewUrl: asyncNull,
+        galleryState: null,
+        openImageGallery: noop,
+        closeImageGallery: noop,
+        setGalleryIndex: noop,
+      },
+    },
+    persistent: {
+      effectivePersistentPayload: {
+        started: [],
+        available: [],
+        allowedEnvironments: [],
+        canSwitchEnvironment: false,
+        computer: { status: "stopped" },
+      },
+      persistentLoading: false,
+      openingPersistentAgentId: null,
+      computerActionBusy: false,
+      activePersistentThread: null,
+      computerViewerOpen: false,
+      setComputerViewerOpen: noop,
+      refreshPersistentAgents: asyncNoop,
+      openPersistentAgent: asyncNull,
+      switchPersistentEnvironment: asyncNoop,
+      hidePersistentAgent: asyncNoop,
+      resetPersistentAgent: asyncNull,
+      wakeComputer: asyncNoop,
+      pauseComputer: asyncNoop,
+      resetComputer: asyncNoop,
+      createDisplayTicket: asyncNull,
+    },
+    activeSession: null,
+    resolvedAgent: { name: "Assistant" },
+    resolvedUser: { name: "User" },
+    isAnonymousUser: false,
+    agentNamesById: {},
+    sendMessageWithOverride: asyncNoop,
+    sendArtifactCommentsToAgent: asyncNoop,
+  };
+}
+
+test("buildProviderContextValue exposes client only in live mode with live credentials", async () => {
+  const { buildProviderContextValue } = await loadBundledTs(
+    ["ui-studio", "src", "context", "hooks", "build-provider-value.ts"],
+    []
+  );
+  const fakeClient = { id: "live-client" };
+
+  // Preview mode must expose client: null even if credentials/clientRef exist
+  const previewWithCreds = buildProviderContextValue(
+    makeProviderValueParts({ mode: "preview", hasLiveCredentials: true, client: fakeClient })
+  );
+  assert.equal(previewWithCreds.client, null);
+
+  const previewWithoutCreds = buildProviderContextValue(
+    makeProviderValueParts({ mode: "preview", hasLiveCredentials: false, client: fakeClient })
+  );
+  assert.equal(previewWithoutCreds.client, null);
+
+  // Live mode without credentials must expose client: null
+  const liveWithoutCreds = buildProviderContextValue(
+    makeProviderValueParts({ mode: "live", hasLiveCredentials: false, client: fakeClient })
+  );
+  assert.equal(liveWithoutCreds.client, null);
+
+  // Live mode with credentials must expose the active client instance
+  const liveWithCreds = buildProviderContextValue(
+    makeProviderValueParts({ mode: "live", hasLiveCredentials: true, client: fakeClient })
+  );
+  assert.equal(liveWithCreds.client, fakeClient);
+});
+
+test("OrrenSessionHeader handles createArtifactPage rejection cleanly and respects isAuthInvalidated", async () => {
+  const rt = createReconcilingReactRuntime();
+  globalThis.__sessionHdrHooks = rt.hooks;
+  const ctxState = { current: null };
+  globalThis.__sessionHdrCtx = ctxState;
+
+  const { OrrenSessionHeader } = await loadBundledTs(
+    ["ui-studio", "src", "components", "primitives", "orren-session-header.tsx"],
+    [
+      makeReconcilerStubPlugin("__sessionHdrHooks", {
+        "^clsx$": "export const clsx = (...a) => a.filter(Boolean).join(' '); export default clsx;",
+        "^tailwind-merge$": "export const twMerge = (s) => s;",
+        "^lucide-react$": `
+          const Icon = () => null;
+          export const Archive = Icon;
+          export const ArchiveRestore = Icon;
+          export const EllipsisVertical = Icon;
+          export const FileText = Icon;
+          export const FolderOpen = Icon;
+          export const Image = Icon;
+          export const Loader2 = Icon;
+          export const Menu = Icon;
+          export const Paperclip = Icon;
+          export const Plus = Icon;
+          export const Sparkles = Icon;
+          export const Users = Icon;
+        `,
+        "orren-provider$": "export const useOrren = () => globalThis.__sessionHdrCtx.current;",
+        "orren-token-badge$": "export const OrrenTokenBadge = () => null;",
+        "orren-session-files$": "export const OrrenSessionFiles = () => null;",
+        "orren-tool-permissions-popover$": "export const OrrenToolPermissionsPopover = () => null;",
+        "orren-session-feedback-popover$": "export const OrrenSessionFeedbackPopover = () => null;",
+        "orren-memory-drawer$": "export const OrrenMemoryButton = () => null;",
+      }),
+    ],
+    { jsx: "automatic" }
+  );
+
+  function findAllFibers(fiber, predicate, out = []) {
+    if (!fiber) return out;
+    if (predicate(fiber)) out.push(fiber);
+    for (const child of fiber.children) findAllFibers(child, predicate, out);
+    return out;
+  }
+
+  function hasTextChild(children, needle) {
+    if (typeof children === "string") return children.includes(needle);
+    if (Array.isArray(children)) return children.some((c) => hasTextChild(c, needle));
+    if (children && typeof children === "object" && children.props) {
+      return hasTextChild(children.props.children, needle);
+    }
+    return false;
+  }
+
+  try {
+    const openedArtifactIds = [];
+    let authInvalidated = false;
+    let createCalls = 0;
+    let createBehavior = async () => ({ artifact: { _id: "art_new_1" } });
+
+    const mockClient = {
+      isAuthInvalidated: () => authInvalidated,
+      listArtifactsWorkspace: async () => ({ artifacts: [], sharedWithMe: [] }),
+      createArtifactPage: async (payload) => {
+        createCalls += 1;
+        return createBehavior(payload);
+      },
+    };
+
+    const makeCtx = (clientOverride) => ({
+      authIdentityKey: "user_a",
+      config: {
+        layout: { showHeader: true },
+        behavior: {
+          allowArtifacts: true,
+          allowFileUploads: false,
+          allowSessionArchive: false,
+          tokenUsageDisplay: "none",
+        },
+      },
+      readOnly: false,
+      persistentMode: false,
+      resolvedAgent: { name: "Assistant" },
+      activeSession: null,
+      sessionFiles: [],
+      isRunning: false,
+      pendingApprovals: [],
+      pendingQuestions: [],
+      archivingSessionId: null,
+      createNewSession: async () => null,
+      archiveSession: async () => null,
+      unarchiveSession: async () => null,
+      isAnonymousUser: false,
+      client: clientOverride,
+      activeArtifactId: null,
+      openArtifact: (id) => openedArtifactIds.push(id),
+      closeArtifact: () => {},
+    });
+
+    // 1. When client is null (e.g. preview mode), Artifacts button is not rendered
+    ctxState.current = makeCtx(null);
+    let root = rt.render(rt.hooks.jsx(OrrenSessionHeader, {}));
+    const artifactsBtnWhenNull = findAllFibers(
+      root,
+      (f) => f.type === "button" && f.lastElement?.props?.title === "Open Artifacts side panel"
+    );
+    assert.equal(artifactsBtnWhenNull.length, 0);
+
+    // 2. Render with live client and open the Artifacts popover
+    ctxState.current = makeCtx(mockClient);
+    root = rt.render(rt.hooks.jsx(OrrenSessionHeader, {}));
+    const artifactsBtn = findAllFibers(
+      root,
+      (f) => f.type === "button" && f.lastElement?.props?.title === "Open Artifacts side panel"
+    )[0];
+    assert.ok(artifactsBtn, "Expected Artifacts trigger button when client is present");
+    artifactsBtn.lastElement.props.onClick();
+    root = rt.render(rt.hooks.jsx(OrrenSessionHeader, {}));
+
+    const getNewPageBtn = () =>
+      findAllFibers(
+        root,
+        (f) => f.type === "button" && hasTextChild(f.lastElement?.props?.children, "New Page")
+      )[0];
+
+    // 3. When isAuthInvalidated() is true before click, createArtifactPage is skipped
+    authInvalidated = true;
+    const newPageBtn1 = getNewPageBtn();
+    assert.ok(newPageBtn1, "Expected New Page button inside open popover");
+    await newPageBtn1.lastElement.props.onClick();
+    assert.equal(createCalls, 0);
+    assert.deepEqual(openedArtifactIds, []);
+
+    // 4. When createArtifactPage rejects, handler catches error and does not throw unhandled rejection
+    authInvalidated = false;
+    createBehavior = async () => {
+      throw new Error("Network failure");
+    };
+    await assert.doesNotReject(() => newPageBtn1.lastElement.props.onClick());
+    assert.equal(createCalls, 1);
+    assert.deepEqual(openedArtifactIds, []);
+
+    // 5. When auth is invalidated while createArtifactPage is in-flight, openArtifact is skipped
+    createBehavior = async () => {
+      authInvalidated = true;
+      return { artifact: { _id: "art_stale" } };
+    };
+    await newPageBtn1.lastElement.props.onClick();
+    assert.equal(createCalls, 2);
+    assert.deepEqual(openedArtifactIds, []);
+
+    // 6. Normal live flow succeeds and opens created artifact
+    authInvalidated = false;
+    createBehavior = async () => ({ artifact: { _id: "art_ok_1" } });
+    await newPageBtn1.lastElement.props.onClick();
+    assert.equal(createCalls, 3);
+    assert.deepEqual(openedArtifactIds, ["art_ok_1"]);
+  } finally {
+    rt.unmount();
+    delete globalThis.__sessionHdrHooks;
+    delete globalThis.__sessionHdrCtx;
+  }
+});
