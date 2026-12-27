@@ -1,8 +1,26 @@
 import React, { useMemo, useState } from "react";
-import { Pressable, ScrollView, Text, View, type StyleProp, type TextStyle } from "react-native";
+import {
+  Linking,
+  Pressable,
+  ScrollView,
+  Text,
+  View,
+  type StyleProp,
+  type TextStyle,
+} from "react-native";
 import { isSafeExternalUrl } from "@westinlet/orren-core";
-import { useOrren } from "../../context/orren-provider";
-import type { ResolvedOrrenTheme } from "../../theme";
+import { useOptionalOrren } from "../../context/orren-context";
+import {
+  DEFAULT_ORREN_CONFIG,
+  resolveNativeTheme,
+  type ResolvedOrrenTheme,
+} from "../../theme";
+
+async function defaultOpenUrl(url: string): Promise<void> {
+  const trimmed = url.trim();
+  if (!isSafeExternalUrl(trimmed)) return;
+  await Linking.openURL(trimmed);
+}
 
 interface OrrenMarkdownProps {
   content: string;
@@ -385,11 +403,19 @@ function MarkdownBlock({
 }
 
 export function OrrenMarkdown({ content, textColor, style }: OrrenMarkdownProps) {
-  const { theme, adapters } = useOrren();
+  const orrenCtx = useOptionalOrren();
+  const theme = useMemo(
+    () =>
+      orrenCtx?.theme ??
+      resolveNativeTheme(DEFAULT_ORREN_CONFIG.theme, "light"),
+    [orrenCtx?.theme]
+  );
+  const adapters = orrenCtx?.adapters;
+  const openUrl = adapters?.openUrl ?? defaultOpenUrl;
   const [copiedIndex, setCopiedIndex] = useState<number | null>(null);
   const blocks = useMemo(() => parseBlocks(content || ""), [content]);
   const color = textColor || theme.colors.text;
-  const canCopy = Boolean(adapters.copyToClipboard);
+  const canCopy = Boolean(adapters?.copyToClipboard);
 
   return (
     <View style={{ gap: 8 }}>
@@ -404,11 +430,11 @@ export function OrrenMarkdown({ content, textColor, style }: OrrenMarkdownProps)
           canCopy={canCopy}
           copied={copiedIndex === idx}
           onCopyCode={() => {
-            void adapters.copyToClipboard?.(block.text);
+            void adapters?.copyToClipboard?.(block.text);
             setCopiedIndex(idx);
             setTimeout(() => setCopiedIndex(null), 1500);
           }}
-          openUrl={adapters.openUrl}
+          openUrl={openUrl}
         />
       ))}
     </View>

@@ -46,7 +46,17 @@ function buildDisplayedAgentMemories(
   return list;
 }
 
-async function loadInitialMemoryDrawerContent(params: {
+function isAbortError(err: unknown): boolean {
+  return (
+    (err instanceof Error && err.name === "AbortError") ||
+    (typeof err === "object" &&
+      err !== null &&
+      "name" in err &&
+      (err as { name?: unknown }).name === "AbortError")
+  );
+}
+
+export async function loadInitialMemoryDrawerContent(params: {
   isStale: () => boolean;
   currentAgentId: string | undefined;
   loadOverview: () => Promise<OrrenMemoryOverview | null>;
@@ -65,6 +75,8 @@ async function loadInitialMemoryDrawerContent(params: {
   setSelectedPath: (path: string | null) => void;
   setActiveFile: (file: OrrenMemoryFileContent | null) => void;
   setDraft: (content: string) => void;
+  setError: (err: string | null) => void;
+  setLoading: (loading: boolean) => void;
 }) {
   const ov = await params.loadOverview();
   if (params.isStale() || !ov) return;
@@ -75,25 +87,38 @@ async function loadInitialMemoryDrawerContent(params: {
   const initialAgentId = hasCurrentAgent ? params.currentAgentId : undefined;
   params.setScope(initialScope);
   params.setAgentId(initialAgentId);
-  const list = await params.listMemoryFiles(initialScope, initialAgentId);
-  if (params.isStale()) return;
-  params.setFileList(list);
-  if (list.files.length > 0) {
-    const first = list.files[0].path;
-    params.setSelectedPath(first);
-    const contentRes = await params.readMemoryFile(
-      initialScope,
-      first,
-      initialAgentId
-    );
-    if (!params.isStale()) {
-      params.setActiveFile(contentRes.file);
-      params.setDraft(contentRes.file.content);
+  params.setLoading(true);
+  params.setError(null);
+  try {
+    const list = await params.listMemoryFiles(initialScope, initialAgentId);
+    if (params.isStale()) return;
+    params.setFileList(list);
+    if (list.files.length > 0) {
+      const first = list.files[0].path;
+      params.setSelectedPath(first);
+      const contentRes = await params.readMemoryFile(
+        initialScope,
+        first,
+        initialAgentId
+      );
+      if (!params.isStale()) {
+        params.setActiveFile(contentRes.file);
+        params.setDraft(contentRes.file.content);
+      }
+    } else {
+      params.setSelectedPath(null);
+      params.setActiveFile(null);
+      params.setDraft("");
     }
-  } else {
-    params.setSelectedPath(null);
-    params.setActiveFile(null);
-    params.setDraft("");
+  } catch (err) {
+    if (params.isStale() || isAbortError(err)) return;
+    params.setError(
+      err instanceof Error ? err.message : "Failed to load memory."
+    );
+  } finally {
+    if (!params.isStale()) {
+      params.setLoading(false);
+    }
   }
 }
 
@@ -153,7 +178,7 @@ function useMemoryDrawerData(open: boolean) {
       setOverview(ov);
       return ov;
     } catch (err) {
-      if (!isCurrent()) return null;
+      if (!isCurrent() || isAbortError(err)) return null;
       setError(err instanceof Error ? err.message : "Failed to load memory.");
       return null;
     } finally {
@@ -200,7 +225,8 @@ function useMemoryDrawerData(open: boolean) {
       } catch (err) {
         if (
           loadEpochRef.current !== epoch ||
-          authIdentityKeyRef.current !== capturedAuthKey
+          authIdentityKeyRef.current !== capturedAuthKey ||
+          isAbortError(err)
         ) {
           return;
         }
@@ -235,6 +261,8 @@ function useMemoryDrawerData(open: boolean) {
       setSelectedPath,
       setActiveFile,
       setDraft,
+      setError,
+      setLoading,
     });
     return () => {
       cancelled = true;

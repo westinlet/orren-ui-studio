@@ -92,123 +92,78 @@ function ArtifactCommentsSection({
   );
 }
 
-function useArtifactViewerState(
-  artifactId: string,
-  client: OrrenNativeClient,
-  authIdentityKey: string
-) {
-  const [artifact, setArtifact] = useState<OrrenArtifactDetail | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [editing, setEditing] = useState(false);
-  const [draft, setDraft] = useState("");
-  const [saving, setSaving] = useState(false);
-  const [submitting, setSubmitting] = useState(false);
-  const [commentText, setCommentText] = useState("");
-  const [errorMsg, setErrorMsg] = useState<string | null>(null);
-  const loadEpochRef = useRef(0);
-  const mutationSeqRef = useRef(0);
-  const editingRef = useRef(editing);
-  editingRef.current = editing;
-  const loadedArtifactIdRef = useRef<string | null>(null);
-  const prevIdentityRef = useRef(authIdentityKey);
-  const prevArtifactIdRef = useRef(artifactId);
-  const authIdentityKeyRef = useRef(authIdentityKey);
-  authIdentityKeyRef.current = authIdentityKey;
-
-  useEffect(() => {
-    if (prevIdentityRef.current === authIdentityKey) return;
-    prevIdentityRef.current = authIdentityKey;
-    loadEpochRef.current += 1;
-    mutationSeqRef.current += 1;
-    loadedArtifactIdRef.current = null;
-    setArtifact(null);
-    setEditing(false);
-    setSaving(false);
-    setSubmitting(false);
-    setDraft("");
-    setCommentText("");
-    setErrorMsg(null);
-    setLoading(true);
-  }, [authIdentityKey]);
-
-  useEffect(() => {
-    if (prevArtifactIdRef.current === artifactId) return;
-    prevArtifactIdRef.current = artifactId;
-    mutationSeqRef.current += 1;
-    loadedArtifactIdRef.current = null;
-    setSaving(false);
-    setSubmitting(false);
-    setCommentText("");
-    setErrorMsg(null);
-  }, [artifactId]);
-
-  const load = useCallback(
-    async (options?: { forceResetDraft?: boolean }) => {
-      const epoch = ++loadEpochRef.current;
-      const expectedIdentity = authIdentityKeyRef.current;
-      const switchingArtifact = loadedArtifactIdRef.current !== artifactId;
-      if (switchingArtifact) {
-        setArtifact(null);
-        setEditing(false);
-        setDraft("");
-      }
-      setLoading(true);
-      setErrorMsg(null);
-      try {
-        const res = await client.getArtifact(artifactId);
-        if (
-          loadEpochRef.current !== epoch ||
-          expectedIdentity !== authIdentityKeyRef.current
-        ) {
-          return;
-        }
-        loadedArtifactIdRef.current = artifactId;
-        setArtifact(res.artifact);
-        if (switchingArtifact || options?.forceResetDraft || !editingRef.current) {
-          setDraft(res.artifact.markdown ?? "");
-        }
-      } catch (err) {
-        if (
-          loadEpochRef.current !== epoch ||
-          expectedIdentity !== authIdentityKeyRef.current
-        ) {
-          return;
-        }
-        setErrorMsg(
-          err instanceof Error ? err.message : "Failed to load artifact."
-        );
-      } finally {
-        if (
-          loadEpochRef.current === epoch &&
-          expectedIdentity === authIdentityKeyRef.current
-        ) {
-          setLoading(false);
-        }
-      }
-    },
-    [artifactId, client]
+function isClientAuthInvalidated(client: OrrenNativeClient): boolean {
+  return (
+    typeof client.isAuthInvalidated === "function" &&
+    client.isAuthInvalidated()
   );
+}
 
-  useEffect(() => {
-    void load({ forceResetDraft: true });
-    return () => {
-      loadEpochRef.current += 1;
-      mutationSeqRef.current += 1;
-    };
-  }, [authIdentityKey, load]);
+function isAbortError(err: unknown): boolean {
+  return (
+    (err instanceof Error && err.name === "AbortError") ||
+    (typeof err === "object" &&
+      err !== null &&
+      "name" in err &&
+      (err as { name?: unknown }).name === "AbortError")
+  );
+}
 
-  const canEdit =
-    artifact?.effectiveRole === "owner" || artifact?.effectiveRole === "editor";
+function useArtifactViewerMutations(params: {
+  artifact: OrrenArtifactDetail | null;
+  canEdit: boolean;
+  draft: string;
+  commentText: string;
+  client: OrrenNativeClient;
+  designPreviewRef: React.MutableRefObject<boolean>;
+  mutationSeqRef: React.MutableRefObject<number>;
+  loadedArtifactIdRef: React.MutableRefObject<string | null>;
+  authIdentityKeyRef: React.MutableRefObject<string>;
+  setSaving: React.Dispatch<React.SetStateAction<boolean>>;
+  setSubmitting: React.Dispatch<React.SetStateAction<boolean>>;
+  setEditing: React.Dispatch<React.SetStateAction<boolean>>;
+  setCommentText: React.Dispatch<React.SetStateAction<string>>;
+  setErrorMsg: React.Dispatch<React.SetStateAction<string | null>>;
+  load: (options?: { forceResetDraft?: boolean }) => Promise<void>;
+}) {
+  const {
+    artifact,
+    canEdit,
+    draft,
+    commentText,
+    client,
+    designPreviewRef,
+    mutationSeqRef,
+    loadedArtifactIdRef,
+    authIdentityKeyRef,
+    setSaving,
+    setSubmitting,
+    setEditing,
+    setCommentText,
+    setErrorMsg,
+    load,
+  } = params;
 
   const handleSave = async () => {
-    if (!artifact || !canEdit) return;
+    if (
+      !artifact ||
+      !canEdit ||
+      designPreviewRef.current ||
+      isClientAuthInvalidated(client)
+    ) {
+      return;
+    }
     const seq = ++mutationSeqRef.current;
     const capturedArtifactId = artifact._id;
     const expectedIdentity = authIdentityKeyRef.current;
-    const isCurrent = () =>
+    const isMatchingAttempt = () =>
       mutationSeqRef.current === seq &&
       loadedArtifactIdRef.current === capturedArtifactId &&
       authIdentityKeyRef.current === expectedIdentity;
+    const isCurrent = () =>
+      isMatchingAttempt() &&
+      !designPreviewRef.current &&
+      !isClientAuthInvalidated(client);
     setSaving(true);
     setSubmitting(false);
     setErrorMsg(null);
@@ -227,26 +182,37 @@ function useArtifactViewerState(
       setEditing(false);
       await load({ forceResetDraft: true });
     } catch (err) {
-      if (!isCurrent()) return;
+      if (!isCurrent() || isAbortError(err)) return;
       setErrorMsg(
         err instanceof Error ? err.message : "Failed to save artifact changes."
       );
     } finally {
-      if (isCurrent()) {
+      if (isMatchingAttempt()) {
         setSaving(false);
       }
     }
   };
 
   const handleComment = async () => {
-    if (!artifact || !commentText.trim()) return;
+    if (
+      !artifact ||
+      !commentText.trim() ||
+      designPreviewRef.current ||
+      isClientAuthInvalidated(client)
+    ) {
+      return;
+    }
     const seq = ++mutationSeqRef.current;
     const capturedArtifactId = artifact._id;
     const expectedIdentity = authIdentityKeyRef.current;
-    const isCurrent = () =>
+    const isMatchingAttempt = () =>
       mutationSeqRef.current === seq &&
       loadedArtifactIdRef.current === capturedArtifactId &&
       authIdentityKeyRef.current === expectedIdentity;
+    const isCurrent = () =>
+      isMatchingAttempt() &&
+      !designPreviewRef.current &&
+      !isClientAuthInvalidated(client);
     setSubmitting(true);
     setSaving(false);
     setErrorMsg(null);
@@ -258,16 +224,159 @@ function useArtifactViewerState(
       setCommentText("");
       await load();
     } catch (err) {
-      if (!isCurrent()) return;
+      if (!isCurrent() || isAbortError(err)) return;
       setErrorMsg(
         err instanceof Error ? err.message : "Failed to post comment."
       );
     } finally {
-      if (isCurrent()) {
+      if (isMatchingAttempt()) {
         setSubmitting(false);
       }
     }
   };
+
+  return { handleSave, handleComment };
+}
+
+function useArtifactViewerState(
+  artifactId: string,
+  client: OrrenNativeClient,
+  authIdentityKey: string,
+  designPreview: boolean
+) {
+  const [artifact, setArtifact] = useState<OrrenArtifactDetail | null>(null);
+  const [loading, setLoading] = useState(
+    () => !designPreview && !isClientAuthInvalidated(client)
+  );
+  const [editing, setEditing] = useState(false);
+  const [draft, setDraft] = useState("");
+  const [saving, setSaving] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
+  const [commentText, setCommentText] = useState("");
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const loadEpochRef = useRef(0);
+  const mutationSeqRef = useRef(0);
+  const editingRef = useRef(editing);
+  editingRef.current = editing;
+  const loadedArtifactIdRef = useRef<string | null>(null);
+  const prevIdentityRef = useRef(authIdentityKey);
+  const prevArtifactIdRef = useRef(artifactId);
+  const authIdentityKeyRef = useRef(authIdentityKey);
+  authIdentityKeyRef.current = authIdentityKey;
+  const designPreviewRef = useRef(designPreview);
+  designPreviewRef.current = designPreview;
+
+  useEffect(() => {
+    if (prevIdentityRef.current === authIdentityKey) return;
+    prevIdentityRef.current = authIdentityKey;
+    loadEpochRef.current += 1;
+    mutationSeqRef.current += 1;
+    loadedArtifactIdRef.current = null;
+    setArtifact(null);
+    setEditing(false);
+    setSaving(false);
+    setSubmitting(false);
+    setDraft("");
+    setCommentText("");
+    setErrorMsg(null);
+    setLoading(!designPreviewRef.current && !isClientAuthInvalidated(client));
+  }, [authIdentityKey, client]);
+
+  useEffect(() => {
+    if (prevArtifactIdRef.current === artifactId) return;
+    prevArtifactIdRef.current = artifactId;
+    mutationSeqRef.current += 1;
+    loadedArtifactIdRef.current = null;
+    setSaving(false);
+    setSubmitting(false);
+    setCommentText("");
+    setErrorMsg(null);
+  }, [artifactId]);
+
+  const load = useCallback(
+    async (options?: { forceResetDraft?: boolean }) => {
+      if (designPreview || isClientAuthInvalidated(client)) {
+        setLoading(false);
+        return;
+      }
+      const epoch = ++loadEpochRef.current;
+      const expectedIdentity = authIdentityKeyRef.current;
+      const switchingArtifact = loadedArtifactIdRef.current !== artifactId;
+      if (switchingArtifact) {
+        setArtifact(null);
+        setEditing(false);
+        setDraft("");
+      }
+      setLoading(true);
+      setErrorMsg(null);
+      try {
+        const res = await client.getArtifact(artifactId);
+        if (
+          loadEpochRef.current !== epoch ||
+          expectedIdentity !== authIdentityKeyRef.current ||
+          designPreviewRef.current ||
+          isClientAuthInvalidated(client)
+        ) {
+          return;
+        }
+        loadedArtifactIdRef.current = artifactId;
+        setArtifact(res.artifact);
+        if (switchingArtifact || options?.forceResetDraft || !editingRef.current) {
+          setDraft(res.artifact.markdown ?? "");
+        }
+      } catch (err) {
+        if (
+          loadEpochRef.current !== epoch ||
+          expectedIdentity !== authIdentityKeyRef.current ||
+          designPreviewRef.current ||
+          isClientAuthInvalidated(client) ||
+          isAbortError(err)
+        ) {
+          return;
+        }
+        setErrorMsg(
+          err instanceof Error ? err.message : "Failed to load artifact."
+        );
+      } finally {
+        if (
+          loadEpochRef.current === epoch &&
+          expectedIdentity === authIdentityKeyRef.current
+        ) {
+          setLoading(false);
+        }
+      }
+    },
+    [artifactId, client, designPreview]
+  );
+
+  useEffect(() => {
+    void load({ forceResetDraft: true });
+    return () => {
+      loadEpochRef.current += 1;
+      mutationSeqRef.current += 1;
+    };
+  }, [authIdentityKey, load]);
+
+  const canEdit =
+    artifact?.effectiveRole === "owner" || artifact?.effectiveRole === "editor";
+
+  const { handleSave, handleComment } = useArtifactViewerMutations({
+    artifact,
+    canEdit,
+    draft,
+    commentText,
+    client,
+    designPreviewRef,
+    mutationSeqRef,
+    loadedArtifactIdRef,
+    authIdentityKeyRef,
+    setSaving,
+    setSubmitting,
+    setEditing,
+    setCommentText,
+    setErrorMsg,
+    load,
+  });
 
   return {
     artifact,
@@ -295,6 +404,7 @@ export function OrrenArtifactViewer({
 }: OrrenArtifactViewerProps) {
   const orrenCtx = useOptionalOrren();
   const authIdentityKey = propAuthIdentityKey ?? orrenCtx?.authIdentityKey ?? "";
+  const designPreview = Boolean(orrenCtx?.designPreview);
   const {
     artifact,
     loading,
@@ -310,7 +420,7 @@ export function OrrenArtifactViewer({
     canEdit,
     handleSave,
     handleComment,
-  } = useArtifactViewerState(artifactId, client, authIdentityKey);
+  } = useArtifactViewerState(artifactId, client, authIdentityKey, designPreview);
 
   if (loading && !artifact) {
     return (
@@ -402,8 +512,13 @@ export function OrrenArtifactCollection({
 }: OrrenArtifactCollectionProps) {
   const orrenCtx = useOptionalOrren();
   const authIdentityKey = propAuthIdentityKey ?? orrenCtx?.authIdentityKey ?? "";
+  const designPreview = Boolean(orrenCtx?.designPreview);
+  const designPreviewRef = useRef(designPreview);
+  designPreviewRef.current = designPreview;
   const [workspace, setWorkspace] = useState<OrrenArtifactWorkspace | null>(null);
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(
+    () => !designPreview && !isClientAuthInvalidated(client)
+  );
   const [selectedState, setSelectedState] = useState<{
     authIdentityKey: string;
     id: string | null;
@@ -440,10 +555,14 @@ export function OrrenArtifactCollection({
     setSelectedId(null);
     setTab("mine");
     setErrorMsg(null);
-    setLoading(true);
-  }, [authIdentityKey, setSelectedId]);
+    setLoading(!designPreviewRef.current && !isClientAuthInvalidated(client));
+  }, [authIdentityKey, client, setSelectedId]);
 
   const load = useCallback(async () => {
+    if (designPreview || isClientAuthInvalidated(client)) {
+      setLoading(false);
+      return;
+    }
     const seq = ++reqSeqRef.current;
     const expectedIdentity = authIdentityKeyRef.current;
     setLoading(true);
@@ -452,7 +571,9 @@ export function OrrenArtifactCollection({
       const ws = await client.listArtifactsWorkspace();
       if (
         reqSeqRef.current !== seq ||
-        expectedIdentity !== authIdentityKeyRef.current
+        expectedIdentity !== authIdentityKeyRef.current ||
+        designPreviewRef.current ||
+        isClientAuthInvalidated(client)
       ) {
         return;
       }
@@ -460,7 +581,10 @@ export function OrrenArtifactCollection({
     } catch (err) {
       if (
         reqSeqRef.current !== seq ||
-        expectedIdentity !== authIdentityKeyRef.current
+        expectedIdentity !== authIdentityKeyRef.current ||
+        designPreviewRef.current ||
+        isClientAuthInvalidated(client) ||
+        isAbortError(err)
       ) {
         return;
       }
@@ -475,7 +599,7 @@ export function OrrenArtifactCollection({
         setLoading(false);
       }
     }
-  }, [client]);
+  }, [client, designPreview]);
 
   useEffect(() => {
     void load();
@@ -493,7 +617,9 @@ export function OrrenArtifactCollection({
         authIdentityKey={authIdentityKey}
         onClose={() => {
           setSelectedId(null);
-          void load();
+          if (!designPreviewRef.current && !isClientAuthInvalidated(client)) {
+            void load();
+          }
         }}
       />
     );

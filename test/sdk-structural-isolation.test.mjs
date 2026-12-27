@@ -2919,3 +2919,75 @@ test("RN designPreview mode short-circuits useNativeQueue mutations both directl
     delete globalThis.__rnQueuePreviewClient;
   }
 });
+
+test("OrrenMemoryDrawer loadInitialMemoryDrawerContent catches API errors and suppresses AbortError and stale loads", async () => {
+  const rt = createReconcilingReactRuntime();
+  globalThis.__memInitHooks = rt.hooks;
+  const { loadInitialMemoryDrawerContent } = await loadBundledTs(
+    ["ui-studio", "src", "components", "primitives", "orren-memory-drawer.tsx"],
+    [makeReconcilerStubPlugin("__memInitHooks", {
+      "^react-dom$": "export const createPortal = (c) => c;", "^lucide-react$": "export const Brain = () => null; export const X = () => null;",
+      "orren-provider$": "export const useOrren = () => ({});", "^clsx$": "export const clsx = (...a) => a.filter(Boolean).join(' '); export default clsx;",
+      "orren-memory-drawer-parts$": "export const MemoryBody = () => null; export const MemoryScopeChips = () => null; export const MemoryToolbar = () => null;",
+      "^tailwind-merge$": "export const twMerge = (s) => s;",
+    })], { jsx: "automatic" }
+  );
+  try {
+    const noop = () => {}; const okRead = async () => ({ file: { path: "a.md", content: "" } }); const okList = async () => ({ files: [{ path: "a.md" }] });
+    const run = async (listMemoryFiles, readMemoryFile, staleRef = { current: false }) => {
+      const errors = []; const loading = [];
+      await assert.doesNotReject(() => loadInitialMemoryDrawerContent({
+        isStale: () => staleRef.current, currentAgentId: undefined,
+        loadOverview: async () => ({ userMemory: { usedBytes: 0, limitBytes: 100, fileCount: 1, maxFiles: 10, updatedAt: null }, agentMemories: [] }),
+        listMemoryFiles, readMemoryFile, setScope: noop, setAgentId: noop, setFileList: noop, setSelectedPath: noop, setActiveFile: noop, setDraft: noop,
+        setError: (e) => { if (e !== null) errors.push(e); }, setLoading: (v) => loading.push(v),
+      }));
+      return { errors, loading };
+    };
+    const rList = await run(async () => { throw new Error("List failed"); }, okRead);
+    assert.deepEqual(rList.errors, ["List failed"]); assert.equal(rList.loading.at(-1), false);
+    const rRead = await run(okList, async () => { throw new Error("Read failed"); });
+    assert.deepEqual(rRead.errors, ["Read failed"]); assert.equal(rRead.loading.at(-1), false);
+    const rA1 = await run(async () => { throw Object.assign(new Error("Aborted"), { name: "AbortError" }); }, okRead);
+    const rA2 = await run(okList, async () => { throw { name: "AbortError" }; });
+    assert.deepEqual(rA1.errors, []); assert.deepEqual(rA2.errors, []);
+    const staleRef = { current: false };
+    const rStale = await run(async () => { staleRef.current = true; throw new Error("Late"); }, okRead, staleRef);
+    assert.deepEqual(rStale.errors, []); assert.deepEqual(rStale.loading, [true]);
+  } finally { delete globalThis.__memInitHooks; }
+});
+
+test("RN OrrenArtifactViewer renders page markdown outside OrrenProvider and guards designPreview and auth invalidation", async () => {
+  const rt = createReconcilingReactRuntime(); globalThis.__rnArtHooks = rt.hooks;
+  const rnStub = `const h = globalThis.__rnArtHooks; export const View = ({ children }) => h.jsx("view", { children }); export const Text = ({ children, onPress }) => h.jsx("text", { children, onPress }); export const Pressable = ({ children, onPress }) => h.jsx("pressable", { children, onPress }); export const ScrollView = ({ children }) => h.jsx("scroll", { children }); export const TextInput = (p) => h.jsx("input", p); export const Image = () => null; export const ActivityIndicator = () => h.jsx("spinner", {}); export const StyleSheet = { create: (s) => s }; export const Linking = { openURL: async () => {} }; export const Platform = { select: (o) => o.default ?? o.ios }; export const useColorScheme = () => "light";`;
+  const ctxStub = `const h = globalThis.__rnArtHooks; export const OrrenContext = (globalThis.__rnArtCtx ??= h.createContext(null)); export const useOrren = () => { const c = h.useContext(OrrenContext); if (!c) throw new Error("useOrren must be used inside <OrrenProvider>."); return c; }; export const useOptionalOrren = () => h.useContext(OrrenContext);`;
+  const [{ OrrenArtifactViewer, OrrenArtifactCollection }, { OrrenProvider }] = await Promise.all([
+    loadBundledTs(["ui-studio-react-native", "src", "components", "primitives", "orren-artifacts.tsx"], [makeReconcilerStubPlugin("__rnArtHooks", { "^react-native$": rnStub, "orren-context$": ctxStub })], { jsx: "automatic" }),
+    loadBundledTs(["ui-studio-react-native", "src", "context", "orren-provider.tsx"], [makeReconcilerStubPlugin("__rnArtHooks", {
+      "^react-native$": rnStub, "orren-context$": ctxStub, "orren-limit-banner$": "export const OrrenLimitBanner = () => null;",
+      "use-native-config-and-limits$": "export const useNativeConfigAndLimits = () => ({ client: { isAuthInvalidated: () => false }, config: { layout: {}, identity: {}, behavior: {}, theme: {}, limitUi: {} }, theme: {}, adapters: {}, trustedOAuthOrigins: [], isLoadingConfig: false, endUserStatus: null, limitError: null, hardLockoutInfo: null, refreshEndUserStatus: async () => null, reportError: () => {} });",
+      "use-native-sessions$": "export const useNativeSessions = () => ({ sessions: [], persistentAgents: [], setSessions: () => {}, loadSessionDetail: async () => {}, refreshSessions: async () => {} });",
+      "use-native-stream$": "export const useNativeStream = () => ({ sendMessage: async () => {}, attachToRunStream: async () => {}, streamResumedTurn: async () => {}, resolveClientContext: async () => ({}) });",
+      "use-native-queue$": "export const useNativeQueue = () => ({});", "use-native-interactions$": "export const useNativeInteractions = () => ({});",
+    })], { jsx: "automatic" }),
+  ]);
+  const textOf = (f, out = []) => { if (!f) return out; const c = f.lastElement?.props?.children; if (typeof c === "string") out.push(c); for (const ch of f.children) textOf(ch, out); return out; };
+  try {
+    const net = []; let invalidated = false; let failAbort = false;
+    const client = {
+      isAuthInvalidated: () => invalidated,
+      listArtifactsWorkspace: async () => { net.push("list"); if (failAbort) throw Object.assign(new Error("Aborted"), { name: "AbortError" }); return { artifacts: [], sharedWithMe: [] }; },
+      getArtifact: async (id) => { net.push(`get:${id}`); if (failAbort) throw Object.assign(new Error("Aborted"), { name: "AbortError" }); return { artifact: { _id: id, type: "page", title: "Spec", path: "/spec.md", revision: 1, effectiveRole: "owner", markdown: "# Hello\n\nBody **bold**", comments: [] } }; },
+      editArtifactPage: async () => { net.push("edit"); return { ok: true }; }, createArtifactComment: async () => { net.push("comment"); return { comment: { _id: "c1" } }; },
+    };
+    rt.render(rt.hooks.jsx(OrrenArtifactViewer, { client, artifactId: "art_1" })); await new Promise((r) => setTimeout(r, 0));
+    const txt = textOf(rt.render(rt.hooks.jsx(OrrenArtifactViewer, { client, artifactId: "art_1" }))).join(" ");
+    assert.ok(txt.includes("Hello") && txt.includes("bold"), `Expected standalone markdown render, got: ${txt}`); rt.unmount(); net.length = 0;
+    rt.render(rt.hooks.jsx(OrrenProvider, { gatewayUrl: "https://gw.example", authToken: makeJwt({ sub: "p", orgId: "o", exp: 1900009999 }), designPreview: true, children: [rt.hooks.jsx(OrrenArtifactCollection, { client }, "c"), rt.hooks.jsx(OrrenArtifactViewer, { client, artifactId: "art_2" }, "v")] }));
+    await new Promise((r) => setTimeout(r, 0)); assert.deepEqual(net, [], "designPreview=true must issue zero live requests"); rt.unmount();
+    invalidated = true; rt.render(rt.hooks.jsx(rt.Fragment, { children: [rt.hooks.jsx(OrrenArtifactCollection, { client }, "c"), rt.hooks.jsx(OrrenArtifactViewer, { client, artifactId: "art_3" }, "v")] }));
+    await new Promise((r) => setTimeout(r, 0)); assert.deepEqual(net, [], "Invalidated client must issue zero live requests"); rt.unmount();
+    invalidated = false; failAbort = true; rt.render(rt.hooks.jsx(OrrenArtifactCollection, { client })); await new Promise((r) => setTimeout(r, 0));
+    assert.ok(!textOf(rt.render(rt.hooks.jsx(OrrenArtifactCollection, { client }))).join(" ").includes("Aborted"));
+  } finally { rt.unmount(); delete globalThis.__rnArtHooks; delete globalThis.__rnArtCtx; }
+});
