@@ -1910,3 +1910,389 @@ test("useSessionsLifecycle resets cursors on search/filter changes and blocks lo
     delete globalThis.__isoCursorHooks;
   }
 });
+
+test("RN useNativeSessions resets isStreaming immediately on selectSession and startNewSession", async () => {
+  const rt = createHookRuntime();
+  globalThis.__isoRnStreamHooks = rt.hooks;
+  const { useNativeSessions } = await loadBundledTs(
+    ["ui-studio-react-native", "src", "context", "hooks", "use-native-sessions.ts"],
+    [makeStubPlugin("__isoRnStreamHooks")]
+  );
+
+  try {
+    let isStreaming = true;
+    let activeSessionId = "s_initial";
+    const sessionEpochRef = { current: 1 };
+    const streamAbortRef = { current: null };
+    const abortedControllers = [];
+    const client = {
+      isAuthInvalidated: () => false,
+      getApiBaseUrl: () => "https://gw.example",
+      listAgents: async () => [],
+      listSessions: async () => [],
+      getSession: async (id) => ({
+        session: { _id: id, title: "Target" },
+        steps: [],
+        pendingApprovals: [],
+        pendingQuestions: [],
+      }),
+      createSession: async () => ({ _id: "s_created", title: "New" }),
+    };
+
+    const render = () => {
+      rt.resetCursors();
+      const api = useNativeSessions({
+        client,
+        authIdentityKey: "rn_user_a",
+        config: { layout: { centeredStart: false } },
+        designPreview: false,
+        isStreaming,
+        selectedAgentId: null,
+        activeSessionId,
+        streamAbortRef,
+        sessionEpochRef,
+        setAgents: () => {},
+        setSelectedAgentId: () => {},
+        setActiveSessionId: (next) => {
+          activeSessionId = typeof next === "function" ? next(activeSessionId) : next;
+        },
+        setSteps: () => {},
+        setIsStreaming: (next) => {
+          isStreaming = typeof next === "function" ? next(isStreaming) : next;
+        },
+        setError: () => {},
+        setPendingApprovals: () => {},
+        setPendingQuestions: () => {},
+        setQueue: () => {},
+        setEditingQueuedItem: () => {},
+        reportError: () => {},
+      });
+      rt.runEffects();
+      return api;
+    };
+
+    // 1. selectSession aborts active stream, clears streamAbortRef, and resets isStreaming immediately
+    const c1 = new AbortController();
+    c1.signal.addEventListener("abort", () => abortedControllers.push("c1"));
+    streamAbortRef.current = c1;
+    isStreaming = true;
+    let api = render();
+    await api.selectSession("s_next");
+    assert.equal(c1.signal.aborted, true);
+    assert.equal(streamAbortRef.current, null);
+    assert.equal(isStreaming, false);
+    assert.equal(activeSessionId, "s_next");
+
+    // 2. startNewSession aborts active stream, clears streamAbortRef, and resets isStreaming immediately
+    const c2 = new AbortController();
+    c2.signal.addEventListener("abort", () => abortedControllers.push("c2"));
+    streamAbortRef.current = c2;
+    isStreaming = true;
+    api = render();
+    await api.startNewSession();
+    assert.equal(c2.signal.aborted, true);
+    assert.equal(streamAbortRef.current, null);
+    assert.equal(isStreaming, false);
+    assert.equal(activeSessionId, "s_created");
+    assert.deepEqual(abortedControllers, ["c1", "c2"]);
+  } finally {
+    rt.unmount();
+    delete globalThis.__isoRnStreamHooks;
+  }
+});
+
+test("useSessionsLifecycle invalidates in-flight list requests immediately on search or filter change", async () => {
+  const rt = createHookRuntime();
+  globalThis.__isoSeqBumpHooks = rt.hooks;
+  const { useSessionsLifecycle } = await loadBundledTs(
+    ["ui-studio", "src", "context", "hooks", "use-sessions-lifecycle.ts"],
+    [makeStubPlugin("__isoSeqBumpHooks")]
+  );
+
+  try {
+    let sessions = [];
+    const sessionEpoch = { current: 1 };
+    const calls = [];
+    const client = {
+      isAuthInvalidated: () => false,
+      listSessions: (args) => {
+        const d = createDeferred();
+        calls.push({ args, d });
+        return d.promise;
+      },
+    };
+    const render = () => {
+      rt.resetCursors();
+      const api = useSessionsLifecycle({
+        mode: "live", readOnly: false, persistentMode: false, config: { layout: {} },
+        hasLiveCredentials: true, authIdentityKey: "user_a", liveSessionsHasMore: false,
+        liveSessionsLoadingMore: false, agents: [], effectiveSelectedAgentId: null,
+        activeSessionId: null, isRunning: false, previewStepsMap: {},
+        clientRef: { current: client }, sessionEpoch, sessionContextRef: { current: null },
+        previewQueueMapRef: { current: {} }, loadSessionStepsRef: { current: null },
+        refreshSessionsRef: { current: null },
+        setSelectedAgentId: () => {}, setActiveSessionId: () => {}, setActiveSessionDoc: () => {},
+        setActiveAgentVersion: () => {},
+        setSessions: (next) => { sessions = typeof next === "function" ? next(sessions) : next; },
+        setSteps: () => {}, setPreviewStepsMap: () => {}, setStepsLoading: () => {},
+        setPendingApprovals: () => {}, setPendingQuestions: () => {}, setSessionFeedbackList: () => {},
+        setPendingAttachments: () => {}, setSessionFiles: () => {}, setPreviewQueueMap: () => {},
+        setMessageQueue: () => {}, setError: () => {}, gatewaySessions: sessions,
+        resetStreamingState: () => {}, attachToRunStream: async () => {},
+        refreshSessionFilesFor: async () => {}, resolveOutgoingContexts: async () => ({}),
+        runPreviewSimulation: () => {},
+      });
+      rt.runEffects();
+      return api;
+    };
+
+    // Mount triggers initial listSessions (still pending) + open archived list (still pending)
+    let api = render();
+    const staleActiveInit = calls.shift();
+    const archProm = api.showArchivedSessions();
+    const staleArchivedInit = calls.shift();
+    api = render();
+    assert.equal(api.sessionsLoading, true);
+    assert.equal(api.archivedSessionsLoading, true);
+
+    // Changing sessionSearch bumps both active and archived list sequences and resets loading immediately
+    api.setSessionSearch("query");
+    render();
+    api = render();
+    assert.equal(api.sessionsLoading, false);
+    assert.equal(api.archivedSessionsLoading, false);
+
+    // Stale responses arriving during debounce must be dropped
+    staleActiveInit.d.resolve({ sessions: [{ _id: "stale_active" }], nextCursor: "stale_cur", isDone: false });
+    staleArchivedInit.d.resolve({ sessions: [{ _id: "stale_arch", archivedAt: 1 }], nextCursor: "stale_arch_cur", isDone: false });
+    await archProm;
+    await new Promise((r) => setTimeout(r, 0));
+    api = render();
+    assert.deepEqual(sessions, [], "Stale active list response must be ignored after search change");
+    assert.deepEqual(api.archivedSessions, [], "Stale archived list response must be ignored after search change");
+    assert.equal(api.sessionsHasMore, false);
+    assert.equal(api.archivedSessionsHasMore, false);
+
+    // Changing sessionArchiveFilter invalidates in-flight active refresh immediately
+    const refProm = api.refreshSessions();
+    const staleFilterReq = calls.shift();
+    api = render();
+    assert.equal(api.sessionsLoading, true);
+    api.setSessionArchiveFilter("archived");
+    render();
+    api = render();
+    assert.equal(api.sessionsLoading, false);
+    staleFilterReq.d.resolve({ sessions: [{ _id: "stale_filter" }], nextCursor: "c_f", isDone: false });
+    await refProm;
+    api = render();
+    assert.deepEqual(sessions, [], "Stale active list response must be ignored after filter change");
+  } finally {
+    rt.unmount();
+    delete globalThis.__isoSeqBumpHooks;
+  }
+});
+
+test("OrrenMemoryDrawer drops stale or closed loadOverview resolutions and errors", async () => {
+  const drawerRt = createHookRuntime();
+  globalThis.__isoOverviewHooks = drawerRt.hooks;
+  let memCtx = {};
+  globalThis.__isoOverviewCtx = () => memCtx;
+
+  const { OrrenMemoryDrawer } = await loadBundledTs(
+    ["ui-studio", "src", "components", "primitives", "orren-memory-drawer.tsx"],
+    [
+      makeStubPlugin("__isoOverviewHooks", {
+        "^react-dom$": "export const createPortal = (node) => node;",
+        "orren-provider$": "export const useOrren = () => globalThis.__isoOverviewCtx();",
+        "orren-memory-drawer-parts$":
+          "export const MemoryScopeChips = (props) => ({ type: 'MemoryScopeChips', props }); export const MemoryToolbar = (props) => ({ type: 'MemoryToolbar', props }); export const MemoryBody = (props) => ({ type: 'MemoryBody', props });",
+      }),
+    ],
+    { jsx: "automatic" }
+  );
+
+  const origWindow = globalThis.window;
+  globalThis.window = { addEventListener: () => {}, removeEventListener: () => {} };
+
+  try {
+    const overviewDefs = [];
+    const getMemoryOverview = () => {
+      const d = createDeferred();
+      overviewDefs.push(d);
+      return d.promise;
+    };
+    const listMemoryFiles = async () => ({
+      scope: "user",
+      files: [],
+      usedBytes: 0,
+      limitBytes: 100,
+      maxFiles: 10,
+    });
+    const readMemoryFile = async () => ({
+      file: { path: "MEMORY.md", content: "", byteSize: 0, lineCount: 0, updatedAt: 1 },
+    });
+    const writeMemoryFile = async () => ({ path: "MEMORY.md" });
+    const deleteMemoryFile = async () => ({ freedBytes: 0 });
+    const renderDrawer = (open, idKey = "user_a") => {
+      memCtx = {
+        authIdentityKey: idKey,
+        themeCssVars: {},
+        activeSession: null,
+        selectedAgentId: null,
+        resolvedAgent: { name: "Bot" },
+        getMemoryOverview,
+        listMemoryFiles,
+        readMemoryFile,
+        writeMemoryFile,
+        deleteMemoryFile,
+      };
+      drawerRt.resetCursors();
+      const tree = OrrenMemoryDrawer({ open, onClose: () => {} });
+      drawerRt.runEffects();
+      return tree;
+    };
+
+    // Open -> close -> reopen: stale first overview rejection/resolution must not clobber newer overview
+    renderDrawer(true);
+    const firstDef = overviewDefs.shift();
+    renderDrawer(false);
+    renderDrawer(true);
+    const secondDef = overviewDefs.shift();
+    let tree = renderDrawer(true);
+    assert.equal(findElements(tree, (n) => n.type?.name === "MemoryBody")[0].props.loading, true);
+
+    // Reject stale first overview while second is still pending
+    firstDef.reject(new Error("stale overview failure"));
+    await new Promise((r) => setTimeout(r, 5));
+    tree = renderDrawer(true);
+    assert.equal(findElements(tree, (n) => n.props?.className === "orren-memory-error").length, 0);
+    assert.equal(
+      findElements(tree, (n) => n.type?.name === "MemoryBody")[0].props.loading,
+      true,
+      "Stale overview finally must not clear loading while newer overview is pending"
+    );
+
+    // Resolve newer overview -> populates overview and clears loading
+    secondDef.resolve({
+      userMemory: { usedBytes: 12, limitBytes: 100, fileCount: 1, maxFiles: 10, updatedAt: 2 },
+      agentMemories: [],
+    });
+    await new Promise((r) => setTimeout(r, 5));
+    tree = renderDrawer(true);
+    assert.equal(findElements(tree, (n) => n.type?.name === "MemoryBody")[0].props.loading, false);
+    assert.equal(
+      findElements(tree, (n) => n.type?.name === "MemoryScopeChips")[0].props.overview.userMemory.usedBytes,
+      12
+    );
+  } finally {
+    drawerRt.unmount();
+    globalThis.window = origWindow;
+    delete globalThis.__isoOverviewHooks;
+    delete globalThis.__isoOverviewCtx;
+  }
+});
+
+test("RN OrrenArtifactViewer guards handleSave and handleComment across artifactId switch, identity swap, and unmount", async () => {
+  const rt = createHookRuntime();
+  globalThis.__isoRnArtHooks = rt.hooks;
+  const { OrrenArtifactViewer } = await loadBundledTs(
+    ["ui-studio-react-native", "src", "components", "primitives", "orren-artifacts.tsx"],
+    [
+      makeStubPlugin("__isoRnArtHooks", {
+        "^react-native$":
+          `export const ActivityIndicator = "ActivityIndicator"; export const Image = "Image"; export const Pressable = "Pressable"; export const ScrollView = "ScrollView"; export const StyleSheet = { create: (s) => s }; export const Text = "Text"; export const TextInput = "TextInput"; export const View = "View";`,
+        "orren-context$": "export const useOptionalOrren = () => null;",
+        "orren-markdown$": "export const OrrenMarkdown = (props) => ({ type: 'OrrenMarkdown', props });",
+      }),
+    ],
+    { jsx: "automatic" }
+  );
+
+  try {
+    let getArtifactCalls = [];
+    let editDef = createDeferred();
+    let commentDef = createDeferred();
+    const client = {
+      getArtifact: async (id) => {
+        getArtifactCalls.push(id);
+        return {
+          artifact: {
+            _id: id,
+            title: `Doc ${id}`,
+            path: `/${id}.md`,
+            type: "page",
+            revision: 1,
+            markdown: `body ${id}`,
+            effectiveRole: "owner",
+            comments: [],
+          },
+        };
+      },
+      editArtifactPage: () => editDef.promise,
+      createArtifactComment: () => commentDef.promise,
+    };
+
+    const renderViewer = (artifactId, authIdentityKey = "user_a") => {
+      rt.resetCursors();
+      const tree = OrrenArtifactViewer({ artifactId, client, authIdentityKey });
+      rt.runEffects();
+      return tree;
+    };
+
+    const findText = (node) =>
+      findElements(node, (n) => n.type === "Text")
+        .map((t) => (Array.isArray(t.props?.children) ? t.props.children.join("") : String(t.props?.children ?? "")))
+        .join(" | ");
+
+    // 1. Load art_1, enter edit mode, start save, then switch to art_2 before save resolves
+    renderViewer("art_1");
+    await new Promise((r) => setTimeout(r, 5));
+    let tree = renderViewer("art_1");
+    const editBtn = findElements(tree, (n) => n.type === "Pressable")[0];
+    editBtn.props.onPress(); // enter editing mode
+    tree = renderViewer("art_1");
+    const saveBtn = findElements(tree, (n) => n.type === "Pressable")[0];
+    saveBtn.props.onPress(); // start handleSave
+    tree = renderViewer("art_1");
+    assert.ok(findText(tree).includes("Saving…"));
+
+    // Switch to art_2 while art_1 save is still in flight
+    renderViewer("art_2");
+    await new Promise((r) => setTimeout(r, 5));
+    tree = renderViewer("art_2");
+    assert.ok(!findText(tree).includes("Saving…"), "saving flag must reset on artifactId change");
+    const loadsBeforeStaleSave = getArtifactCalls.length;
+    editDef.reject(new Error("stale save failed"));
+    await new Promise((r) => setTimeout(r, 5));
+    tree = renderViewer("art_2");
+    assert.equal(getArtifactCalls.length, loadsBeforeStaleSave, "Stale save must not trigger reload");
+    assert.ok(!findText(tree).includes("stale save failed"), "Stale save error must not render on art_2");
+
+    // 2. Start comment on art_2, then swap authIdentityKey before comment resolves
+    const commentsNode = findElements(tree, (n) => typeof n.type === "function" && n.type.name === "ArtifactCommentsSection")[0];
+    commentsNode.props.onChangeCommentText("draft comment");
+    tree = renderViewer("art_2");
+    findElements(tree, (n) => typeof n.type === "function" && n.type.name === "ArtifactCommentsSection")[0].props.onSubmitComment();
+    tree = renderViewer("art_2");
+    assert.equal(
+      findElements(tree, (n) => typeof n.type === "function" && n.type.name === "ArtifactCommentsSection")[0].props.submitting,
+      true
+    );
+
+    renderViewer("art_2", "user_b");
+    await new Promise((r) => setTimeout(r, 5));
+    tree = renderViewer("art_2", "user_b");
+    assert.equal(
+      findElements(tree, (n) => typeof n.type === "function" && n.type.name === "ArtifactCommentsSection")[0].props.submitting,
+      false,
+      "submitting flag must reset on authIdentityKey change"
+    );
+    const loadsBeforeStaleComment = getArtifactCalls.length;
+    commentDef.resolve({ ok: true });
+    await new Promise((r) => setTimeout(r, 5));
+    assert.equal(getArtifactCalls.length, loadsBeforeStaleComment, "Stale comment must not reload under new identity");
+  } finally {
+    rt.unmount();
+    delete globalThis.__isoRnArtHooks;
+  }
+});

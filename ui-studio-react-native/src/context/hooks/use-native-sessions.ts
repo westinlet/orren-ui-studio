@@ -149,6 +149,7 @@ function useSessionLifecycleActions(
     setSelectedAgentId,
     setActiveSessionId,
     setSteps,
+    setIsStreaming,
     setError,
     setPendingApprovals,
     setPendingQuestions,
@@ -163,6 +164,7 @@ function useSessionLifecycleActions(
       sessionEpochRef.current += 1;
       streamAbortRef.current?.abort();
       streamAbortRef.current = null;
+      setIsStreaming(false);
       resetLoadingFlags();
       setActiveSessionId(sessionId);
       setSteps([]);
@@ -180,6 +182,7 @@ function useSessionLifecycleActions(
       setActiveSessionId,
       setEditingQueuedItem,
       setError,
+      setIsStreaming,
       setPendingApprovals,
       setPendingQuestions,
       setQueue,
@@ -197,6 +200,8 @@ function useSessionLifecycleActions(
       authIdentityKeyRef.current !== capturedIdentity ||
       isNativeClientInvalidated(capturedClient);
     streamAbortRef.current?.abort();
+    streamAbortRef.current = null;
+    setIsStreaming(false);
     resetLoadingFlags();
     setError(null);
     setPendingApprovals([]);
@@ -236,6 +241,7 @@ function useSessionLifecycleActions(
     setActiveSessionId,
     setEditingQueuedItem,
     setError,
+    setIsStreaming,
     setPendingApprovals,
     setPendingQuestions,
     setQueue,

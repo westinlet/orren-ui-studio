@@ -46,6 +46,57 @@ function buildDisplayedAgentMemories(
   return list;
 }
 
+async function loadInitialMemoryDrawerContent(params: {
+  isStale: () => boolean;
+  currentAgentId: string | undefined;
+  loadOverview: () => Promise<OrrenMemoryOverview | null>;
+  listMemoryFiles: (
+    scope: OrrenMemoryScope,
+    agentId?: string
+  ) => Promise<OrrenMemoryFileList>;
+  readMemoryFile: (
+    scope: OrrenMemoryScope,
+    path: string,
+    agentId?: string
+  ) => Promise<{ file: OrrenMemoryFileContent }>;
+  setScope: (scope: OrrenMemoryScope) => void;
+  setAgentId: (agentId: string | undefined) => void;
+  setFileList: (list: OrrenMemoryFileList | null) => void;
+  setSelectedPath: (path: string | null) => void;
+  setActiveFile: (file: OrrenMemoryFileContent | null) => void;
+  setDraft: (content: string) => void;
+}) {
+  const ov = await params.loadOverview();
+  if (params.isStale() || !ov) return;
+  const hasCurrentAgent =
+    params.currentAgentId &&
+    ov.agentMemories.some((a) => a.agentId === params.currentAgentId);
+  const initialScope: OrrenMemoryScope = hasCurrentAgent ? "agent" : "user";
+  const initialAgentId = hasCurrentAgent ? params.currentAgentId : undefined;
+  params.setScope(initialScope);
+  params.setAgentId(initialAgentId);
+  const list = await params.listMemoryFiles(initialScope, initialAgentId);
+  if (params.isStale()) return;
+  params.setFileList(list);
+  if (list.files.length > 0) {
+    const first = list.files[0].path;
+    params.setSelectedPath(first);
+    const contentRes = await params.readMemoryFile(
+      initialScope,
+      first,
+      initialAgentId
+    );
+    if (!params.isStale()) {
+      params.setActiveFile(contentRes.file);
+      params.setDraft(contentRes.file.content);
+    }
+  } else {
+    params.setSelectedPath(null);
+    params.setActiveFile(null);
+    params.setDraft("");
+  }
+}
+
 function useMemoryDrawerData(open: boolean) {
   const {
     authIdentityKey,
@@ -69,11 +120,15 @@ function useMemoryDrawerData(open: boolean) {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const loadEpochRef = useRef(0);
+  const overviewSeqRef = useRef(0);
+  const openRef = useRef(open);
+  openRef.current = open;
   const authIdentityKeyRef = useRef(authIdentityKey);
   authIdentityKeyRef.current = authIdentityKey;
 
   const resetDrawerState = useCallback(() => {
     loadEpochRef.current += 1;
+    overviewSeqRef.current += 1;
     setOverview(null);
     setFileList(null);
     setSelectedPath(null);
@@ -84,20 +139,25 @@ function useMemoryDrawerData(open: boolean) {
   }, []);
 
   const loadOverview = useCallback(async () => {
+    const seq = ++overviewSeqRef.current;
     const capturedAuthKey = authIdentityKeyRef.current;
+    const isCurrent = () =>
+      overviewSeqRef.current === seq &&
+      openRef.current &&
+      authIdentityKeyRef.current === capturedAuthKey;
     setLoading(true);
     setError(null);
     try {
       const ov = await getMemoryOverview();
-      if (authIdentityKeyRef.current !== capturedAuthKey) return null;
+      if (!isCurrent()) return null;
       setOverview(ov);
       return ov;
     } catch (err) {
-      if (authIdentityKeyRef.current !== capturedAuthKey) return null;
+      if (!isCurrent()) return null;
       setError(err instanceof Error ? err.message : "Failed to load memory.");
       return null;
     } finally {
-      if (authIdentityKeyRef.current === capturedAuthKey) {
+      if (isCurrent()) {
         setLoading(false);
       }
     }
@@ -163,42 +223,23 @@ function useMemoryDrawerData(open: boolean) {
       cancelled ||
       loadEpochRef.current !== epoch ||
       authIdentityKeyRef.current !== capturedAuthKey;
-    void (async () => {
-      const ov = await loadOverview();
-      if (isStale() || !ov) return;
-      const currentAgentId =
-        activeSession?.agentId ?? selectedAgentId ?? undefined;
-      const hasCurrentAgent =
-        currentAgentId &&
-        ov.agentMemories.some((a) => a.agentId === currentAgentId);
-      const initialScope: OrrenMemoryScope = hasCurrentAgent ? "agent" : "user";
-      const initialAgentId = hasCurrentAgent ? currentAgentId : undefined;
-      setScope(initialScope);
-      setAgentId(initialAgentId);
-      const list = await listMemoryFiles(initialScope, initialAgentId);
-      if (isStale()) return;
-      setFileList(list);
-      if (list.files.length > 0) {
-        const first = list.files[0].path;
-        setSelectedPath(first);
-        const contentRes = await readMemoryFile(
-          initialScope,
-          first,
-          initialAgentId
-        );
-        if (!isStale()) {
-          setActiveFile(contentRes.file);
-          setDraft(contentRes.file.content);
-        }
-      } else {
-        setSelectedPath(null);
-        setActiveFile(null);
-        setDraft("");
-      }
-    })();
+    void loadInitialMemoryDrawerContent({
+      isStale,
+      currentAgentId: activeSession?.agentId ?? selectedAgentId ?? undefined,
+      loadOverview,
+      listMemoryFiles,
+      readMemoryFile,
+      setScope,
+      setAgentId,
+      setFileList,
+      setSelectedPath,
+      setActiveFile,
+      setDraft,
+    });
     return () => {
       cancelled = true;
       loadEpochRef.current += 1;
+      overviewSeqRef.current += 1;
     };
   }, [
     open,

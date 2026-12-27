@@ -345,10 +345,14 @@ function useSessionSyncEffects(
       filter: sessionArchiveFilter,
     };
     if (searchChanged || filterChanged) {
+      activeListSeqRef.current += 1;
+      setters.resetActiveLoading();
       setters.setSessionsNextCursor(null);
       setters.setGatewaySessionsHasMore(false);
     }
     if (searchChanged) {
+      archivedListSeqRef.current += 1;
+      setters.resetArchivedLoading();
       setters.setArchivedNextCursor(null);
       setters.setArchivedSessionsHasMore(false);
     }

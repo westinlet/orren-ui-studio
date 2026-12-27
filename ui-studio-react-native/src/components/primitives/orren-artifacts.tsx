@@ -52,11 +52,13 @@ export interface OrrenArtifactViewerProps {
 function ArtifactCommentsSection({
   comments,
   commentText,
+  submitting,
   onChangeCommentText,
   onSubmitComment,
 }: {
   comments: OrrenArtifactDetail["comments"];
   commentText: string;
+  submitting?: boolean;
   onChangeCommentText: (text: string) => void;
   onSubmitComment: () => void;
 }) {
@@ -83,7 +85,7 @@ function ArtifactCommentsSection({
           style={styles.input}
         />
         <Pressable onPress={onSubmitComment} style={styles.btn}>
-          <Text style={styles.btnText}>Send</Text>
+          <Text style={styles.btnText}>{submitting ? "Sending…" : "Send"}</Text>
         </Pressable>
       </View>
     </View>
@@ -100,13 +102,16 @@ function useArtifactViewerState(
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState("");
   const [saving, setSaving] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
   const [commentText, setCommentText] = useState("");
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const loadEpochRef = useRef(0);
+  const mutationSeqRef = useRef(0);
   const editingRef = useRef(editing);
   editingRef.current = editing;
   const loadedArtifactIdRef = useRef<string | null>(null);
   const prevIdentityRef = useRef(authIdentityKey);
+  const prevArtifactIdRef = useRef(artifactId);
   const authIdentityKeyRef = useRef(authIdentityKey);
   authIdentityKeyRef.current = authIdentityKey;
 
@@ -114,15 +119,28 @@ function useArtifactViewerState(
     if (prevIdentityRef.current === authIdentityKey) return;
     prevIdentityRef.current = authIdentityKey;
     loadEpochRef.current += 1;
+    mutationSeqRef.current += 1;
     loadedArtifactIdRef.current = null;
     setArtifact(null);
     setEditing(false);
     setSaving(false);
+    setSubmitting(false);
     setDraft("");
     setCommentText("");
     setErrorMsg(null);
     setLoading(true);
   }, [authIdentityKey]);
+
+  useEffect(() => {
+    if (prevArtifactIdRef.current === artifactId) return;
+    prevArtifactIdRef.current = artifactId;
+    mutationSeqRef.current += 1;
+    loadedArtifactIdRef.current = null;
+    setSaving(false);
+    setSubmitting(false);
+    setCommentText("");
+    setErrorMsg(null);
+  }, [artifactId]);
 
   const load = useCallback(
     async (options?: { forceResetDraft?: boolean }) => {
@@ -175,6 +193,7 @@ function useArtifactViewerState(
     void load({ forceResetDraft: true });
     return () => {
       loadEpochRef.current += 1;
+      mutationSeqRef.current += 1;
     };
   }, [authIdentityKey, load]);
 
@@ -183,15 +202,22 @@ function useArtifactViewerState(
 
   const handleSave = async () => {
     if (!artifact || !canEdit) return;
+    const seq = ++mutationSeqRef.current;
+    const capturedArtifactId = artifact._id;
     const expectedIdentity = authIdentityKeyRef.current;
+    const isCurrent = () =>
+      mutationSeqRef.current === seq &&
+      loadedArtifactIdRef.current === capturedArtifactId &&
+      authIdentityKeyRef.current === expectedIdentity;
     setSaving(true);
+    setSubmitting(false);
     setErrorMsg(null);
     try {
-      const res = await client.editArtifactPage(artifact._id, {
+      const res = await client.editArtifactPage(capturedArtifactId, {
         baseRevision: artifact.revision,
         content: draft,
       });
-      if (authIdentityKeyRef.current !== expectedIdentity) return;
+      if (!isCurrent()) return;
       if (res.conflict || res.ok === false) {
         setErrorMsg(
           "This artifact was modified elsewhere. Reload to view the latest revision before saving."
@@ -201,12 +227,12 @@ function useArtifactViewerState(
       setEditing(false);
       await load({ forceResetDraft: true });
     } catch (err) {
-      if (authIdentityKeyRef.current !== expectedIdentity) return;
+      if (!isCurrent()) return;
       setErrorMsg(
         err instanceof Error ? err.message : "Failed to save artifact changes."
       );
     } finally {
-      if (authIdentityKeyRef.current === expectedIdentity) {
+      if (isCurrent()) {
         setSaving(false);
       }
     }
@@ -214,20 +240,32 @@ function useArtifactViewerState(
 
   const handleComment = async () => {
     if (!artifact || !commentText.trim()) return;
+    const seq = ++mutationSeqRef.current;
+    const capturedArtifactId = artifact._id;
     const expectedIdentity = authIdentityKeyRef.current;
+    const isCurrent = () =>
+      mutationSeqRef.current === seq &&
+      loadedArtifactIdRef.current === capturedArtifactId &&
+      authIdentityKeyRef.current === expectedIdentity;
+    setSubmitting(true);
+    setSaving(false);
     setErrorMsg(null);
     try {
-      await client.createArtifactComment(artifact._id, {
+      await client.createArtifactComment(capturedArtifactId, {
         body: commentText.trim(),
       });
-      if (authIdentityKeyRef.current !== expectedIdentity) return;
+      if (!isCurrent()) return;
       setCommentText("");
       await load();
     } catch (err) {
-      if (authIdentityKeyRef.current !== expectedIdentity) return;
+      if (!isCurrent()) return;
       setErrorMsg(
         err instanceof Error ? err.message : "Failed to post comment."
       );
+    } finally {
+      if (isCurrent()) {
+        setSubmitting(false);
+      }
     }
   };
 
@@ -239,6 +277,7 @@ function useArtifactViewerState(
     draft,
     setDraft,
     saving,
+    submitting,
     commentText,
     setCommentText,
     errorMsg,
@@ -264,6 +303,7 @@ export function OrrenArtifactViewer({
     draft,
     setDraft,
     saving,
+    submitting,
     commentText,
     setCommentText,
     errorMsg,
@@ -342,6 +382,7 @@ export function OrrenArtifactViewer({
         <ArtifactCommentsSection
           comments={artifact.comments}
           commentText={commentText}
+          submitting={submitting}
           onChangeCommentText={setCommentText}
           onSubmitComment={() => void handleComment()}
         />
