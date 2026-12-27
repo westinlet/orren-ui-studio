@@ -24,6 +24,10 @@ import { OrrenSessionFiles } from "./orren-session-files";
 import { OrrenToolPermissionsPopover } from "./orren-tool-permissions-popover";
 import { OrrenSessionFeedbackPopover } from "./orren-session-feedback-popover";
 import { OrrenMemoryButton } from "./orren-memory-drawer";
+import {
+  isAbortError,
+  isClientAuthInvalidated,
+} from "./parts/artifact-panel-hooks";
 
 export interface OrrenSessionHeaderProps {
   className?: string;
@@ -115,8 +119,75 @@ function CompactHeader({
   );
 }
 
+interface SessionArtifactsListBodyProps {
+  artifactsList: OrrenArtifactSummary[];
+  sharedList: OrrenArtifactSummary[];
+  activeArtifactId: string | null;
+  onSelect: (id: string) => void;
+}
+
+function SessionArtifactsListBody({
+  artifactsList,
+  sharedList,
+  activeArtifactId,
+  onSelect,
+}: SessionArtifactsListBodyProps) {
+  if (artifactsList.length === 0 && sharedList.length === 0) {
+    return <div className="orren-artifact-empty">No artifacts yet.</div>;
+  }
+  return (
+    <>
+      {artifactsList.map((a) => (
+        <button
+          key={a._id}
+          type="button"
+          className={cn(
+            "orren-artifacts-picker-row",
+            activeArtifactId === a._id && "is-active"
+          )}
+          onClick={() => onSelect(a._id)}
+        >
+          {a.type === "image" ? (
+            <ImageIcon size={13} />
+          ) : (
+            <FileText size={13} />
+          )}
+          <span className="orren-truncate">{a.title}</span>
+          <span className="orren-artifact-rev-badge">v{a.revision}</span>
+        </button>
+      ))}
+      {sharedList.length > 0 && (
+        <>
+          <div className="orren-artifacts-picker-divider">
+            <Users size={11} /> Shared with me
+          </div>
+          {sharedList.map((a) => (
+            <button
+              key={a._id}
+              type="button"
+              className={cn(
+                "orren-artifacts-picker-row",
+                activeArtifactId === a._id && "is-active"
+              )}
+              onClick={() => onSelect(a._id)}
+            >
+              {a.type === "image" ? (
+                <ImageIcon size={13} />
+              ) : (
+                <FileText size={13} />
+              )}
+              <span className="orren-truncate">{a.title}</span>
+              <span className="orren-share-role-pill">{a.effectiveRole}</span>
+            </button>
+          ))}
+        </>
+      )}
+    </>
+  );
+}
+
 interface SessionArtifactsPopoverProps {
-  client: OrrenRestClient;
+  client: OrrenRestClient | null | undefined;
   activeArtifactId: string | null;
   openArtifact: (id: string) => void;
   closeArtifact: () => void;
@@ -128,7 +199,8 @@ function SessionArtifactsPopover({
   openArtifact,
   closeArtifact,
 }: SessionArtifactsPopoverProps) {
-  const { authIdentityKey } = useOrren();
+  const { authIdentityKey, mode } = useOrren();
+  const designPreview = mode === "preview";
   const [artifactsOpen, setArtifactsOpen] = useState(false);
   const [artifactsList, setArtifactsList] = useState<OrrenArtifactSummary[]>(
     []
@@ -137,7 +209,18 @@ function SessionArtifactsPopover({
   const [loadingArtifacts, setLoadingArtifacts] = useState(false);
   const authIdentityKeyRef = useRef(authIdentityKey);
   authIdentityKeyRef.current = authIdentityKey;
+  const designPreviewRef = useRef(designPreview);
+  designPreviewRef.current = designPreview;
+  const mountedRef = useRef(true);
   const loadSeqRef = useRef(0);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      loadSeqRef.current += 1;
+    };
+  }, []);
 
   useEffect(() => {
     loadSeqRef.current += 1;
@@ -148,28 +231,65 @@ function SessionArtifactsPopover({
   }, [authIdentityKey]);
 
   const loadArtifactsPicker = async () => {
+    if (!client || designPreview || isClientAuthInvalidated(client)) {
+      setLoadingArtifacts(false);
+      return;
+    }
+    const capturedClient = client;
     const expectedIdentity = authIdentityKeyRef.current;
     const seq = ++loadSeqRef.current;
+    const isCurrent = () =>
+      mountedRef.current &&
+      !designPreviewRef.current &&
+      loadSeqRef.current === seq &&
+      authIdentityKeyRef.current === expectedIdentity &&
+      !isClientAuthInvalidated(capturedClient);
     setLoadingArtifacts(true);
     try {
-      const ws = await client.listArtifactsWorkspace();
-      if (
-        authIdentityKeyRef.current !== expectedIdentity ||
-        loadSeqRef.current !== seq
-      ) {
+      const ws = await capturedClient.listArtifactsWorkspace();
+      if (!isCurrent()) {
         return;
       }
       setArtifactsList(ws.artifacts.slice(0, 20));
       setSharedList(ws.sharedWithMe.slice(0, 20));
-    } catch {
-      // ignore
+    } catch (err) {
+      if (!isCurrent() || isAbortError(err)) {
+        return;
+      }
+      // Ignore failed picker fetch so rejected requests do not leak unhandled rejections.
     } finally {
-      if (
-        authIdentityKeyRef.current === expectedIdentity &&
-        loadSeqRef.current === seq
-      ) {
+      if (isCurrent()) {
         setLoadingArtifacts(false);
       }
+    }
+  };
+
+  const handleCreatePage = async () => {
+    if (!client || designPreview || isClientAuthInvalidated(client)) {
+      return;
+    }
+    const capturedClient = client;
+    const expectedIdentity = authIdentityKeyRef.current;
+    const isCurrent = () =>
+      mountedRef.current &&
+      !designPreviewRef.current &&
+      authIdentityKeyRef.current === expectedIdentity &&
+      !isClientAuthInvalidated(capturedClient);
+    try {
+      const created = await capturedClient.createArtifactPage({
+        title: "Untitled Page",
+        content: "# Untitled Page\n\n",
+      });
+      if (!isCurrent()) {
+        return;
+      }
+      setArtifactsOpen(false);
+      openArtifact(created.artifact._id);
+    } catch (err) {
+      if (!isCurrent() || isAbortError(err)) {
+        return;
+      }
+      // Ignore failed page creation so rejected requests do not leak unhandled rejections.
     }
   };
 
@@ -200,26 +320,7 @@ function SessionArtifactsPopover({
               <button
                 type="button"
                 className="orren-subtle-btn"
-                onClick={async () => {
-                  if (client.isAuthInvalidated?.()) return;
-                  const expectedIdentity = authIdentityKeyRef.current;
-                  try {
-                    const created = await client.createArtifactPage({
-                      title: "Untitled Page",
-                      content: "# Untitled Page\n\n",
-                    });
-                    if (
-                      authIdentityKeyRef.current !== expectedIdentity ||
-                      client.isAuthInvalidated?.()
-                    ) {
-                      return;
-                    }
-                    setArtifactsOpen(false);
-                    openArtifact(created.artifact._id);
-                  } catch {
-                    // Ignore failed page creation so rejected requests do not leak unhandled rejections.
-                  }
-                }}
+                onClick={handleCreatePage}
               >
                 <Plus size={12} /> New Page
               </button>
@@ -243,67 +344,15 @@ function SessionArtifactsPopover({
             </div>
           ) : (
             <div className="orren-artifacts-picker-body">
-              {artifactsList.length === 0 && sharedList.length === 0 ? (
-                <div className="orren-artifact-empty">No artifacts yet.</div>
-              ) : (
-                <>
-                  {artifactsList.map((a) => (
-                    <button
-                      key={a._id}
-                      type="button"
-                      className={cn(
-                        "orren-artifacts-picker-row",
-                        activeArtifactId === a._id && "is-active"
-                      )}
-                      onClick={() => {
-                        openArtifact(a._id);
-                        setArtifactsOpen(false);
-                      }}
-                    >
-                      {a.type === "image" ? (
-                        <ImageIcon size={13} />
-                      ) : (
-                        <FileText size={13} />
-                      )}
-                      <span className="orren-truncate">{a.title}</span>
-                      <span className="orren-artifact-rev-badge">
-                        v{a.revision}
-                      </span>
-                    </button>
-                  ))}
-                  {sharedList.length > 0 && (
-                    <>
-                      <div className="orren-artifacts-picker-divider">
-                        <Users size={11} /> Shared with me
-                      </div>
-                      {sharedList.map((a) => (
-                        <button
-                          key={a._id}
-                          type="button"
-                          className={cn(
-                            "orren-artifacts-picker-row",
-                            activeArtifactId === a._id && "is-active"
-                          )}
-                          onClick={() => {
-                            openArtifact(a._id);
-                            setArtifactsOpen(false);
-                          }}
-                        >
-                          {a.type === "image" ? (
-                            <ImageIcon size={13} />
-                          ) : (
-                            <FileText size={13} />
-                          )}
-                          <span className="orren-truncate">{a.title}</span>
-                          <span className="orren-share-role-pill">
-                            {a.effectiveRole}
-                          </span>
-                        </button>
-                      ))}
-                    </>
-                  )}
-                </>
-              )}
+              <SessionArtifactsListBody
+                artifactsList={artifactsList}
+                sharedList={sharedList}
+                activeArtifactId={activeArtifactId}
+                onSelect={(id) => {
+                  openArtifact(id);
+                  setArtifactsOpen(false);
+                }}
+              />
             </div>
           )}
         </div>

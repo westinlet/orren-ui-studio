@@ -1696,3 +1696,226 @@ test("Web OrrenArtifactCollection and OrrenArtifactPanel suppress AbortError, mi
     delete globalThis.__webArtAbortCtx;
   }
 });
+
+async function loadWebSessionHeader(hooksGlobalName, ctxGetterName) {
+  const mod = await loadBundledTs(
+    ["ui-studio", "src", "components", "primitives", "orren-session-header.tsx"],
+    [
+      makeRnStubPlugin(hooksGlobalName, {
+        "^lucide-react$": `
+          const h = globalThis.${hooksGlobalName};
+          const icon = (name) => (props) => h.jsx(name, props);
+          export const Archive = icon("Archive");
+          export const ArchiveRestore = icon("ArchiveRestore");
+          export const EllipsisVertical = icon("EllipsisVertical");
+          export const FileText = icon("FileText");
+          export const FolderOpen = icon("FolderOpen");
+          export const Image = icon("Image");
+          export const Loader2 = icon("Loader2");
+          export const Menu = icon("Menu");
+          export const Paperclip = icon("Paperclip");
+          export const Plus = icon("Plus");
+          export const Sparkles = icon("Sparkles");
+          export const Users = icon("Users");
+        `,
+        "context/orren-provider$": `export const useOrren = () => globalThis.${ctxGetterName}();`,
+        "orren-token-badge$": `export const OrrenTokenBadge = () => null;`,
+        "orren-session-files$": `export const OrrenSessionFiles = () => null;`,
+        "orren-tool-permissions-popover$": `export const OrrenToolPermissionsPopover = () => null;`,
+        "orren-session-feedback-popover$": `export const OrrenSessionFeedbackPopover = () => null;`,
+        "orren-memory-drawer$": `export const OrrenMemoryButton = () => null;`,
+      }),
+    ],
+    { jsx: "automatic" }
+  );
+  return mod.OrrenSessionHeader;
+}
+
+test("Web SessionArtifactsPopover blocks live calls in preview or invalidated auth and discards stale mid-flight or post-unmount resolutions", async () => {
+  const rt = createReconcilingRuntime();
+  let stateWriteCount = 0;
+  const origUseState = rt.hooks.useState;
+  rt.hooks.useState = (init) => {
+    const [val, setVal] = origUseState(init);
+    return [
+      val,
+      (next) => {
+        stateWriteCount += 1;
+        return setVal(next);
+      },
+    ];
+  };
+  globalThis.__webHeaderArtHooks = rt.hooks;
+  let currentCtx = null;
+  globalThis.__webHeaderArtCtx = () => currentCtx;
+
+  const OrrenSessionHeader = await loadWebSessionHeader(
+    "__webHeaderArtHooks",
+    "__webHeaderArtCtx"
+  );
+
+  try {
+    await assertNoUnhandledRejections(async () => {
+      const openedIds = [];
+      let invalidated = false;
+      let listCalls = 0;
+      let createCalls = 0;
+      let listImpl = async () => {
+        listCalls += 1;
+        return {
+          artifacts: [{ _id: "art_live", type: "page", title: "Live Spec", revision: 2 }],
+          sharedWithMe: [],
+        };
+      };
+      let createImpl = async () => {
+        createCalls += 1;
+        return { artifact: { _id: "art_created" } };
+      };
+      const makeClient = () => ({
+        isAuthInvalidated: () => invalidated,
+        invalidateAuth: () => {
+          invalidated = true;
+        },
+        listArtifactsWorkspace: () => listImpl(),
+        createArtifactPage: (payload) => createImpl(payload),
+      });
+      const renderHeader = (overrides = {}) => {
+        currentCtx = {
+          authIdentityKey: "user_hdr",
+          mode: "live",
+          config: {
+            layout: { showHeader: true },
+            behavior: { allowArtifacts: true, allowFileUploads: false, allowSessionArchive: false, tokenUsageDisplay: "none" },
+          },
+          readOnly: false,
+          persistentMode: false,
+          resolvedAgent: { name: "Assistant" },
+          activeSession: null,
+          sessionFiles: [],
+          isRunning: false,
+          pendingApprovals: [],
+          pendingQuestions: [],
+          archivingSessionId: null,
+          createNewSession: async () => null,
+          archiveSession: async () => null,
+          unarchiveSession: async () => null,
+          isAnonymousUser: false,
+          client: makeClient(),
+          activeArtifactId: null,
+          openArtifact: (id) => openedIds.push(id),
+          closeArtifact: () => {},
+          ...overrides,
+        };
+        return rt.render(rt.hooks.jsx(OrrenSessionHeader, {}));
+      };
+      const findTrigger = (root) =>
+        collectFibers(root, (f) => f.type === "button" && f.lastElement?.props?.title === "Open Artifacts side panel")[0];
+      const findNewPageBtn = (root) =>
+        collectFibers(root, (f) => f.type === "button" && collectText(f).includes("New Page"))[0];
+
+      // 1. mode: "preview" -> zero listArtifactsWorkspace and zero createArtifactPage calls
+      let root = renderHeader({ mode: "preview" });
+      findTrigger(root).lastElement.props.onClick();
+      root = renderHeader({ mode: "preview" });
+      findNewPageBtn(root).lastElement.props.onClick();
+      await flushAsync();
+      assert.equal(listCalls, 0, "preview mode must issue zero listArtifactsWorkspace calls");
+      assert.equal(createCalls, 0, "preview mode must issue zero createArtifactPage calls");
+
+      // 2. isAuthInvalidated() === true -> zero listArtifactsWorkspace and zero createArtifactPage calls
+      rt.unmount();
+      invalidated = true;
+      root = renderHeader({ mode: "live" });
+      findTrigger(root).lastElement.props.onClick();
+      root = renderHeader({ mode: "live" });
+      findNewPageBtn(root).lastElement.props.onClick();
+      await flushAsync();
+      assert.equal(listCalls, 0, "invalidated client must issue zero listArtifactsWorkspace calls");
+      assert.equal(createCalls, 0, "invalidated client must issue zero createArtifactPage calls");
+
+      // 3. Mid-flight client.invalidateAuth() discards stale listArtifactsWorkspace and createArtifactPage resolutions
+      rt.unmount();
+      invalidated = false;
+      const midListDef = createDeferred();
+      const midCreateDef = createDeferred();
+      listImpl = () => {
+        listCalls += 1;
+        return midListDef.promise;
+      };
+      createImpl = () => {
+        createCalls += 1;
+        return midCreateDef.promise;
+      };
+      const midClient = makeClient();
+      root = renderHeader({ client: midClient });
+      findTrigger(root).lastElement.props.onClick();
+      root = renderHeader({ client: midClient });
+      findNewPageBtn(root).lastElement.props.onClick();
+      assert.equal(listCalls, 1);
+      assert.equal(createCalls, 1);
+
+      midClient.invalidateAuth();
+      const writesAfterInvalidate = stateWriteCount;
+      midListDef.resolve({
+        artifacts: [{ _id: "art_stale", type: "page", title: "Stale Workspace Doc", revision: 1 }],
+        sharedWithMe: [{ _id: "art_shared", type: "page", title: "Stale Shared Doc", revision: 1, effectiveRole: "viewer" }],
+      });
+      midCreateDef.resolve({ artifact: { _id: "art_stale_created" } });
+      await flushAsync();
+      assert.equal(stateWriteCount, writesAfterInvalidate, "mid-flight auth invalidation must skip all state writes");
+      root = renderHeader({ client: midClient });
+      assert.ok(!collectText(root).includes("Stale Workspace Doc"), "stale artifact title must not render after auth invalidation");
+      assert.ok(!collectText(root).includes("Stale Shared Doc"), "stale shared artifact title must not render after auth invalidation");
+      assert.deepEqual(openedIds, [], "mid-flight auth invalidation must not open created artifact");
+
+      // 4. Unmounting before resolution discards stale listArtifactsWorkspace & createArtifactPage resolutions
+      rt.unmount();
+      invalidated = false;
+      const unmountListDef = createDeferred();
+      const unmountCreateDef = createDeferred();
+      listImpl = () => {
+        listCalls += 1;
+        return unmountListDef.promise;
+      };
+      createImpl = () => {
+        createCalls += 1;
+        return unmountCreateDef.promise;
+      };
+      const unmountClient = makeClient();
+      root = renderHeader({ client: unmountClient });
+      findTrigger(root).lastElement.props.onClick();
+      root = renderHeader({ client: unmountClient });
+      findNewPageBtn(root).lastElement.props.onClick();
+      rt.unmount();
+      const writesAfterUnmount = stateWriteCount;
+      unmountListDef.resolve({
+        artifacts: [{ _id: "art_unmount", type: "page", title: "Post-Unmount Doc", revision: 1 }],
+        sharedWithMe: [],
+      });
+      unmountCreateDef.resolve({ artifact: { _id: "art_unmount_created" } });
+      await flushAsync();
+      assert.equal(stateWriteCount, writesAfterUnmount, "post-unmount resolutions must skip all state writes");
+      assert.deepEqual(openedIds, [], "post-unmount createArtifactPage resolution must not open artifact");
+
+      // 5. Active live mode loads and renders artifacts normally
+      invalidated = false;
+      listImpl = async () => {
+        listCalls += 1;
+        return {
+          artifacts: [{ _id: "art_live", type: "page", title: "Live Spec", revision: 2 }],
+          sharedWithMe: [],
+        };
+      };
+      const liveClient = makeClient();
+      root = renderHeader({ client: liveClient });
+      findTrigger(root).lastElement.props.onClick();
+      await flushAsync();
+      root = renderHeader({ client: liveClient });
+      assert.ok(collectText(root).includes("Live Spec"), "active live mode should render loaded artifact");
+    });
+  } finally {
+    rt.unmount();
+    delete globalThis.__webHeaderArtHooks;
+    delete globalThis.__webHeaderArtCtx;
+  }
+});
