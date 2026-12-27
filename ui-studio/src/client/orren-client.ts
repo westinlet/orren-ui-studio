@@ -499,10 +499,12 @@ export class OrrenRestClient {
     return `${gw}/v1`;
   }
 
-  private async resolveBearerToken(forceRefresh = false): Promise<string | null> {
-    if (this.authInvalidated) {
-      throw this.createAuthEpochAbortError();
-    }
+  private async resolveBearerToken(
+    forceRefresh = false,
+    expectedEpoch?: number
+  ): Promise<string | null> {
+    const epoch = expectedEpoch ?? this.authEpoch;
+    this.assertAuthEpoch(epoch);
     if (this.opts.proxyUrl) return null;
     if (this.opts.authToken) return this.opts.authToken;
 
@@ -526,7 +528,6 @@ export class OrrenRestClient {
       return this.inflightTokenPromise;
     }
 
-    const epoch = this.authEpoch;
     const fetchEpoch = this.tokenFetchEpoch;
     const authSignal = this.authAbortController.signal;
     const getClientTokenFn = this.opts.getClientToken;
@@ -536,21 +537,22 @@ export class OrrenRestClient {
     const work = (async (): Promise<string | null> => {
       const fetchNow = Date.now();
       if (getClientTokenFn) {
-        const res = await getClientTokenFn();
-        if (this.authInvalidated) {
-          throw this.createAuthEpochAbortError();
+        let res: string | OrrenClientTokenResult;
+        try {
+          res = await getClientTokenFn();
+        } catch (err) {
+          this.assertAuthEpoch(epoch);
+          throw err;
         }
+        this.assertAuthEpoch(epoch);
         const tok = typeof res === "string" ? res.trim() : res.token?.trim();
         if (!tok) return null;
-        if (this.authEpoch !== epoch) {
-          return this.resolveBearerToken(forceRefresh);
-        }
         const jwtExpMs = decodeJwtExpiryMs(tok);
         const fallbackExpMs =
           typeof res === "string"
             ? fetchNow + 4 * 60 * 1000
             : res.expiresAt ?? fetchNow + 10 * 60 * 1000;
-        if (this.tokenFetchEpoch === fetchEpoch) {
+        if (this.tokenFetchEpoch === fetchEpoch && this.authEpoch === epoch) {
           this.cachedToken = tok;
           this.cachedTokenExpiresAt =
             jwtExpMs !== null ? Math.min(jwtExpMs, fallbackExpMs) : fallbackExpMs;
@@ -576,32 +578,22 @@ export class OrrenRestClient {
             }
           );
         } catch (err) {
-          if (this.authInvalidated) {
-            throw this.createAuthEpochAbortError();
-          }
-          if (this.authEpoch !== epoch) {
-            return this.resolveBearerToken(forceRefresh);
-          }
+          this.assertAuthEpoch(epoch);
           throw err;
         }
         const data = await response.json().catch(() => ({}));
-        if (this.authInvalidated) {
-          throw this.createAuthEpochAbortError();
-        }
+        this.assertAuthEpoch(epoch);
         if (!response.ok || !data.token) {
           throw new Error(
             data.error || `Failed to obtain public widget token (${response.status}).`
           );
-        }
-        if (this.authEpoch !== epoch) {
-          return this.resolveBearerToken(forceRefresh);
         }
         const jwtExpMs = decodeJwtExpiryMs(data.token);
         const fallbackExpMs =
           typeof data.expiresAt === "number"
             ? data.expiresAt
             : fetchNow + 12 * 60 * 1000;
-        if (this.tokenFetchEpoch === fetchEpoch) {
+        if (this.tokenFetchEpoch === fetchEpoch && this.authEpoch === epoch) {
           this.cachedToken = data.token;
           this.cachedTokenExpiresAt =
             jwtExpMs !== null ? Math.min(jwtExpMs, fallbackExpMs) : fallbackExpMs;
@@ -644,7 +636,7 @@ export class OrrenRestClient {
     const headers: Record<string, string> = {
       ...extra,
     };
-    const token = await this.resolveBearerToken(forceRefresh);
+    const token = await this.resolveBearerToken(forceRefresh, requestEpoch);
     this.assertAuthEpoch(requestEpoch);
     if (token) {
       headers["Authorization"] = `Bearer ${token}`;
@@ -742,7 +734,7 @@ export class OrrenRestClient {
 
     if (res.status === 401 && allowRetry && !this.opts.proxyUrl && !this.opts.authToken) {
       this.assertAuthEpoch(requestEpoch);
-      await this.resolveBearerToken(true);
+      await this.resolveBearerToken(true, requestEpoch);
       this.assertAuthEpoch(requestEpoch);
       return this.requestJson<T>(path, init, false, requestEpoch);
     }

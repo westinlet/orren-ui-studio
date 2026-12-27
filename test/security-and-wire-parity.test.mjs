@@ -784,8 +784,7 @@ test("RN SDK: authEpoch, iOS MOBILE_DEVICE_UNKNOWN key reset, and persistent age
     getClientToken: async () => "rn_tok_b",
   });
   releaseRnA("rn_tok_a");
-  const resolvedAfterSwitch = await pendingA;
-  assert.equal(resolvedAfterSwitch, "rn_tok_b");
+  await assert.rejects(() => pendingA, (err) => err instanceof Error && err.name === "AbortError");
   assert.equal(await rnClientEpoch.resolveAccessToken(), "rn_tok_b");
 
   // RN listPersistentAgents parses { started, available, computer } + openPersistentAgent()

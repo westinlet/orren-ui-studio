@@ -1504,3 +1504,225 @@ test("RN OrrenNativeClient.updateOptions preserves active fetch and XHR streams 
     else globalThis.XMLHttpRequest = origXhr;
   }
 });
+
+test("Web OrrenRestClient stale-epoch forceRefresh aborts without wiping new identity token cache or minting", async () => {
+  const { OrrenRestClient } = await import(pathToFileURL(webDistEsm).href);
+  const origFetch = globalThis.fetch;
+  const futureExp = Date.now() + 10 * 60 * 1000;
+  const tokA = makeJwt({ sub: "user_a", orgId: "org_1", exp: Math.floor(futureExp / 1000) });
+  const tokB = makeJwt({ sub: "user_b", orgId: "org_1", exp: Math.floor(futureExp / 1000) });
+
+  try {
+    // 1. getClientToken path: Epoch-0 forceRefresh settling after switch to Identity B
+    let releaseA;
+    const deferredA = new Promise((resolve) => {
+      releaseA = resolve;
+    });
+    let bCalls = 0;
+    const clientA = new OrrenRestClient({
+      gatewayUrl: "https://gw.example",
+      userId: "user_a",
+      getClientToken: async () => deferredA,
+    });
+    const staleForced = clientA.resolveBearerToken(true);
+    clientA.updateOptions({
+      gatewayUrl: "https://gw.example",
+      userId: "user_b",
+      getClientToken: async () => {
+        bCalls += 1;
+        return { token: tokB, expiresAt: futureExp };
+      },
+    });
+    assert.equal(await clientA.resolveBearerToken(false), tokB);
+    assert.equal(bCalls, 1);
+
+    releaseA({ token: tokA, expiresAt: futureExp });
+    await assert.rejects(staleForced, { name: "AbortError" });
+    assert.equal(bCalls, 1, "Stale epoch must not trigger spurious token mint for Identity B");
+    assert.equal(
+      await clientA.resolveBearerToken(false),
+      tokB,
+      "Identity B cached token must remain intact"
+    );
+    assert.equal(bCalls, 1, "Identity B cached token must still be served from cache");
+
+    // 2. publicEmbedId path: aborting fetch (catch path) and delayed fetch (post-response path)
+    let embBFetches = 0;
+    let releaseSlowEmbA;
+    let embAMode = "abort";
+    globalThis.fetch = (url, init = {}) => {
+      const u = String(url);
+      if (u.includes("/embed/public/emb_a/token")) {
+        if (embAMode === "abort") {
+          return new Promise((_resolve, reject) => {
+            const onAbort = () => {
+              const err = new Error("Aborted");
+              err.name = "AbortError";
+              reject(err);
+            };
+            if (init.signal?.aborted) onAbort();
+            else init.signal?.addEventListener("abort", onAbort, { once: true });
+          });
+        }
+        return new Promise((resolve) => {
+          releaseSlowEmbA = () =>
+            resolve(
+              new Response(JSON.stringify({ token: tokA, expiresAt: futureExp }), {
+                status: 200,
+                headers: { "content-type": "application/json" },
+              })
+            );
+        });
+      }
+      if (u.includes("/embed/public/emb_b/token")) {
+        embBFetches += 1;
+        return Promise.resolve(
+          new Response(JSON.stringify({ token: tokB, expiresAt: futureExp }), {
+            status: 200,
+            headers: { "content-type": "application/json" },
+          })
+        );
+      }
+      throw new Error(`Unexpected fetch URL: ${u}`);
+    };
+
+    // 2a. publicEmbedId catch (err) path when signal aborts on identity switch
+    const pubAbortClient = new OrrenRestClient({
+      gatewayUrl: "https://gw.example",
+      publicEmbedId: "emb_a",
+    });
+    const stalePubAbort = pubAbortClient.resolveBearerToken(true);
+    await new Promise((r) => setTimeout(r, 0));
+    pubAbortClient.updateOptions({
+      gatewayUrl: "https://gw.example",
+      publicEmbedId: "emb_b",
+    });
+    assert.equal(await pubAbortClient.resolveBearerToken(false), tokB);
+    assert.equal(embBFetches, 1);
+    await assert.rejects(stalePubAbort, { name: "AbortError" });
+    assert.equal(embBFetches, 1, "Aborted publicEmbedId fetch must not trigger mint for Identity B");
+    assert.equal(await pubAbortClient.resolveBearerToken(false), tokB);
+    assert.equal(embBFetches, 1, "Identity B publicEmbedId cache must remain intact");
+
+    // 2b. publicEmbedId post-response path when fetch resolves after identity switch
+    embAMode = "slow";
+    embBFetches = 0;
+    const pubSlowClient = new OrrenRestClient({
+      gatewayUrl: "https://gw.example",
+      publicEmbedId: "emb_a",
+    });
+    const stalePubSlow = pubSlowClient.resolveBearerToken(true);
+    await new Promise((r) => setTimeout(r, 0));
+    pubSlowClient.updateOptions({
+      gatewayUrl: "https://gw.example",
+      publicEmbedId: "emb_b",
+    });
+    assert.equal(await pubSlowClient.resolveBearerToken(false), tokB);
+    assert.equal(embBFetches, 1);
+    releaseSlowEmbA();
+    await assert.rejects(stalePubSlow, { name: "AbortError" });
+    assert.equal(embBFetches, 1, "Late publicEmbedId response must not trigger mint for Identity B");
+    assert.equal(await pubSlowClient.resolveBearerToken(false), tokB);
+    assert.equal(embBFetches, 1, "Identity B publicEmbedId cache must remain intact after late response");
+  } finally {
+    globalThis.fetch = origFetch;
+  }
+});
+
+test("RN OrrenNativeClient stale-epoch forceRefresh aborts without wiping cache or invoking stale getClientToken after attestation", async () => {
+  const { OrrenNativeClient } = await loadRnClientMod();
+  const futureExp = Date.now() + 10 * 60 * 1000;
+  const rnTokA = makeJwt({ sub: "rn_a", orgId: "org_1", exp: Math.floor(futureExp / 1000) });
+  const rnTokB = makeJwt({ sub: "rn_b", orgId: "org_1", exp: Math.floor(futureExp / 1000) });
+
+  // 1. Epoch-0 forceRefresh=true settling after updateOptions switched to Identity B
+  let releaseRnA;
+  const deferredRnA = new Promise((resolve) => {
+    releaseRnA = resolve;
+  });
+  let bCalls = 0;
+  const client = new OrrenNativeClient({
+    gatewayUrl: "https://gw.example",
+    userId: "rn_a",
+    getClientToken: async () => deferredRnA,
+  });
+  const staleForced = client.resolveAccessToken(true);
+  client.updateOptions({
+    gatewayUrl: "https://gw.example",
+    userId: "rn_b",
+    getClientToken: async () => {
+      bCalls += 1;
+      return { token: rnTokB, expiresAt: futureExp };
+    },
+  });
+  assert.equal(await client.resolveAccessToken(false), rnTokB);
+  assert.equal(bCalls, 1);
+
+  releaseRnA({ token: rnTokA, expiresAt: futureExp });
+  await assert.rejects(staleForced, { name: "AbortError" });
+  assert.equal(bCalls, 1, "Stale epoch must not trigger spurious token mint for Identity B");
+  assert.equal(
+    await client.resolveAccessToken(false),
+    rnTokB,
+    "Identity B cached token must remain intact"
+  );
+  assert.equal(bCalls, 1, "Identity B cached token must still be served from cache");
+
+  // 2. useMobileAttestation=true: identity switch during ensureAttestedDevice never calls stale getClientToken
+  let releaseEnsureKey;
+  const ensureKeyDeferred = new Promise((resolve) => {
+    releaseEnsureKey = resolve;
+  });
+  let staleGetTokenCalls = 0;
+  let nextGetTokenCalls = 0;
+  const attestClient = new OrrenNativeClient({
+    gatewayUrl: "https://gw.example",
+    userId: "rn_att_a",
+    embedId: "emb_att_a",
+    useMobileAttestation: true,
+    storage: {
+      getItem: async () => "key_att_a",
+      setItem: async () => {},
+      removeItem: async () => {},
+    },
+    attestationProvider: {
+      platform: "ios",
+      ensureDeviceKey: async () => ensureKeyDeferred,
+      attest: async () => ({}),
+      signChallenge: async () => "sig",
+      createPoPHeader: async () => "pop",
+    },
+    getClientToken: async () => {
+      staleGetTokenCalls += 1;
+      return { token: rnTokA, expiresAt: futureExp };
+    },
+  });
+
+  const staleAttestResolve = attestClient.resolveAccessToken(true);
+  await new Promise((r) => setTimeout(r, 0));
+
+  attestClient.updateOptions({
+    gatewayUrl: "https://gw.example",
+    userId: "rn_att_b",
+    embedId: "emb_att_b",
+    useMobileAttestation: false,
+    getClientToken: async () => {
+      nextGetTokenCalls += 1;
+      return { token: rnTokB, expiresAt: futureExp };
+    },
+  });
+
+  assert.equal(await attestClient.resolveAccessToken(false), rnTokB);
+  assert.equal(nextGetTokenCalls, 1);
+
+  releaseEnsureKey({ keyId: "key_att_a", jkt: "jkt_att_a" });
+  await assert.rejects(staleAttestResolve, { name: "AbortError" });
+  assert.equal(
+    staleGetTokenCalls,
+    0,
+    "Stale getClientTokenFn must never be invoked after identity switch during ensureAttestedDevice"
+  );
+  assert.equal(nextGetTokenCalls, 1);
+  assert.equal(await attestClient.resolveAccessToken(false), rnTokB);
+  assert.equal(nextGetTokenCalls, 1);
+});

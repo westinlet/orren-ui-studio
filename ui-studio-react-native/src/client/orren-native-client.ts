@@ -581,8 +581,10 @@ export class OrrenNativeClient {
     };
   }
 
-  private async refreshAttestedMobileToken(): Promise<string> {
-    const requestEpoch = this.authEpoch;
+  private async refreshAttestedMobileToken(
+    expectedEpoch?: number
+  ): Promise<string> {
+    const requestEpoch = expectedEpoch ?? this.authEpoch;
     this.assertAuthEpoch(requestEpoch);
     const authSignal = this.authAbortController.signal;
     const embedId = this.getEmbedId();
@@ -705,10 +707,12 @@ export class OrrenNativeClient {
     return data.token;
   }
 
-  public async resolveAccessToken(forceRefresh = false): Promise<string | null> {
-    if (this.authInvalidated) {
-      throw this.createAuthEpochAbortError();
-    }
+  public async resolveAccessToken(
+    forceRefresh = false,
+    expectedEpoch?: number
+  ): Promise<string | null> {
+    const epoch = expectedEpoch ?? this.authEpoch;
+    this.assertAuthEpoch(epoch);
     if (this.opts.proxyUrl && !this.opts.getClientToken && !this.opts.authToken && !this.opts.mobileEmbedId) {
       return null;
     }
@@ -732,7 +736,6 @@ export class OrrenNativeClient {
       return this.pendingTokenPromise;
     }
 
-    const epoch = this.authEpoch;
     const fetchEpoch = this.tokenFetchEpoch;
     const getClientTokenFn = this.opts.getClientToken;
     const mobileEmbedId = this.opts.mobileEmbedId;
@@ -743,19 +746,27 @@ export class OrrenNativeClient {
       if (getClientTokenFn) {
         let mobileDeviceKeyId: string | undefined;
         if (useMobileAttestation && embedId) {
-          const attested = await this.ensureAttestedDevice();
-          if (this.authInvalidated) {
-            throw this.createAuthEpochAbortError();
+          let attested: { keyId: string; token?: string; expiresAt?: number };
+          try {
+            attested = await this.ensureAttestedDevice({
+              expectedEpoch: epoch,
+            });
+          } catch (err) {
+            this.assertAuthEpoch(epoch);
+            throw err;
           }
+          this.assertAuthEpoch(epoch);
           mobileDeviceKeyId = attested.keyId;
         }
-        const res = await getClientTokenFn({ mobileDeviceKeyId });
-        if (this.authInvalidated) {
-          throw this.createAuthEpochAbortError();
+        this.assertAuthEpoch(epoch);
+        let res: string | OrrenClientTokenResult;
+        try {
+          res = await getClientTokenFn({ mobileDeviceKeyId });
+        } catch (err) {
+          this.assertAuthEpoch(epoch);
+          throw err;
         }
-        if (this.authEpoch !== epoch) {
-          return this.resolveAccessToken(forceRefresh);
-        }
+        this.assertAuthEpoch(epoch);
         const tok = typeof res === "string" ? res : res.token;
         const jwtExpMs = decodeJwtExpiryMs(tok);
         if (this.tokenFetchEpoch === fetchEpoch && this.authEpoch === epoch) {
@@ -779,13 +790,14 @@ export class OrrenNativeClient {
       }
 
       if (mobileEmbedId) {
-        const tok = await this.refreshAttestedMobileToken();
-        if (this.authInvalidated) {
-          throw this.createAuthEpochAbortError();
+        let tok: string;
+        try {
+          tok = await this.refreshAttestedMobileToken(epoch);
+        } catch (err) {
+          this.assertAuthEpoch(epoch);
+          throw err;
         }
-        if (this.authEpoch !== epoch) {
-          return this.resolveAccessToken(forceRefresh);
-        }
+        this.assertAuthEpoch(epoch);
         const jwtExpMs = decodeJwtExpiryMs(tok);
         if (this.tokenFetchEpoch === fetchEpoch && this.authEpoch === epoch) {
           this.cachedToken = tok;
@@ -829,7 +841,7 @@ export class OrrenNativeClient {
     const tracestate = this.opts.tracestate;
     const getTraceHeaders = this.opts.getTraceHeaders;
     const headers: Record<string, string> = { ...(extraHeaders ?? {}) };
-    const token = await this.resolveAccessToken(forceRefreshToken);
+    const token = await this.resolveAccessToken(forceRefreshToken, requestEpoch);
     this.assertAuthEpoch(requestEpoch);
     if (token) {
       headers.Authorization = `Bearer ${token}`;
