@@ -453,7 +453,8 @@ async function resolveQueueTargetSessionId(
   p: UseMessageQueueParams,
   capturedClient: OrrenRestClient,
   authIdentityKeyRef: React.MutableRefObject<string>,
-  capturedIdentity: string
+  capturedIdentity: string,
+  initialEpoch: number
 ): Promise<string | null> {
   if (p.activeSessionId) return p.activeSessionId;
   if (p.persistentMode) {
@@ -467,6 +468,7 @@ async function resolveQueueTargetSessionId(
     if (targetAgent && !isClientInvalidated(capturedClient)) {
       const opened = await capturedClient.openPersistentAgent(targetAgent);
       if (
+        p.sessionEpoch.current !== initialEpoch ||
         authIdentityKeyRef.current !== capturedIdentity ||
         isClientInvalidated(capturedClient)
       ) {
@@ -659,21 +661,38 @@ export function useMessageQueue(params: UseMessageQueueParams) {
       const hadActiveSession = Boolean(p.activeSessionId);
       const initialEpoch = p.sessionEpoch.current;
       p.setError(null);
-      const sessionId = await resolveQueueTargetSessionId(
-        p,
-        capturedClient,
-        authIdentityKeyRef,
-        capturedIdentity
-      );
+      let sessionId: string | null = null;
+      try {
+        sessionId = await resolveQueueTargetSessionId(
+          p,
+          capturedClient,
+          authIdentityKeyRef,
+          capturedIdentity,
+          initialEpoch
+        );
+      } catch (err) {
+        if (
+          !(err instanceof Error && err.name === "AbortError") &&
+          !isClientInvalidated(capturedClient) &&
+          authIdentityKeyRef.current === capturedIdentity &&
+          ((!hadActiveSession && !p.persistentMode) ||
+            p.sessionEpoch.current === initialEpoch)
+        ) {
+          p.setError(err instanceof Error ? err.message : "Failed to open session.");
+        }
+        return;
+      }
       if (
         !sessionId ||
         authIdentityKeyRef.current !== capturedIdentity ||
         isClientInvalidated(capturedClient) ||
-        (hadActiveSession && p.sessionEpoch.current !== initialEpoch)
+        (hadActiveSession && p.sessionEpoch.current !== initialEpoch) ||
+        (p.persistentMode && p.sessionEpoch.current !== initialEpoch)
       ) {
         return;
       }
-      const capturedEpoch = hadActiveSession ? initialEpoch : p.sessionEpoch.current;
+      const capturedEpoch =
+        hadActiveSession || p.persistentMode ? initialEpoch : p.sessionEpoch.current;
       const isStale = () =>
         isQueueOpStale(paramsRef, authIdentityKeyRef, capturedEpoch, capturedIdentity, capturedClient);
       if (explicitFileIds === undefined) p.setPendingAttachments([]);

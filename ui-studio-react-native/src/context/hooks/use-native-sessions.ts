@@ -133,6 +133,7 @@ function useSessionLifecycleActions(
   params: UseNativeSessionsParams,
   authIdentityKeyRef: React.MutableRefObject<string>,
   setSessions: React.Dispatch<React.SetStateAction<OrrenSession[]>>,
+  resetLoadingFlags: () => void,
   refreshSessions: () => Promise<void>,
   loadSessionDetail: (sessionId: string) => Promise<void>
 ) {
@@ -162,6 +163,7 @@ function useSessionLifecycleActions(
       sessionEpochRef.current += 1;
       streamAbortRef.current?.abort();
       streamAbortRef.current = null;
+      resetLoadingFlags();
       setActiveSessionId(sessionId);
       setSteps([]);
       setPendingApprovals([]);
@@ -173,6 +175,7 @@ function useSessionLifecycleActions(
     },
     [
       loadSessionDetail,
+      resetLoadingFlags,
       sessionEpochRef,
       setActiveSessionId,
       setEditingQueuedItem,
@@ -194,6 +197,7 @@ function useSessionLifecycleActions(
       authIdentityKeyRef.current !== capturedIdentity ||
       isNativeClientInvalidated(capturedClient);
     streamAbortRef.current?.abort();
+    resetLoadingFlags();
     setError(null);
     setPendingApprovals([]);
     setPendingQuestions([]);
@@ -226,6 +230,7 @@ function useSessionLifecycleActions(
     designPreview,
     onSessionChange,
     reportError,
+    resetLoadingFlags,
     selectedAgentId,
     sessionEpochRef,
     setActiveSessionId,
@@ -298,7 +303,8 @@ function useSessionLifecycleActions(
 function useNativeIdentityReset(
   params: UseNativeSessionsParams,
   setSessions: React.Dispatch<React.SetStateAction<OrrenSession[]>>,
-  setPersistentAgents: React.Dispatch<React.SetStateAction<OrrenPersistentAgentSummary[]>>
+  setPersistentAgents: React.Dispatch<React.SetStateAction<OrrenPersistentAgentSummary[]>>,
+  resetLoadingFlags: () => void
 ) {
   const {
     authIdentityKey,
@@ -329,6 +335,7 @@ function useNativeIdentityReset(
     sessionEpochRef.current += 1;
     streamAbortRef.current?.abort();
     streamAbortRef.current = null;
+    resetLoadingFlags();
     setIsStreaming(false);
     setError(null);
     setActiveSessionId(initialSessionId ?? null);
@@ -347,6 +354,7 @@ function useNativeIdentityReset(
     defaultAgentId,
     designPreview,
     initialSessionId,
+    resetLoadingFlags,
     sessionEpochRef,
     setActiveSessionId,
     setAgents,
@@ -364,7 +372,22 @@ function useNativeIdentityReset(
   ]);
 }
 
-export function useNativeSessions(params: UseNativeSessionsParams) {
+function useNativeSessionQueries(
+  params: UseNativeSessionsParams,
+  authIdentityKeyRef: React.MutableRefObject<string>,
+  reportErrorRef: React.MutableRefObject<(err: unknown) => void>,
+  onSessionChangeRef: React.MutableRefObject<((session: OrrenSession | null) => void) | undefined>,
+  archiveFilter: OrrenSessionArchiveFilter,
+  sessionSearch: string,
+  setSessions: React.Dispatch<React.SetStateAction<OrrenSession[]>>,
+  setPersistentAgents: React.Dispatch<React.SetStateAction<OrrenPersistentAgentSummary[]>>,
+  setLoadingSessionsState: React.Dispatch<
+    React.SetStateAction<{ authIdentityKey: string; epoch: number; loading: boolean }>
+  >,
+  setLoadingStepsState: React.Dispatch<
+    React.SetStateAction<{ authIdentityKey: string; sessionId: string | null; loading: boolean }>
+  >
+) {
   const {
     client,
     authIdentityKey,
@@ -377,28 +400,7 @@ export function useNativeSessions(params: UseNativeSessionsParams) {
     setPendingApprovals,
     setPendingQuestions,
     setQueue,
-    reportError,
-    onSessionChange,
   } = params;
-
-  const [sessions, setSessions] = useState<OrrenSession[]>([]);
-  const [archiveFilter, setArchiveFilter] =
-    useState<OrrenSessionArchiveFilter>("active");
-  const [sessionSearch, setSessionSearch] = useState("");
-  const [isLoadingSessions, setIsLoadingSessions] = useState(false);
-  const [isLoadingSteps, setIsLoadingSteps] = useState(false);
-  const [persistentAgents, setPersistentAgents] = useState<
-    OrrenPersistentAgentSummary[]
-  >([]);
-
-  const authIdentityKeyRef = useRef(authIdentityKey);
-  authIdentityKeyRef.current = authIdentityKey;
-  const reportErrorRef = useRef(reportError);
-  reportErrorRef.current = reportError;
-  const onSessionChangeRef = useRef(onSessionChange);
-  onSessionChangeRef.current = onSessionChange;
-
-  useNativeIdentityReset(params, setSessions, setPersistentAgents);
 
   const refreshSessions = useCallback(async () => {
     if (designPreview || isNativeClientInvalidated(client)) return;
@@ -408,7 +410,11 @@ export function useNativeSessions(params: UseNativeSessionsParams) {
       sessionEpochRef.current !== epoch ||
       authIdentityKeyRef.current !== capturedIdentity ||
       isNativeClientInvalidated(client);
-    setIsLoadingSessions(true);
+    setLoadingSessionsState({
+      authIdentityKey: capturedIdentity,
+      epoch,
+      loading: true,
+    });
     try {
       const list = await client.listSessions({
         agentId: selectedAgentId ?? undefined,
@@ -423,10 +429,25 @@ export function useNativeSessions(params: UseNativeSessionsParams) {
       }
     } finally {
       if (!isStale()) {
-        setIsLoadingSessions(false);
+        setLoadingSessionsState((prev) =>
+          prev.authIdentityKey === capturedIdentity && prev.epoch === epoch
+            ? { ...prev, loading: false }
+            : prev
+        );
       }
     }
-  }, [archiveFilter, client, designPreview, selectedAgentId, sessionEpochRef, sessionSearch]);
+  }, [
+    archiveFilter,
+    authIdentityKeyRef,
+    client,
+    designPreview,
+    reportErrorRef,
+    selectedAgentId,
+    sessionEpochRef,
+    sessionSearch,
+    setLoadingSessionsState,
+    setSessions,
+  ]);
 
   useEffect(() => {
     if (designPreview || !client.getApiBaseUrl()) return;
@@ -461,7 +482,11 @@ export function useNativeSessions(params: UseNativeSessionsParams) {
         sessionEpochRef.current !== epoch ||
         authIdentityKeyRef.current !== capturedIdentity ||
         isNativeClientInvalidated(client);
-      setIsLoadingSteps(true);
+      setLoadingStepsState({
+        authIdentityKey: capturedIdentity,
+        sessionId,
+        loading: true,
+      });
       try {
         const data = await client.getSession(sessionId);
         if (isStale()) return;
@@ -481,18 +506,28 @@ export function useNativeSessions(params: UseNativeSessionsParams) {
         reportErrorRef.current(err);
       } finally {
         if (!isStale()) {
-          setIsLoadingSteps(false);
+          setLoadingStepsState((prev) =>
+            prev.authIdentityKey === capturedIdentity &&
+            prev.sessionId === sessionId
+              ? { ...prev, loading: false }
+              : prev
+          );
         }
       }
     },
     [
+      authIdentityKeyRef,
       client,
       designPreview,
+      onSessionChangeRef,
+      reportErrorRef,
       sessionEpochRef,
+      setLoadingStepsState,
       setPendingApprovals,
       setPendingQuestions,
       setQueue,
       setSelectedAgentId,
+      setSessions,
       setSteps,
     ]
   );
@@ -514,12 +549,101 @@ export function useNativeSessions(params: UseNativeSessionsParams) {
         reportErrorRef.current(err);
       }
     }
-  }, [client, designPreview, sessionEpochRef]);
+  }, [authIdentityKeyRef, client, designPreview, reportErrorRef, sessionEpochRef, setPersistentAgents]);
+
+  return { refreshSessions, loadSessionDetail, refreshPersistentAgents };
+}
+
+export function useNativeSessions(params: UseNativeSessionsParams) {
+  const {
+    authIdentityKey,
+    activeSessionId,
+    sessionEpochRef,
+    reportError,
+    onSessionChange,
+  } = params;
+
+  const [sessions, setSessions] = useState<OrrenSession[]>([]);
+  const [archiveFilter, setArchiveFilter] =
+    useState<OrrenSessionArchiveFilter>("active");
+  const [sessionSearch, setSessionSearch] = useState("");
+  const [loadingSessionsState, setLoadingSessionsState] = useState<{
+    authIdentityKey: string;
+    epoch: number;
+    loading: boolean;
+  }>(() => ({
+    authIdentityKey,
+    epoch: sessionEpochRef.current,
+    loading: false,
+  }));
+  const [loadingStepsState, setLoadingStepsState] = useState<{
+    authIdentityKey: string;
+    sessionId: string | null;
+    loading: boolean;
+  }>(() => ({
+    authIdentityKey,
+    sessionId: activeSessionId,
+    loading: false,
+  }));
+  const [persistentAgents, setPersistentAgents] = useState<
+    OrrenPersistentAgentSummary[]
+  >([]);
+
+  const authIdentityKeyRef = useRef(authIdentityKey);
+  authIdentityKeyRef.current = authIdentityKey;
+  const reportErrorRef = useRef(reportError);
+  reportErrorRef.current = reportError;
+  const onSessionChangeRef = useRef(onSessionChange);
+  onSessionChangeRef.current = onSessionChange;
+
+  const resetLoadingFlags = useCallback(() => {
+    setLoadingSessionsState({
+      authIdentityKey: authIdentityKeyRef.current,
+      epoch: sessionEpochRef.current,
+      loading: false,
+    });
+    setLoadingStepsState({
+      authIdentityKey: authIdentityKeyRef.current,
+      sessionId: null,
+      loading: false,
+    });
+  }, [sessionEpochRef]);
+
+  useNativeIdentityReset(
+    params,
+    setSessions,
+    setPersistentAgents,
+    resetLoadingFlags
+  );
+
+  const isLoadingSessions =
+    loadingSessionsState.loading &&
+    loadingSessionsState.authIdentityKey === authIdentityKey &&
+    loadingSessionsState.epoch === sessionEpochRef.current;
+  const isLoadingSteps =
+    loadingStepsState.loading &&
+    loadingStepsState.authIdentityKey === authIdentityKey &&
+    loadingStepsState.sessionId === activeSessionId;
+
+  const { refreshSessions, loadSessionDetail, refreshPersistentAgents } =
+    useNativeSessionQueries(
+      params,
+      authIdentityKeyRef,
+      reportErrorRef,
+      onSessionChangeRef,
+      archiveFilter,
+      sessionSearch,
+      setSessions,
+      setPersistentAgents,
+      setLoadingSessionsState,
+      setLoadingStepsState
+    );
 
   const lifecycle = useSessionLifecycleActions(
     params,
     authIdentityKeyRef,
     setSessions,
+    resetLoadingFlags,
     refreshSessions,
     loadSessionDetail
   );

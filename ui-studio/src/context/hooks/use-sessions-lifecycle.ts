@@ -91,6 +91,29 @@ export interface UseSessionsLifecycleParams {
   onAgentChange?: (agentId: string) => void;
 }
 
+function isClientInvalidated(client: OrrenRestClient | null | undefined): boolean {
+  return Boolean(
+    client &&
+      typeof client.isAuthInvalidated === "function" &&
+      client.isAuthInvalidated()
+  );
+}
+
+function isAbortError(err: unknown): boolean {
+  return err instanceof Error && err.name === "AbortError";
+}
+
+function isAuthInvalidated(
+  authIdentityKeyRef: React.MutableRefObject<string>,
+  expectedIdentity: string,
+  capturedClient?: OrrenRestClient | null
+): boolean {
+  return (
+    authIdentityKeyRef.current !== expectedIdentity ||
+    isClientInvalidated(capturedClient)
+  );
+}
+
 function mergeUniqueSessions(
   existing: OrrenSession[],
   incoming: OrrenSession[]
@@ -129,7 +152,10 @@ function useSessionSyncEffects(
     setPreviewArchivedLimit: React.Dispatch<React.SetStateAction<number>>;
     setPreviewAllSessions: React.Dispatch<React.SetStateAction<OrrenSession[]>>;
     setSessionArchiveFilter: React.Dispatch<React.SetStateAction<OrrenSessionArchiveFilter>>;
+    setArchivingSessionId: React.Dispatch<React.SetStateAction<string | null>>;
+    setSwitchingAgent: React.Dispatch<React.SetStateAction<boolean>>;
   },
+  authIdentityKey: string,
   refreshSessions: () => Promise<void>,
   loadSessionSteps: (
     sessionId: string,
@@ -138,27 +164,6 @@ function useSessionSyncEffects(
   ) => Promise<void>,
   loadArchivedSessions: (opts?: { append?: boolean }) => Promise<void>
 ) {
-  const computedAuthIdentityKey = useMemo(
-    () =>
-      deriveAuthIdentityKey({
-        authToken: params.authToken,
-        userId: params.userId,
-        organizationId: params.organizationId,
-        publicEmbedId: params.publicEmbedId,
-        proxyUrl: params.proxyUrl,
-        gatewayUrl: params.gatewayUrl,
-      }),
-    [
-      params.authToken,
-      params.userId,
-      params.organizationId,
-      params.publicEmbedId,
-      params.proxyUrl,
-      params.gatewayUrl,
-    ]
-  );
-  const authIdentityKey = params.authIdentityKey ?? computedAuthIdentityKey;
-
   useEffect(() => {
     const p = paramsRef.current;
     p.resetStreamingState();
@@ -167,6 +172,8 @@ function useSessionSyncEffects(
     p.setSessionFeedbackList([]);
     p.setPendingAttachments([]);
     p.setSessionFiles([]);
+    setters.setArchivingSessionId(null);
+    setters.setSwitchingAgent(false);
     setters.setSessionsLoading(false);
     setters.setSessionsLoadingMore(false);
     setters.setSessionsNextCursor(null);
@@ -391,6 +398,7 @@ function useArchivedSessionsList(
 function useLoadSessionSteps(
   params: UseSessionsLifecycleParams,
   paramsRef: React.MutableRefObject<UseSessionsLifecycleParams>,
+  authIdentityKeyRef: React.MutableRefObject<string>,
   previewAllSessions: OrrenSession[],
   sessionArchiveFilter: OrrenSessionArchiveFilter
 ) {
@@ -413,16 +421,27 @@ function useLoadSessionSteps(
         if (found?.agentId) p.setSelectedAgentId(found.agentId);
         return;
       }
-      if (!p.clientRef.current || !p.hasLiveCredentials) return;
-      const epoch = p.sessionEpoch.current;
+      const capturedClient = p.clientRef.current;
+      if (
+        !capturedClient ||
+        !p.hasLiveCredentials ||
+        isClientInvalidated(capturedClient)
+      ) {
+        return;
+      }
+      const expectedIdentity = authIdentityKeyRef.current;
+      const initialEpoch = p.sessionEpoch.current;
+      const isStale = () =>
+        paramsRef.current.sessionEpoch.current !== initialEpoch ||
+        isAuthInvalidated(authIdentityKeyRef, expectedIdentity, capturedClient);
       if (attachIfRunning && !keepInitialSteps) {
         p.setStepsLoading(true);
         p.setSteps([]);
         p.setMessageQueue(EMPTY_MESSAGE_QUEUE);
       }
       try {
-        const res = await p.clientRef.current.getSession(sessionId);
-        if (p.sessionEpoch.current !== epoch) return;
+        const res = await capturedClient.getSession(sessionId);
+        if (isStale()) return;
         p.setSteps(res.steps ?? []);
         p.setActiveAgentVersion(res.agentVersion ?? null);
         p.setActiveSessionDoc(res.session ?? null);
@@ -451,8 +470,8 @@ function useLoadSessionSteps(
             res.session?.status === "waiting_for_approval" ||
             res.session?.status === "waiting_for_input")
         ) {
-          const runsRes = await p.clientRef.current.listRuns(sessionId).catch(() => null);
-          if (p.sessionEpoch.current !== epoch) return;
+          const runsRes = await capturedClient.listRuns(sessionId).catch(() => null);
+          if (isStale()) return;
           const runningRun = runsRes?.runs?.find(
             (r) =>
               r.status === "running" ||
@@ -462,16 +481,16 @@ function useLoadSessionSteps(
           if (runningRun) void p.attachToRunStream(sessionId, runningRun._id);
         }
       } catch (err) {
-        if (p.sessionEpoch.current === epoch) {
+        if (!isStale() && !isAbortError(err)) {
           p.setError(err instanceof Error ? err.message : "Failed to load session.");
         }
       } finally {
-        if (attachIfRunning && p.sessionEpoch.current === epoch) {
+        if (attachIfRunning && !isStale()) {
           p.setStepsLoading(false);
         }
       }
     },
-    [paramsRef, previewAllSessions, sessionArchiveFilter]
+    [authIdentityKeyRef, paramsRef, previewAllSessions, sessionArchiveFilter]
   );
 
   useEffect(() => {
@@ -501,44 +520,34 @@ function filterPreviewSessions(
   });
 }
 
-export function useSessionsLifecycle(params: UseSessionsLifecycleParams) {
-  const paramsRef = useRef(params);
-  paramsRef.current = params;
-
-  const [previewAllSessions, setPreviewAllSessions] = useState<OrrenSession[]>(() => [
-    ...ORREN_SAMPLE_SESSIONS,
-  ]);
-  const [sessionsLoading, setSessionsLoading] = useState(false);
-  const [sessionsLoadingMore, setSessionsLoadingMore] = useState(false);
-  const [sessionsNextCursor, setSessionsNextCursor] = useState<string | null>(null);
-  const [gatewaySessionsHasMore, setGatewaySessionsHasMore] = useState(false);
-  const [previewActiveLimit, setPreviewActiveLimit] = useState(SESSIONS_PAGE_SIZE);
-  const [sessionSearch, setSessionSearch] = useState("");
-  const [sessionArchiveFilter, setSessionArchiveFilter] =
-    useState<OrrenSessionArchiveFilter>("active");
-  const [archivingSessionId, setArchivingSessionId] = useState<string | null>(null);
-  const [switchingAgent, setSwitchingAgent] = useState(false);
-
-  const hasHostList =
-    params.mode === "live" &&
-    sessionArchiveFilter === "active" &&
-    !sessionSearch.trim() &&
-    params.liveSessions !== undefined;
-  const sessions =
-    hasHostList && params.liveSessions ? params.liveSessions : params.gatewaySessions;
-  const sessionsHasMore = hasHostList
-    ? Boolean(params.liveSessionsHasMore)
-    : gatewaySessionsHasMore;
-  const effectiveSessionsLoadingMore = hasHostList
-    ? Boolean(params.liveSessionsLoadingMore)
-    : sessionsLoadingMore;
-
-  const loadSessionSteps = useLoadSessionSteps(
-    params,
-    paramsRef,
-    previewAllSessions,
-    sessionArchiveFilter
-  );
+function useActiveSessionsPagination(
+  paramsRef: React.MutableRefObject<UseSessionsLifecycleParams>,
+  refreshSessionsRef: UseSessionsLifecycleParams["refreshSessionsRef"],
+  hasHostList: boolean,
+  previewAllSessions: OrrenSession[],
+  sessionArchiveFilter: OrrenSessionArchiveFilter,
+  sessionSearch: string,
+  state: {
+    sessionsLoadingMore: boolean;
+    sessionsNextCursor: string | null;
+    previewActiveLimit: number;
+    setSessionsLoading: React.Dispatch<React.SetStateAction<boolean>>;
+    setSessionsLoadingMore: React.Dispatch<React.SetStateAction<boolean>>;
+    setSessionsNextCursor: React.Dispatch<React.SetStateAction<string | null>>;
+    setGatewaySessionsHasMore: React.Dispatch<React.SetStateAction<boolean>>;
+    setPreviewActiveLimit: React.Dispatch<React.SetStateAction<number>>;
+  }
+) {
+  const {
+    sessionsLoadingMore,
+    sessionsNextCursor,
+    previewActiveLimit,
+    setSessionsLoading,
+    setSessionsLoadingMore,
+    setSessionsNextCursor,
+    setGatewaySessionsHasMore,
+    setPreviewActiveLimit,
+  } = state;
 
   const refreshSessions = useCallback(async () => {
     const p = paramsRef.current;
@@ -580,11 +589,11 @@ export function useSessionsLifecycle(params: UseSessionsLifecycleParams) {
     } finally {
       if (p.sessionEpoch.current === epoch) setSessionsLoading(false);
     }
-  }, [hasHostList, previewActiveLimit, previewAllSessions, sessionArchiveFilter, sessionSearch]);
+  }, [hasHostList, paramsRef, previewActiveLimit, previewAllSessions, sessionArchiveFilter, sessionSearch, setGatewaySessionsHasMore, setSessionsLoading, setSessionsNextCursor]);
 
   useEffect(() => {
-    params.refreshSessionsRef.current = refreshSessions;
-  }, [params.refreshSessionsRef, refreshSessions]);
+    refreshSessionsRef.current = refreshSessions;
+  }, [refreshSessionsRef, refreshSessions]);
 
   const loadMoreSessions = useCallback(async () => {
     const p = paramsRef.current;
@@ -619,7 +628,96 @@ export function useSessionsLifecycle(params: UseSessionsLifecycleParams) {
         setSessionsLoadingMore(false);
       }
     }
-  }, [hasHostList, sessionArchiveFilter, sessionSearch, sessionsLoadingMore, sessionsNextCursor]);
+  }, [hasHostList, paramsRef, sessionArchiveFilter, sessionSearch, sessionsLoadingMore, sessionsNextCursor, setGatewaySessionsHasMore, setPreviewActiveLimit, setSessionsLoadingMore, setSessionsNextCursor]);
+
+  return { refreshSessions, loadMoreSessions };
+}
+
+export function useSessionsLifecycle(params: UseSessionsLifecycleParams) {
+  const paramsRef = useRef(params);
+  paramsRef.current = params;
+
+  const computedAuthIdentityKey = useMemo(
+    () =>
+      deriveAuthIdentityKey({
+        authToken: params.authToken,
+        userId: params.userId,
+        organizationId: params.organizationId,
+        publicEmbedId: params.publicEmbedId,
+        proxyUrl: params.proxyUrl,
+        gatewayUrl: params.gatewayUrl,
+      }),
+    [
+      params.authToken,
+      params.userId,
+      params.organizationId,
+      params.publicEmbedId,
+      params.proxyUrl,
+      params.gatewayUrl,
+    ]
+  );
+  const authIdentityKey = params.authIdentityKey ?? computedAuthIdentityKey;
+  const authIdentityKeyRef = useRef(authIdentityKey);
+  authIdentityKeyRef.current = authIdentityKey;
+
+  const [previewAllSessions, setPreviewAllSessions] = useState<OrrenSession[]>(() => [
+    ...ORREN_SAMPLE_SESSIONS,
+  ]);
+  const [sessionsLoading, setSessionsLoading] = useState(false);
+  const [sessionsLoadingMore, setSessionsLoadingMore] = useState(false);
+  const [sessionsNextCursor, setSessionsNextCursor] = useState<string | null>(null);
+  const [gatewaySessionsHasMore, setGatewaySessionsHasMore] = useState(false);
+  const [previewActiveLimit, setPreviewActiveLimit] = useState(SESSIONS_PAGE_SIZE);
+  const [sessionSearch, setSessionSearch] = useState("");
+  const [sessionArchiveFilter, setSessionArchiveFilter] =
+    useState<OrrenSessionArchiveFilter>("active");
+  const [archivingSessionId, setArchivingSessionId] = useState<string | null>(null);
+  const [switchingAgent, setSwitchingAgent] = useState(false);
+
+  useEffect(() => {
+    setSwitchingAgent(false);
+    setArchivingSessionId(null);
+  }, [authIdentityKey, params.activeSessionId]);
+
+  const hasHostList =
+    params.mode === "live" &&
+    sessionArchiveFilter === "active" &&
+    !sessionSearch.trim() &&
+    params.liveSessions !== undefined;
+  const { refreshSessions, loadMoreSessions } = useActiveSessionsPagination(
+    paramsRef,
+    params.refreshSessionsRef,
+    hasHostList,
+    previewAllSessions,
+    sessionArchiveFilter,
+    sessionSearch,
+    {
+      sessionsLoadingMore,
+      sessionsNextCursor,
+      previewActiveLimit,
+      setSessionsLoading,
+      setSessionsLoadingMore,
+      setSessionsNextCursor,
+      setGatewaySessionsHasMore,
+      setPreviewActiveLimit,
+    }
+  );
+  const sessions =
+    hasHostList && params.liveSessions ? params.liveSessions : params.gatewaySessions;
+  const sessionsHasMore = hasHostList
+    ? Boolean(params.liveSessionsHasMore)
+    : gatewaySessionsHasMore;
+  const effectiveSessionsLoadingMore = hasHostList
+    ? Boolean(params.liveSessionsLoadingMore)
+    : sessionsLoadingMore;
+
+  const loadSessionSteps = useLoadSessionSteps(
+    params,
+    paramsRef,
+    authIdentityKeyRef,
+    previewAllSessions,
+    sessionArchiveFilter
+  );
 
   const archived = useArchivedSessionsList(paramsRef, previewAllSessions, sessionSearch);
 
@@ -643,7 +741,10 @@ export function useSessionsLifecycle(params: UseSessionsLifecycleParams) {
       setPreviewArchivedLimit: archived.setPreviewArchivedLimit,
       setPreviewAllSessions,
       setSessionArchiveFilter,
+      setArchivingSessionId,
+      setSwitchingAgent,
     },
+    authIdentityKey,
     refreshSessions,
     loadSessionSteps,
     archived.loadArchivedSessions

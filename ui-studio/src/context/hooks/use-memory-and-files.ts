@@ -230,6 +230,29 @@ function useMemoryApi(
   };
 }
 
+function isClientInvalidated(client: OrrenRestClient | null | undefined): boolean {
+  return Boolean(
+    client &&
+      typeof client.isAuthInvalidated === "function" &&
+      client.isAuthInvalidated()
+  );
+}
+
+function isAbortError(err: unknown): boolean {
+  return err instanceof Error && err.name === "AbortError";
+}
+
+function isAuthInvalidated(
+  authIdentityKeyRef: React.MutableRefObject<string | undefined>,
+  expectedIdentity: string | undefined,
+  capturedClient?: OrrenRestClient | null
+): boolean {
+  return (
+    authIdentityKeyRef.current !== expectedIdentity ||
+    isClientInvalidated(capturedClient)
+  );
+}
+
 async function resolveUploadSessionId(
   params: Pick<
     UseMemoryAndFilesParams,
@@ -238,9 +261,15 @@ async function resolveUploadSessionId(
     | "persistentPayloadRef"
     | "effectiveSelectedAgentId"
     | "clientRef"
+    | "sessionEpoch"
     | "setActiveSessionId"
     | "createNewSession"
-  >
+  > & {
+    capturedClient: OrrenRestClient;
+    authIdentityKeyRef: React.MutableRefObject<string | undefined>;
+    expectedIdentity: string | undefined;
+    initialEpoch: number;
+  }
 ): Promise<string | null> {
   if (params.activeSessionId) return params.activeSessionId;
   if (params.persistentMode) {
@@ -251,14 +280,33 @@ async function resolveUploadSessionId(
       params.setActiveSessionId(existingThread.sessionId);
       return existingThread.sessionId;
     }
-    if (targetAgent && params.clientRef.current) {
-      const opened = await params.clientRef.current.openPersistentAgent(targetAgent);
+    if (targetAgent && !isClientInvalidated(params.capturedClient)) {
+      const opened = await params.capturedClient.openPersistentAgent(targetAgent);
+      if (
+        isAuthInvalidated(
+          params.authIdentityKeyRef,
+          params.expectedIdentity,
+          params.capturedClient
+        ) ||
+        params.sessionEpoch.current !== params.initialEpoch
+      ) {
+        return null;
+      }
       params.setActiveSessionId(opened.session._id);
       return opened.session._id;
     }
     return null;
   }
   const created = await params.createNewSession();
+  if (
+    isAuthInvalidated(
+      params.authIdentityKeyRef,
+      params.expectedIdentity,
+      params.capturedClient
+    )
+  ) {
+    return null;
+  }
   return created ? created._id : null;
 }
 
@@ -267,6 +315,8 @@ function useSessionFileDeletion(params: {
   readOnly: boolean;
   activeSessionId: string | null;
   clientRef: React.MutableRefObject<OrrenRestClient | null>;
+  sessionEpoch: React.MutableRefObject<number>;
+  authIdentityKeyRef: React.MutableRefObject<string | undefined>;
   setPendingAttachments: React.Dispatch<React.SetStateAction<OrrenUploadedFile[]>>;
   setSessionFiles: React.Dispatch<React.SetStateAction<OrrenUploadedFile[]>>;
   setError: React.Dispatch<React.SetStateAction<string | null>>;
@@ -276,6 +326,8 @@ function useSessionFileDeletion(params: {
     readOnly,
     activeSessionId,
     clientRef,
+    sessionEpoch,
+    authIdentityKeyRef,
     setPendingAttachments,
     setSessionFiles,
     setError,
@@ -283,36 +335,238 @@ function useSessionFileDeletion(params: {
 
   const removeAttachment = useCallback(
     async (fileId: string) => {
+      const capturedClient = clientRef.current;
+      const expectedIdentity = authIdentityKeyRef.current;
+      const initialEpoch = sessionEpoch.current;
+      const targetSessionId = activeSessionId;
       setPendingAttachments((prev) => prev.filter((f) => f._id !== fileId));
       setSessionFiles((prev) => prev.filter((f) => f._id !== fileId));
-      if (mode === "live" && activeSessionId && clientRef.current) {
+      if (
+        mode === "live" &&
+        targetSessionId &&
+        capturedClient &&
+        !isAuthInvalidated(authIdentityKeyRef, expectedIdentity, capturedClient)
+      ) {
         try {
-          await clientRef.current.deleteFile(activeSessionId, fileId);
+          await capturedClient.deleteFile(targetSessionId, fileId);
+          if (
+            isAuthInvalidated(authIdentityKeyRef, expectedIdentity, capturedClient) ||
+            sessionEpoch.current !== initialEpoch
+          ) {
+            return;
+          }
         } catch {
           // ignore cleanup failure
         }
       }
     },
-    [activeSessionId, clientRef, mode, setPendingAttachments, setSessionFiles]
+    [
+      activeSessionId,
+      authIdentityKeyRef,
+      clientRef,
+      mode,
+      sessionEpoch,
+      setPendingAttachments,
+      setSessionFiles,
+    ]
   );
 
   const deleteSessionFile = useCallback(
     async (fileId: string) => {
       if (readOnly) return;
+      const capturedClient = clientRef.current;
+      const expectedIdentity = authIdentityKeyRef.current;
+      const initialEpoch = sessionEpoch.current;
+      const targetSessionId = activeSessionId;
+      if (
+        mode === "live" &&
+        (!targetSessionId ||
+          !capturedClient ||
+          isAuthInvalidated(authIdentityKeyRef, expectedIdentity, capturedClient))
+      ) {
+        return;
+      }
       setSessionFiles((prev) => prev.filter((f) => f._id !== fileId));
       setPendingAttachments((prev) => prev.filter((f) => f._id !== fileId));
-      if (mode === "live" && activeSessionId && clientRef.current) {
+      if (mode === "live" && targetSessionId && capturedClient) {
         try {
-          await clientRef.current.deleteFile(activeSessionId, fileId);
+          await capturedClient.deleteFile(targetSessionId, fileId);
+          if (
+            isAuthInvalidated(authIdentityKeyRef, expectedIdentity, capturedClient) ||
+            sessionEpoch.current !== initialEpoch
+          ) {
+            return;
+          }
         } catch (err) {
+          if (
+            isAuthInvalidated(authIdentityKeyRef, expectedIdentity, capturedClient) ||
+            sessionEpoch.current !== initialEpoch ||
+            isAbortError(err)
+          ) {
+            return;
+          }
           setError(err instanceof Error ? err.message : "Failed to delete file.");
         }
       }
     },
-    [activeSessionId, clientRef, mode, readOnly, setError, setPendingAttachments, setSessionFiles]
+    [
+      activeSessionId,
+      authIdentityKeyRef,
+      clientRef,
+      mode,
+      readOnly,
+      sessionEpoch,
+      setError,
+      setPendingAttachments,
+      setSessionFiles,
+    ]
   );
 
   return { removeAttachment, deleteSessionFile };
+}
+
+function useUploadAttachment(params: {
+  mode: "live" | "preview";
+  readOnly: boolean;
+  persistentMode: boolean;
+  allowFileUploads: boolean;
+  hasLiveCredentials: boolean;
+  activeSessionId: string | null;
+  effectiveSelectedAgentId: string | null;
+  clientRef: React.MutableRefObject<OrrenRestClient | null>;
+  sessionEpoch: React.MutableRefObject<number>;
+  authIdentityKeyRef: React.MutableRefObject<string | undefined>;
+  persistentPayloadRef: React.MutableRefObject<OrrenPersistentListPayload | null>;
+  gallery: ReturnType<typeof useOrrenImageGallery>;
+  setUploadingFile: React.Dispatch<React.SetStateAction<boolean>>;
+  setPendingAttachments: React.Dispatch<React.SetStateAction<OrrenUploadedFile[]>>;
+  setSessionFiles: React.Dispatch<React.SetStateAction<OrrenUploadedFile[]>>;
+  setActiveSessionId: React.Dispatch<React.SetStateAction<string | null>>;
+  setError: React.Dispatch<React.SetStateAction<string | null>>;
+  createNewSession: (overrides?: CreateSessionOverrides) => Promise<OrrenSession | null>;
+}) {
+  const {
+    mode,
+    readOnly,
+    persistentMode,
+    allowFileUploads,
+    hasLiveCredentials,
+    activeSessionId,
+    effectiveSelectedAgentId,
+    clientRef,
+    sessionEpoch,
+    authIdentityKeyRef,
+    persistentPayloadRef,
+    gallery,
+    setUploadingFile,
+    setPendingAttachments,
+    setSessionFiles,
+    setActiveSessionId,
+    setError,
+    createNewSession,
+  } = params;
+
+  return useCallback(
+    async (file: File) => {
+      if (readOnly || !allowFileUploads) return;
+      if (mode === "preview") {
+        const fakeId = `sim_file_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+        const fake: OrrenUploadedFile = {
+          _id: fakeId,
+          filename: file.name,
+          mimeType: file.type || "application/octet-stream",
+          sizeBytes: file.size,
+          status: "ready",
+        };
+        gallery.registerLocalPreviewUrl(fakeId, file);
+        setPendingAttachments((prev) => [...prev, fake]);
+        setSessionFiles((prev) => [fake, ...prev]);
+        return;
+      }
+      const capturedClient = clientRef.current;
+      if (!capturedClient || !hasLiveCredentials || isClientInvalidated(capturedClient)) {
+        return;
+      }
+      const expectedIdentity = authIdentityKeyRef.current;
+      const initialEpoch = sessionEpoch.current;
+      const hadActiveSession = Boolean(activeSessionId);
+      let activeEpoch = initialEpoch;
+      setUploadingFile(true);
+      setError(null);
+      try {
+        const sessionId = await resolveUploadSessionId({
+          activeSessionId,
+          persistentMode,
+          persistentPayloadRef,
+          effectiveSelectedAgentId,
+          clientRef,
+          sessionEpoch,
+          setActiveSessionId,
+          createNewSession,
+          capturedClient,
+          authIdentityKeyRef,
+          expectedIdentity,
+          initialEpoch,
+        });
+        if (
+          !sessionId ||
+          isAuthInvalidated(authIdentityKeyRef, expectedIdentity, capturedClient) ||
+          ((hadActiveSession || persistentMode) &&
+            sessionEpoch.current !== initialEpoch)
+        ) {
+          return;
+        }
+        activeEpoch =
+          hadActiveSession || persistentMode ? initialEpoch : sessionEpoch.current;
+        const uploaded = await capturedClient.uploadFile(sessionId, file);
+        if (
+          isAuthInvalidated(authIdentityKeyRef, expectedIdentity, capturedClient) ||
+          sessionEpoch.current !== activeEpoch
+        ) {
+          return;
+        }
+        gallery.registerLocalPreviewUrl(uploaded._id, file);
+        setPendingAttachments((prev) => [...prev, uploaded]);
+        setSessionFiles((prev) => [uploaded, ...prev]);
+      } catch (err) {
+        if (
+          isAuthInvalidated(authIdentityKeyRef, expectedIdentity, capturedClient) ||
+          sessionEpoch.current !== activeEpoch ||
+          isAbortError(err)
+        ) {
+          return;
+        }
+        setError(err instanceof Error ? err.message : "Failed to upload file.");
+      } finally {
+        if (
+          !isAuthInvalidated(authIdentityKeyRef, expectedIdentity, capturedClient) &&
+          sessionEpoch.current === activeEpoch
+        ) {
+          setUploadingFile(false);
+        }
+      }
+    },
+    [
+      activeSessionId,
+      allowFileUploads,
+      authIdentityKeyRef,
+      clientRef,
+      createNewSession,
+      effectiveSelectedAgentId,
+      gallery,
+      hasLiveCredentials,
+      mode,
+      persistentMode,
+      persistentPayloadRef,
+      readOnly,
+      sessionEpoch,
+      setActiveSessionId,
+      setError,
+      setPendingAttachments,
+      setSessionFiles,
+      setUploadingFile,
+    ]
+  );
 }
 
 export function useMemoryAndFiles(params: UseMemoryAndFilesParams) {
@@ -343,6 +597,10 @@ export function useMemoryAndFiles(params: UseMemoryAndFilesParams) {
   const prevAuthIdentityKeyRef = useRef(authIdentityKey);
 
   useEffect(() => {
+    setUploadingFile(false);
+  }, [authIdentityKey, activeSessionId]);
+
+  useEffect(() => {
     if (prevAuthIdentityKeyRef.current === authIdentityKey) return;
     prevAuthIdentityKeyRef.current = authIdentityKey;
     setSessionFiles([]);
@@ -352,8 +610,11 @@ export function useMemoryAndFiles(params: UseMemoryAndFilesParams) {
 
   const loadGalleryFile = useCallback(
     async (fileId: string) => {
-      if (!activeSessionId || !clientRef.current) return null;
-      return clientRef.current.downloadFileBlob(activeSessionId, fileId);
+      const capturedClient = clientRef.current;
+      if (!activeSessionId || !capturedClient || isClientInvalidated(capturedClient)) {
+        return null;
+      }
+      return capturedClient.downloadFileBlob(activeSessionId, fileId);
     },
     [activeSessionId, clientRef]
   );
@@ -371,25 +632,31 @@ export function useMemoryAndFiles(params: UseMemoryAndFilesParams) {
 
   const refreshSessionFilesFor = useCallback(
     async (sessionId: string) => {
-      if (mode !== "live" || !clientRef.current || !hasLiveCredentials) {
+      const capturedClient = clientRef.current;
+      if (
+        mode !== "live" ||
+        !capturedClient ||
+        !hasLiveCredentials ||
+        isClientInvalidated(capturedClient)
+      ) {
         setSessionFiles([]);
         return;
       }
-      const capturedEpoch = sessionEpoch.current;
-      const capturedAuthKey = authIdentityKeyRef.current;
+      const initialEpoch = sessionEpoch.current;
+      const expectedIdentity = authIdentityKeyRef.current;
       try {
-        const res = await clientRef.current.listFiles(sessionId);
+        const res = await capturedClient.listFiles(sessionId);
         if (
-          sessionEpoch.current !== capturedEpoch ||
-          authIdentityKeyRef.current !== capturedAuthKey
+          sessionEpoch.current !== initialEpoch ||
+          isAuthInvalidated(authIdentityKeyRef, expectedIdentity, capturedClient)
         ) {
           return;
         }
         setSessionFiles(res.files ?? []);
       } catch {
         if (
-          sessionEpoch.current !== capturedEpoch ||
-          authIdentityKeyRef.current !== capturedAuthKey
+          sessionEpoch.current !== initialEpoch ||
+          isAuthInvalidated(authIdentityKeyRef, expectedIdentity, capturedClient)
         ) {
           return;
         }
@@ -399,76 +666,34 @@ export function useMemoryAndFiles(params: UseMemoryAndFilesParams) {
     [clientRef, hasLiveCredentials, mode, sessionEpoch, setSessionFiles]
   );
 
-  const uploadAttachment = useCallback(
-    async (file: File) => {
-      if (readOnly || !config.behavior.allowFileUploads) return;
-      if (mode === "preview") {
-        const fakeId = `sim_file_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
-        const fake: OrrenUploadedFile = {
-          _id: fakeId,
-          filename: file.name,
-          mimeType: file.type || "application/octet-stream",
-          sizeBytes: file.size,
-          status: "ready",
-        };
-        gallery.registerLocalPreviewUrl(fakeId, file);
-        setPendingAttachments((prev) => [...prev, fake]);
-        setSessionFiles((prev) => [fake, ...prev]);
-        return;
-      }
-      if (!clientRef.current || !hasLiveCredentials) return;
-      const capturedAuthKey = authIdentityKeyRef.current;
-      setUploadingFile(true);
-      setError(null);
-      try {
-        const sessionId = await resolveUploadSessionId({
-          activeSessionId,
-          persistentMode,
-          persistentPayloadRef,
-          effectiveSelectedAgentId,
-          clientRef,
-          setActiveSessionId,
-          createNewSession,
-        });
-        if (!sessionId || authIdentityKeyRef.current !== capturedAuthKey) return;
-        const uploaded = await clientRef.current.uploadFile(sessionId, file);
-        if (authIdentityKeyRef.current !== capturedAuthKey) return;
-        gallery.registerLocalPreviewUrl(uploaded._id, file);
-        setPendingAttachments((prev) => [...prev, uploaded]);
-        setSessionFiles((prev) => [uploaded, ...prev]);
-      } catch (err) {
-        if (authIdentityKeyRef.current !== capturedAuthKey) return;
-        setError(err instanceof Error ? err.message : "Failed to upload file.");
-      } finally {
-        if (authIdentityKeyRef.current === capturedAuthKey) {
-          setUploadingFile(false);
-        }
-      }
-    },
-    [
-      activeSessionId,
-      clientRef,
-      config.behavior.allowFileUploads,
-      createNewSession,
-      effectiveSelectedAgentId,
-      gallery,
-      hasLiveCredentials,
-      mode,
-      persistentMode,
-      persistentPayloadRef,
-      readOnly,
-      setActiveSessionId,
-      setError,
-      setPendingAttachments,
-      setSessionFiles,
-    ]
-  );
+  const uploadAttachment = useUploadAttachment({
+    mode,
+    readOnly,
+    persistentMode,
+    allowFileUploads: config.behavior.allowFileUploads,
+    hasLiveCredentials,
+    activeSessionId,
+    effectiveSelectedAgentId,
+    clientRef,
+    sessionEpoch,
+    authIdentityKeyRef,
+    persistentPayloadRef,
+    gallery,
+    setUploadingFile,
+    setPendingAttachments,
+    setSessionFiles,
+    setActiveSessionId,
+    setError,
+    createNewSession,
+  });
 
   const { removeAttachment, deleteSessionFile } = useSessionFileDeletion({
     mode,
     readOnly,
     activeSessionId,
     clientRef,
+    sessionEpoch,
+    authIdentityKeyRef,
     setPendingAttachments,
     setSessionFiles,
     setError,

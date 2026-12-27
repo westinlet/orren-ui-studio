@@ -138,7 +138,7 @@ function useProviderAuthIdentityKey(props: OrrenProviderProps): string {
   );
 }
 
-function useScopedProviderPanels(
+export function useScopedProviderPanels(
   authIdentityKey: string,
   initialArtifactId: string | null | undefined,
   rawArtifacts: ReturnType<typeof useArtifactsState>,
@@ -157,104 +157,116 @@ function useScopedProviderPanels(
   const authIdentityKeyRef = useRef(authIdentityKey);
   authIdentityKeyRef.current = authIdentityKey;
   const prevKeyRef = useRef(authIdentityKey);
-  const { setActiveArtifactId, openArtifact: rawOpenArtifact, closeArtifact: rawCloseArtifact } =
-    rawArtifacts;
-  const { openDatabase: rawOpenDatabase, closeDatabase: rawCloseDatabase } = rawDatabases;
+  const {
+    setActiveArtifactId: rawSetActiveArtifactId,
+    openArtifact: rawOpenArtifact,
+    closeArtifact: rawCloseArtifact,
+  } = rawArtifacts;
+  const {
+    setActiveDatabaseId: rawSetActiveDatabaseId,
+    setActiveTableId: rawSetActiveTableId,
+    openDatabase: rawOpenDatabase,
+    closeDatabase: rawCloseDatabase,
+  } = rawDatabases;
 
   useEffect(() => {
     if (initialArtifactId) {
-      setArtifactSelection({
-        authIdentityKey: authIdentityKeyRef.current,
-        id: initialArtifactId,
-      });
+      setArtifactSelection({ authIdentityKey: authIdentityKeyRef.current, id: initialArtifactId });
     }
   }, [initialArtifactId]);
 
   useEffect(() => {
     if (prevKeyRef.current === authIdentityKey) return;
     prevKeyRef.current = authIdentityKey;
-    setActiveArtifactId(null);
+    rawArtifacts.setActiveArtifactId(null);
     rawCloseDatabase();
     setArtifactSelection({ authIdentityKey, id: null });
     setDatabaseSelection({ authIdentityKey, id: null, tableId: null });
-  }, [authIdentityKey, rawCloseDatabase, setActiveArtifactId]);
+  }, [authIdentityKey, rawArtifacts, rawCloseDatabase]);
 
   const activeArtifactId =
-    artifactSelection.authIdentityKey === authIdentityKey
-      ? artifactSelection.id
-      : null;
+    artifactSelection.authIdentityKey === authIdentityKey ? artifactSelection.id : null;
   const activeDatabaseId =
-    databaseSelection.authIdentityKey === authIdentityKey
-      ? databaseSelection.id
-      : null;
+    databaseSelection.authIdentityKey === authIdentityKey ? databaseSelection.id : null;
   const activeTableId =
-    databaseSelection.authIdentityKey === authIdentityKey
-      ? databaseSelection.tableId
-      : null;
+    databaseSelection.authIdentityKey === authIdentityKey ? databaseSelection.tableId : null;
 
   rawArtifacts.activeArtifactIdRef.current = activeArtifactId;
   rawDatabases.activeDatabaseIdRef.current = activeDatabaseId;
   rawDatabases.activeTableIdRef.current = activeTableId;
 
+  const setActiveArtifactId = useCallback<React.Dispatch<React.SetStateAction<string | null>>>(
+    (next) => {
+      const key = authIdentityKeyRef.current;
+      setArtifactSelection((prev) => {
+        const curr = prev.authIdentityKey === key ? prev.id : null;
+        return { authIdentityKey: key, id: typeof next === "function" ? next(curr) : next };
+      });
+      rawSetActiveArtifactId(next);
+    },
+    [rawSetActiveArtifactId]
+  );
+
   const openArtifact = useCallback(
     (artifactId: string) => {
-      setArtifactSelection({
-        authIdentityKey: authIdentityKeyRef.current,
-        id: artifactId,
-      });
+      setArtifactSelection({ authIdentityKey: authIdentityKeyRef.current, id: artifactId });
       rawOpenArtifact(artifactId);
     },
     [rawOpenArtifact]
   );
 
   const closeArtifact = useCallback(() => {
-    setArtifactSelection({
-      authIdentityKey: authIdentityKeyRef.current,
-      id: null,
-    });
+    setArtifactSelection({ authIdentityKey: authIdentityKeyRef.current, id: null });
     rawCloseArtifact();
   }, [rawCloseArtifact]);
 
+  const setActiveDatabaseId = useCallback<React.Dispatch<React.SetStateAction<string | null>>>(
+    (next) => {
+      const key = authIdentityKeyRef.current;
+      setDatabaseSelection((prev) => {
+        const same = prev.authIdentityKey === key;
+        const resolved = typeof next === "function" ? next(same ? prev.id : null) : next;
+        return { authIdentityKey: key, id: resolved, tableId: resolved === null ? null : same ? prev.tableId : null };
+      });
+      rawSetActiveDatabaseId(next);
+    },
+    [rawSetActiveDatabaseId]
+  );
+
+  const setActiveTableId = useCallback<React.Dispatch<React.SetStateAction<string | null>>>(
+    (next) => {
+      const key = authIdentityKeyRef.current;
+      setDatabaseSelection((prev) => {
+        const same = prev.authIdentityKey === key;
+        const resolved = typeof next === "function" ? next(same ? prev.tableId : null) : next;
+        return { authIdentityKey: key, id: same ? prev.id : null, tableId: resolved };
+      });
+      rawSetActiveTableId(next);
+    },
+    [rawSetActiveTableId]
+  );
+
   const openDatabase = useCallback(
     (databaseId: string, tableId?: string | null) => {
-      setDatabaseSelection({
-        authIdentityKey: authIdentityKeyRef.current,
-        id: databaseId,
-        tableId: tableId ?? null,
-      });
+      setDatabaseSelection({ authIdentityKey: authIdentityKeyRef.current, id: databaseId, tableId: tableId ?? null });
       rawOpenDatabase(databaseId, tableId);
     },
     [rawOpenDatabase]
   );
 
   const closeDatabase = useCallback(() => {
-    setDatabaseSelection({
-      authIdentityKey: authIdentityKeyRef.current,
-      id: null,
-      tableId: null,
-    });
+    setDatabaseSelection({ authIdentityKey: authIdentityKeyRef.current, id: null, tableId: null });
     rawCloseDatabase();
   }, [rawCloseDatabase]);
 
   const artifacts = useMemo(
-    () => ({
-      ...rawArtifacts,
-      activeArtifactId,
-      openArtifact,
-      closeArtifact,
-    }),
-    [activeArtifactId, closeArtifact, openArtifact, rawArtifacts]
+    () => ({ ...rawArtifacts, activeArtifactId, setActiveArtifactId, openArtifact, closeArtifact }),
+    [activeArtifactId, closeArtifact, openArtifact, rawArtifacts, setActiveArtifactId]
   );
 
   const databases = useMemo(
-    () => ({
-      ...rawDatabases,
-      activeDatabaseId,
-      activeTableId,
-      openDatabase,
-      closeDatabase,
-    }),
-    [activeDatabaseId, activeTableId, closeDatabase, openDatabase, rawDatabases]
+    () => ({ ...rawDatabases, activeDatabaseId, activeTableId, setActiveDatabaseId, setActiveTableId, openDatabase, closeDatabase }),
+    [activeDatabaseId, activeTableId, closeDatabase, openDatabase, rawDatabases, setActiveDatabaseId, setActiveTableId]
   );
 
   return { artifacts, databases };

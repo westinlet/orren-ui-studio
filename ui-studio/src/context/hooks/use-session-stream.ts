@@ -145,7 +145,8 @@ async function resolveOrOpenLiveSessionId(
   p: UseSessionStreamParams,
   capturedClient: OrrenRestClient,
   authIdentityKeyRef: React.MutableRefObject<string | undefined>,
-  capturedIdentity: string | undefined
+  capturedIdentity: string | undefined,
+  initialEpoch: number
 ): Promise<string | null> {
   if (p.activeSessionId) return p.activeSessionId;
   if (p.persistentMode) {
@@ -159,6 +160,7 @@ async function resolveOrOpenLiveSessionId(
     if (targetAgent) {
       const opened = await capturedClient.openPersistentAgent(targetAgent);
       if (
+        p.sessionEpoch.current !== initialEpoch ||
         isClientInvalidated(capturedClient) ||
         authIdentityKeyRef.current !== capturedIdentity
       ) {
@@ -360,14 +362,16 @@ async function executeLiveSendMessage(
       p,
       capturedClient,
       authIdentityKeyRef,
-      capturedIdentity
+      capturedIdentity,
+      initialEpoch
     );
   } catch (err) {
     if (
       !isAbortError(err) &&
       !isClientInvalidated(capturedClient) &&
       authIdentityKeyRef.current === capturedIdentity &&
-      (!hadActiveSession || p.sessionEpoch.current === initialEpoch)
+      ((!hadActiveSession && !p.persistentMode) ||
+        p.sessionEpoch.current === initialEpoch)
     ) {
       p.setError(err instanceof Error ? err.message : "Failed to open session.");
     }
@@ -377,11 +381,13 @@ async function executeLiveSendMessage(
     !sessionId ||
     isClientInvalidated(capturedClient) ||
     authIdentityKeyRef.current !== capturedIdentity ||
-    (hadActiveSession && p.sessionEpoch.current !== initialEpoch)
+    (hadActiveSession && p.sessionEpoch.current !== initialEpoch) ||
+    (p.persistentMode && p.sessionEpoch.current !== initialEpoch)
   ) {
     return;
   }
-  const epoch = hadActiveSession ? initialEpoch : p.sessionEpoch.current;
+  const epoch =
+    hadActiveSession || p.persistentMode ? initialEpoch : p.sessionEpoch.current;
   const isStale = () =>
     p.sessionEpoch.current !== epoch ||
     authIdentityKeyRef.current !== capturedIdentity ||

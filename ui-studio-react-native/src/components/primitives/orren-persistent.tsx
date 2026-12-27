@@ -1,7 +1,21 @@
-import React, { useEffect } from "react";
+import React, { useCallback, useEffect, useRef } from "react";
 import { FlatList, Pressable, Text, View, type StyleProp, type ViewStyle } from "react-native";
 import { useOrren } from "../../context/orren-provider";
 import { OrrenSessionHeader } from "./orren-session-header";
+
+function isAbortError(err: unknown): boolean {
+  return err instanceof Error && err.name === "AbortError";
+}
+
+function isClientInvalidated(
+  client: { isAuthInvalidated?: () => boolean } | null | undefined
+): boolean {
+  return Boolean(
+    client &&
+      typeof client.isAuthInvalidated === "function" &&
+      client.isAuthInvalidated()
+  );
+}
 
 export interface OrrenPersistentHeaderProps {
   style?: StyleProp<ViewStyle>;
@@ -70,18 +84,71 @@ export function OrrenPersistentAgentList({
   onSelectAgent,
 }: OrrenPersistentAgentListProps) {
   const {
+    authIdentityKey,
     client,
     persistentAgents,
     refreshPersistentAgents,
     selectedAgentId,
-    selectAgent,
     selectSession,
     theme,
   } = useOrren();
 
+  const mountedRef = useRef(true);
+  const authIdentityKeyRef = useRef(authIdentityKey);
+  authIdentityKeyRef.current = authIdentityKey;
+  const requestSeqRef = useRef(0);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      requestSeqRef.current += 1;
+    };
+  }, []);
+
+  useEffect(() => {
+    requestSeqRef.current += 1;
+  }, [authIdentityKey]);
+
   useEffect(() => {
     void refreshPersistentAgents();
   }, [refreshPersistentAgents]);
+
+  const handleSelectPersistentAgent = useCallback(
+    async (agentId: string, existingSessionId?: string) => {
+      const capturedClient = client;
+      const expectedIdentity = authIdentityKeyRef.current;
+      const seq = ++requestSeqRef.current;
+      const isStale = () =>
+        !mountedRef.current ||
+        requestSeqRef.current !== seq ||
+        authIdentityKeyRef.current !== expectedIdentity ||
+        isClientInvalidated(capturedClient);
+
+      if (isStale()) return;
+
+      let targetSessionId = existingSessionId;
+      if (!targetSessionId) {
+        try {
+          const opened = await capturedClient.openPersistentAgent(agentId);
+          if (isStale()) return;
+          targetSessionId = opened.session._id;
+          void refreshPersistentAgents();
+        } catch (err) {
+          if (isAbortError(err) || isStale()) {
+            return;
+          }
+          return;
+        }
+      }
+
+      if (!targetSessionId || isStale()) return;
+      await selectSession(targetSessionId);
+      if (isStale()) return;
+      onSelectAgent?.(agentId, targetSessionId);
+    },
+    [client, onSelectAgent, refreshPersistentAgents, selectSession]
+  );
 
   return (
     <View
@@ -112,23 +179,7 @@ export function OrrenPersistentAgentList({
           return (
             <Pressable
               onPress={() => {
-                void (async () => {
-                  let targetSessionId = item.sessionId;
-                  if (!targetSessionId) {
-                    try {
-                      const opened = await client.openPersistentAgent(item.agentId);
-                      targetSessionId = opened.session._id;
-                      void refreshPersistentAgents();
-                    } catch {
-                      // fall through to selectAgent
-                    }
-                  }
-                  await selectAgent(item.agentId);
-                  if (targetSessionId) {
-                    await selectSession(targetSessionId);
-                  }
-                  onSelectAgent?.(item.agentId, targetSessionId);
-                })();
+                void handleSelectPersistentAgent(item.agentId, item.sessionId);
               }}
               style={{
                 padding: 12,

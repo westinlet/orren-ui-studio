@@ -67,6 +67,28 @@ function captureSessionActionGuard(
   };
 }
 
+function buildPreviewSession(
+  overrides: CreateSessionOverrides | undefined,
+  targetAgentId: string | undefined,
+  targetAgentName: string | undefined
+): OrrenSession {
+  const now = Date.now();
+  return {
+    _id: `sample_new_${now}`,
+    title: overrides?.title || "New conversation",
+    status: "idle",
+    agentId: targetAgentId || "sample_agent_rev",
+    agentName: targetAgentName || "Assistant",
+    environmentSlug: "production",
+    totalInputTokens: 0,
+    totalOutputTokens: 0,
+    totalTokens: 0,
+    stepCount: 0,
+    createdAt: now,
+    updatedAt: now,
+  };
+}
+
 function useSessionCreateAndDraft(
   paramsRef: React.MutableRefObject<UseSessionsLifecycleParams>,
   stateRef: React.MutableRefObject<SessionActionState>,
@@ -89,22 +111,16 @@ function useSessionCreateAndDraft(
       const targetAgentInfo = p.agents.find((a) => a._id === targetAgentId);
 
       if (p.mode === "preview") {
-        const newId = `sample_new_${Date.now()}`;
-        const created: OrrenSession = {
-          _id: newId, title: overrides?.title || "New conversation", status: "idle",
-          agentId: targetAgentId || "sample_agent_rev", agentName: targetAgentInfo?.name || "Assistant",
-          environmentSlug: "production", totalInputTokens: 0, totalOutputTokens: 0,
-          totalTokens: 0, stepCount: 0, createdAt: Date.now(), updatedAt: Date.now(),
-        };
+        const created = buildPreviewSession(overrides, targetAgentId, targetAgentInfo?.name);
         stateRef.current.setPreviewAllSessions((prev) => [created, ...prev]);
         stateRef.current.setSessionArchiveFilter("active");
         p.setSessions((prev) => [created, ...prev]);
-        p.setPreviewStepsMap((prev) => ({ ...prev, [newId]: [] }));
-        p.setActiveSessionId(newId);
+        p.setPreviewStepsMap((prev) => ({ ...prev, [created._id]: [] }));
+        p.setActiveSessionId(created._id);
         p.setActiveSessionDoc(created);
         p.setSteps([]);
         p.setMessageQueue(EMPTY_MESSAGE_QUEUE);
-        p.onSessionChange?.(newId);
+        p.onSessionChange?.(created._id);
         return created;
       }
 
@@ -162,6 +178,8 @@ function useSessionCreateAndDraft(
     const p = paramsRef.current;
     if (p.readOnly || p.persistentMode) return;
     p.resetStreamingState();
+    stateRef.current.setSwitchingAgent(false);
+    stateRef.current.setArchivingSessionId(null);
     p.setActiveSessionId(null);
     p.setActiveSessionDoc(null);
     p.setActiveAgentVersion(null);
@@ -411,6 +429,8 @@ export function useSessionActions(
     async (sessionId: string) => {
       const p = paramsRef.current;
       p.resetStreamingState();
+      stateRef.current.setSwitchingAgent(false);
+      stateRef.current.setArchivingSessionId(null);
       p.setError(null);
       p.setPendingAttachments([]);
       p.setActiveSessionId(sessionId);

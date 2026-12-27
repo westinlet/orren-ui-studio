@@ -178,11 +178,17 @@ function applyPreviewToolApproval(
 
 function useFeedbackActions(
   paramsRef: React.MutableRefObject<UseApprovalsAndQuestionsParams>,
-  authIdentityKeyRef: React.MutableRefObject<string | undefined>
+  authIdentityKeyRef: React.MutableRefObject<string | undefined>,
+  authIdentityKey: string | undefined,
+  activeSessionId: string | null
 ) {
   const [submittingFeedbackKey, setSubmittingFeedbackKey] = useState<string | null>(
     null
   );
+
+  useEffect(() => {
+    setSubmittingFeedbackKey(null);
+  }, [authIdentityKey, activeSessionId]);
 
   const submitFeedback = useCallback(
     async (payload: {
@@ -767,7 +773,12 @@ export function useApprovalsAndQuestions(params: UseApprovalsAndQuestionsParams)
       setToolApprovalPreferences
     );
 
-  const feedback = useFeedbackActions(paramsRef, authIdentityKeyRef);
+  const feedback = useFeedbackActions(
+    paramsRef,
+    authIdentityKeyRef,
+    params.authIdentityKey,
+    params.activeSessionId
+  );
 
   const sessionFeedback = useMemo(() => {
     const candidates = params.sessionFeedbackList.filter(
