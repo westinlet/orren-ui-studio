@@ -2,6 +2,7 @@
 
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { Check, Copy, Globe, Link2, Share2, Users, X } from "lucide-react";
+import { copyTextToClipboard } from "../../../lib/utils";
 import { useOptionalOrren } from "../../../context/orren-provider";
 import type { OrrenRestClient } from "../../../client/orren-client";
 import type {
@@ -162,13 +163,21 @@ function useArtifactShareState(
     return `${origin}/s/${artifact.publicShareToken}`;
   }, [artifact.publicShareToken, publicShareOrigin]);
 
-  const handleCopyLink = () => {
-    void navigator.clipboard?.writeText(publicLinkUrl);
+  const handleCopyLink = async () => {
+    if (!publicLinkUrl) return;
+    const expectedIdentity = authIdentityKeyRef.current;
+    const copied = await copyTextToClipboard(publicLinkUrl);
+    if (
+      !copied ||
+      !mountedRef.current ||
+      authIdentityKeyRef.current !== expectedIdentity
+    ) {
+      return;
+    }
     setCopiedLink(true);
     if (copyTimerRef.current !== null) {
       clearTimeout(copyTimerRef.current);
     }
-    const expectedIdentity = authIdentityKeyRef.current;
     copyTimerRef.current = setTimeout(() => {
       copyTimerRef.current = null;
       if (mountedRef.current && authIdentityKeyRef.current === expectedIdentity) {
@@ -335,7 +344,7 @@ export function ArtifactPanelShareDrawer({
             <button
               type="button"
               className="orren-subtle-btn"
-              onClick={s.handleCopyLink}
+              onClick={() => void s.handleCopyLink()}
             >
               {s.copiedLink ? <Check size={12} /> : <Copy size={12} />}
               <span>{s.copiedLink ? "Copied" : "Copy"}</span>

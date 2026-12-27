@@ -26,9 +26,19 @@ import {
   useArtifactPanelSyncEffects,
 } from "./parts/artifact-panel-hooks";
 
+function isPreviewContext(
+  orrenCtx: ReturnType<typeof useOptionalOrren>
+): boolean {
+  if (!orrenCtx) return false;
+  return (
+    orrenCtx.mode === "preview" ||
+    Boolean((orrenCtx as { designPreview?: boolean }).designPreview)
+  );
+}
+
 export interface OrrenArtifactPanelProps {
   artifactId: string;
-  client: OrrenRestClient;
+  client?: OrrenRestClient | null;
   authIdentityKey?: string;
   folders?: OrrenArtifactFolder[];
   /** Base origin used for constructing copyable `/s/<token>` public share URLs (defaults to window.location.origin). */
@@ -334,6 +344,7 @@ export function OrrenArtifactPanel({
 }: OrrenArtifactPanelProps) {
   const orrenCtx = useOptionalOrren();
   const authIdentityKey = propAuthIdentityKey ?? orrenCtx?.authIdentityKey ?? "";
+  const designPreview = isPreviewContext(orrenCtx);
   const {
     mode,
     setMode,
@@ -352,6 +363,7 @@ export function OrrenArtifactPanel({
     artifactId,
     authIdentityKey,
     client,
+    designPreview,
     onArtifactChanged,
   });
 
@@ -360,6 +372,7 @@ export function OrrenArtifactPanel({
     authIdentityKey,
     artifact: doc.artifact,
     client,
+    designPreview,
     mode,
     refreshSignal,
     loadArtifact: doc.loadArtifact,
@@ -371,6 +384,7 @@ export function OrrenArtifactPanel({
     authIdentityKey,
     artifact: doc.artifact,
     client,
+    designPreview,
     bodyRef,
     setShowComments,
     setMode,
@@ -380,7 +394,7 @@ export function OrrenArtifactPanel({
   });
 
   const resolveArtifactImageUrl = useCallback(
-    (id: string) => client.getArtifactImageUrl(id),
+    (id: string) => (client ? client.getArtifactImageUrl(id) : ""),
     [client]
   );
 
@@ -451,21 +465,23 @@ export function OrrenArtifactPanel({
         onClose={onClose}
       />
 
-      <ArtifactPanelDrawers
-        artifact={artifact}
-        authIdentityKey={authIdentityKey}
-        client={client}
-        folders={folders}
-        publicShareOrigin={publicShareOrigin}
-        doc={doc}
-        showTags={showTags}
-        showShare={showShare}
-        showHistory={showHistory}
-        setShowShare={setShowShare}
-        setShowHistory={setShowHistory}
-        onArtifactChanged={onArtifactChanged}
-        onClose={onClose}
-      />
+      {client && (
+        <ArtifactPanelDrawers
+          artifact={artifact}
+          authIdentityKey={authIdentityKey}
+          client={client}
+          folders={folders}
+          publicShareOrigin={publicShareOrigin}
+          doc={doc}
+          showTags={showTags}
+          showShare={showShare}
+          showHistory={showHistory}
+          setShowShare={setShowShare}
+          setShowHistory={setShowHistory}
+          onArtifactChanged={onArtifactChanged}
+          onClose={onClose}
+        />
+      )}
 
       <ArtifactPanelBody
         artifact={artifact}

@@ -1238,3 +1238,461 @@ test("Web database primitives suppress AbortError and mid-flight auth invalidati
     delete globalThis.__webDbAbortCtx;
   }
 });
+
+test("OrrenMessageItem onCopy catches rejecting and synchronously throwing clipboard adapters without setting copied state or leaking timers", async () => {
+  const rt = createReconcilingRuntime();
+  globalThis.__rnMsgItemHooks = rt.hooks;
+  let currentCtx = null;
+  globalThis.__rnMsgItemCtx = () => currentCtx;
+
+  const { OrrenMessageItem } = await loadBundledTs(
+    ["ui-studio-react-native", "src", "components", "primitives", "orren-message-item.tsx"],
+    [
+      makeRnStubPlugin("__rnMsgItemHooks", {
+        "context/orren-provider$": `export const useOrren = () => globalThis.__rnMsgItemCtx();`,
+        "orren-feedback-card$": `export const OrrenMessageFeedbackBar = () => null;`,
+        "orren-image-gallery$": `export const OrrenMessageAttachments = () => null;`,
+        "orren-markdown$": `const h = globalThis.__rnMsgItemHooks; export const OrrenMarkdown = ({ content }) => h.jsx("Text", { children: content });`,
+        "orren-mcp-connect-card$": `export const OrrenMcpConnectCard = () => null;`,
+        "orren-reasoning-block$": `export const OrrenReasoningBlock = () => null;`,
+        "orren-token-badge$": `export const OrrenTokenBadge = () => null;`,
+        "orren-tool-call-card$": `export const OrrenToolCallCard = () => null;`,
+        "orren-tool-call-group$": `export const OrrenToolCallGroup = () => null;`,
+      }),
+    ],
+    { jsx: "automatic" }
+  );
+
+  try {
+    await assertNoUnhandledRejections(async () => {
+      const copyCalls = [];
+      let copyImpl = async (text) => {
+        copyCalls.push(text);
+        throw new Error("Async clipboard rejection");
+      };
+      const sampleStep = {
+        _id: "step_1",
+        type: "assistant",
+        content: "Hello clipboard",
+        createdAt: Date.now(),
+        isStreaming: false,
+      };
+      const renderItem = () => {
+        currentCtx = {
+          config: {
+            behavior: { allowMessageCopy: true, showMessageTokenUsage: false, groupToolCalls: true },
+            layout: {
+              userMessageStyle: "bubble",
+              agentMessageStyle: "flat",
+              showAvatars: false,
+              showSenderNames: false,
+              showTimestamps: false,
+            },
+          },
+          client: { getTrustedOrigins: () => [] },
+          trustedOAuthOrigins: [],
+          theme: TEST_THEME,
+          adapters: { copyToClipboard: (text) => copyImpl(text) },
+          activeSessionId: "sess_1",
+          agentIdentity: { name: "Assistant" },
+          userIdentity: { name: "You" },
+        };
+        return rt.render(rt.hooks.jsx(OrrenMessageItem, { step: sampleStep }));
+      };
+
+      const findCopyBtn = (root) =>
+        collectFibers(
+          root,
+          (f) =>
+            f.type === "Pressable" &&
+            (collectText(f).includes("Copy") || collectText(f).includes("Copied"))
+        )[0];
+
+      // 1. Async rejection: zero unhandled rejections, does not flip to "Copied"
+      let root = renderItem();
+      findCopyBtn(root).lastElement.props.onPress();
+      await flushAsync();
+      root = renderItem();
+      assert.ok(!collectText(root).includes("Copied"), "Async clipboard rejection must not set copied = true");
+
+      // 2. Synchronous throw: zero unhandled rejections, does not flip to "Copied"
+      copyImpl = (text) => {
+        copyCalls.push(text);
+        throw new Error("Sync clipboard failure");
+      };
+      root = renderItem();
+      findCopyBtn(root).lastElement.props.onPress();
+      await flushAsync();
+      root = renderItem();
+      assert.ok(!collectText(root).includes("Copied"), "Sync clipboard throw must not set copied = true");
+
+      // 3. Deferred resolution after unmount: does not throw or leak timer
+      const deferredCopy = createDeferred();
+      copyImpl = (text) => {
+        copyCalls.push(text);
+        return deferredCopy.promise;
+      };
+      root = renderItem();
+      findCopyBtn(root).lastElement.props.onPress();
+      rt.unmount();
+      deferredCopy.resolve();
+      await flushAsync();
+
+      // 4. Successful copy flips to "Copied" and unmount clears reset timer cleanly
+      copyImpl = async (text) => {
+        copyCalls.push(text);
+      };
+      root = renderItem();
+      findCopyBtn(root).lastElement.props.onPress();
+      await flushAsync();
+      root = renderItem();
+      assert.ok(collectText(root).includes("Copied"), "Successful clipboard write should show Copied");
+      rt.unmount();
+
+      assert.deepEqual(copyCalls, [
+        "Hello clipboard",
+        "Hello clipboard",
+        "Hello clipboard",
+        "Hello clipboard",
+      ]);
+    });
+  } finally {
+    rt.unmount();
+    delete globalThis.__rnMsgItemHooks;
+    delete globalThis.__rnMsgItemCtx;
+  }
+});
+
+test("Web ArtifactPanelShareDrawer handleCopyLink catches clipboard rejections without unhandled rejections or false Copied state", async () => {
+  const rt = createReconcilingRuntime();
+  globalThis.__webShareHooks = rt.hooks;
+  globalThis.__webShareCtx = () => ({ authIdentityKey: "user_share" });
+
+  const { ArtifactPanelShareDrawer } = await loadBundledTs(
+    ["ui-studio", "src", "components", "primitives", "parts", "artifact-panel-share.tsx"],
+    [
+      makeRnStubPlugin("__webShareHooks", {
+        "^lucide-react$": `
+          const h = globalThis.__webShareHooks;
+          const icon = (name) => (props) => h.jsx(name, props);
+          export const Check = icon("Check");
+          export const Copy = icon("Copy");
+          export const Globe = icon("Globe");
+          export const Link2 = icon("Link2");
+          export const Share2 = icon("Share2");
+          export const Users = icon("Users");
+          export const X = icon("X");
+        `,
+        "context/orren-provider$": `export const useOptionalOrren = () => globalThis.__webShareCtx();`,
+      }),
+    ],
+    { jsx: "automatic" }
+  );
+
+  const origNavDesc = Object.getOwnPropertyDescriptor(globalThis, "navigator");
+  try {
+    await assertNoUnhandledRejections(async () => {
+      const clipboardWrites = [];
+      let shouldReject = true;
+      Object.defineProperty(globalThis, "navigator", {
+        configurable: true,
+        value: {
+          clipboard: {
+            writeText: async (text) => {
+              clipboardWrites.push(text);
+              if (shouldReject) {
+                throw new Error("Permission denied in cross-origin iframe");
+              }
+            },
+          },
+        },
+      });
+
+      const artifact = {
+        _id: "art_share_1",
+        title: "Quarterly Plan",
+        orgShareRole: "none",
+        publicAccess: "view",
+        publicShareToken: "tok_public_123",
+        shares: [],
+      };
+      const client = { isAuthInvalidated: () => false };
+      const renderDrawer = () =>
+        rt.render(
+          rt.hooks.jsx(ArtifactPanelShareDrawer, {
+            artifact,
+            client,
+            publicShareOrigin: "https://app.example",
+            onRefresh: async () => {},
+            onClose: () => {},
+          })
+        );
+
+      const findCopyButton = (root) =>
+        collectFibers(
+          root,
+          (f) => f.type === "button" && (collectText(f).includes("Copy") || collectText(f).includes("Copied"))
+        )[0];
+
+      // 1. Rejecting navigator.clipboard.writeText -> zero unhandled rejection, stays "Copy"
+      let root = renderDrawer();
+      findCopyButton(root).lastElement.props.onClick();
+      await flushAsync();
+      root = renderDrawer();
+      assert.ok(!collectText(root).includes("Copied"), "Rejected clipboard write must not show Copied");
+
+      // 2. Succeeding navigator.clipboard.writeText -> shows "Copied" and cleans timer on unmount
+      shouldReject = false;
+      findCopyButton(root).lastElement.props.onClick();
+      await flushAsync();
+      root = renderDrawer();
+      assert.ok(collectText(root).includes("Copied"), "Successful clipboard write should show Copied");
+      rt.unmount();
+
+      assert.deepEqual(clipboardWrites, [
+        "https://app.example/s/tok_public_123",
+        "https://app.example/s/tok_public_123",
+      ]);
+    });
+  } finally {
+    rt.unmount();
+    if (origNavDesc) Object.defineProperty(globalThis, "navigator", origNavDesc);
+    else delete globalThis.navigator;
+    delete globalThis.__webShareHooks;
+    delete globalThis.__webShareCtx;
+  }
+});
+
+async function loadWebArtifactPrimitives(hooksGlobalName, ctxGetterName) {
+  const lucideStub = `
+    const h = globalThis.${hooksGlobalName};
+    const icon = (name) => (props) => h.jsx(name, props);
+    export const AlertTriangle = icon("AlertTriangle");
+    export const Bot = icon("Bot");
+    export const Check = icon("Check");
+    export const Clock = icon("Clock");
+    export const Copy = icon("Copy");
+    export const Download = icon("Download");
+    export const Edit3 = icon("Edit3");
+    export const Eye = icon("Eye");
+    export const FileText = icon("FileText");
+    export const Folder = icon("Folder");
+    export const FolderPlus = icon("FolderPlus");
+    export const Globe = icon("Globe");
+    export const History = icon("History");
+    export const Image = icon("Image");
+    export const Link2 = icon("Link2");
+    export const Loader2 = icon("Loader2");
+    export const MessageSquare = icon("MessageSquare");
+    export const Plus = icon("Plus");
+    export const RefreshCw = icon("RefreshCw");
+    export const RotateCcw = icon("RotateCcw");
+    export const Search = icon("Search");
+    export const Share2 = icon("Share2");
+    export const Sparkles = icon("Sparkles");
+    export const Tag = icon("Tag");
+    export const Trash2 = icon("Trash2");
+    export const Users = icon("Users");
+    export const X = icon("X");
+  `;
+  const [collectionMod, panelMod] = await Promise.all([
+    loadBundledTs(
+      ["ui-studio", "src", "components", "primitives", "orren-artifact-collection.tsx"],
+      [
+        makeRnStubPlugin(hooksGlobalName, {
+          "^lucide-react$": lucideStub,
+          "^diff$": `export const diffLines = () => [];`,
+          "context/orren-provider$": `export const useOptionalOrren = () => globalThis.${ctxGetterName}();`,
+          "orren-document-editor$": `export const OrrenDocumentEditor = () => null;`,
+          "parts/artifact-panel-comments$": `export const ArtifactCommentsSidebar = () => null;`,
+        }),
+      ],
+      { jsx: "automatic" }
+    ),
+    loadBundledTs(
+      ["ui-studio", "src", "components", "primitives", "orren-artifact-panel.tsx"],
+      [
+        makeRnStubPlugin(hooksGlobalName, {
+          "^lucide-react$": lucideStub,
+          "^diff$": `export const diffLines = () => [];`,
+          "context/orren-provider$": `export const useOptionalOrren = () => globalThis.${ctxGetterName}();`,
+          "orren-document-editor$": `export const OrrenDocumentEditor = () => null;`,
+          "parts/artifact-panel-comments$": `export const ArtifactCommentsSidebar = () => null;`,
+        }),
+      ],
+      { jsx: "automatic" }
+    ),
+  ]);
+  return {
+    OrrenArtifactCollection: collectionMod.OrrenArtifactCollection,
+    OrrenArtifactPanel: panelMod.OrrenArtifactPanel,
+  };
+}
+
+test("Web OrrenArtifactCollection and OrrenArtifactPanel safely accept null client without WeakMap TypeError and issue zero live calls in preview or invalidated auth", async () => {
+  const rt = createReconcilingRuntime();
+  globalThis.__webArtGuardHooks = rt.hooks;
+  let currentCtx = { authIdentityKey: "user_preview", mode: "preview" };
+  globalThis.__webArtGuardCtx = () => currentCtx;
+
+  const { OrrenArtifactCollection, OrrenArtifactPanel } =
+    await loadWebArtifactPrimitives("__webArtGuardHooks", "__webArtGuardCtx");
+
+  try {
+    await assertNoUnhandledRejections(async () => {
+      // 1. Null / undefined client in preview mode must NEVER throw WeakMap TypeError
+      assert.doesNotThrow(() => {
+        rt.render(rt.hooks.jsx(OrrenArtifactCollection, { client: null }));
+        rt.render(rt.hooks.jsx(OrrenArtifactCollection, { client: undefined }));
+        rt.render(rt.hooks.jsx(OrrenArtifactPanel, { client: null, artifactId: "art_null" }));
+        rt.render(rt.hooks.jsx(OrrenArtifactPanel, { client: undefined, artifactId: "art_null" }));
+      });
+      await flushAsync();
+
+      // 2. Preview mode & invalidated auth issue zero live calls/streams across both components
+      const calls = [];
+      let invalidated = false;
+      const client = {
+        isAuthInvalidated: () => invalidated,
+        listArtifactsWorkspace: async () => { calls.push("listArtifactsWorkspace"); return { artifacts: [], sharedWithMe: [], trashedArtifacts: [], folders: [], tags: [] }; },
+        searchArtifacts: async () => { calls.push("searchArtifacts"); return { results: [] }; },
+        createArtifactPage: async () => { calls.push("createArtifactPage"); return { artifact: { _id: "art_new" } }; },
+        createArtifactFolder: async () => { calls.push("createArtifactFolder"); },
+        restoreArtifact: async () => { calls.push("restoreArtifact"); },
+        trashArtifact: async () => { calls.push("trashArtifact"); },
+        emptyArtifactTrash: async () => { calls.push("emptyArtifactTrash"); },
+        getArtifact: async () => { calls.push("getArtifact"); return { artifact: { _id: "art_1", type: "page", title: "Doc", revision: 1, markdown: "", comments: [], presence: [], effectiveRole: "owner" } }; },
+        subscribeArtifactStream: async () => { calls.push("subscribeArtifactStream"); },
+        heartbeatArtifactPresence: async () => { calls.push("heartbeatArtifactPresence"); },
+        downloadArtifactImageBlob: async () => { calls.push("downloadArtifactImageBlob"); return new Blob(); },
+        getArtifactImageUrl: () => "",
+      };
+
+      const exerciseBlocked = async (ctxOverride, isInvalidated) => {
+        invalidated = isInvalidated;
+        currentCtx = { authIdentityKey: "user_guard", mode: "live", ...ctxOverride };
+
+        let cRoot = rt.render(rt.hooks.jsx(OrrenArtifactCollection, { client }));
+        const newPageBtn = collectFibers(cRoot, (f) => f.type === "button" && collectText(f).includes("New Page"))[0];
+        newPageBtn?.lastElement.props.onClick();
+        await flushAsync();
+
+        rt.render(rt.hooks.jsx(OrrenArtifactPanel, { client, artifactId: "art_1", refreshSignal: 1 }));
+        await flushAsync();
+      };
+
+      await exerciseBlocked({ mode: "preview" }, false);
+      await exerciseBlocked({ designPreview: true }, false);
+      await exerciseBlocked({ mode: "live", designPreview: false }, true);
+
+      assert.deepEqual(
+        calls,
+        [],
+        "preview mode and invalidated auth must issue zero artifact queries, streams, heartbeats, or mutations"
+      );
+    });
+  } finally {
+    rt.unmount();
+    delete globalThis.__webArtGuardHooks;
+    delete globalThis.__webArtGuardCtx;
+  }
+});
+
+test("Web OrrenArtifactCollection and OrrenArtifactPanel suppress AbortError, mid-flight auth invalidation, and post-unmount loadWorkspace reloads", async () => {
+  const rt = createReconcilingRuntime();
+  globalThis.__webArtAbortHooks = rt.hooks;
+  let currentCtx = { authIdentityKey: "user_live", mode: "live", designPreview: false };
+  globalThis.__webArtAbortCtx = () => currentCtx;
+
+  const { OrrenArtifactCollection, OrrenArtifactPanel } =
+    await loadWebArtifactPrimitives("__webArtAbortHooks", "__webArtAbortCtx");
+
+  const makeAbortError = () => {
+    const err = new Error("Request aborted during teardown");
+    err.name = "AbortError";
+    return err;
+  };
+
+  try {
+    await assertNoUnhandledRejections(async () => {
+      // 1. AbortError rejections never flash error messages
+      const abortClient = {
+        isAuthInvalidated: () => false,
+        listArtifactsWorkspace: () => Promise.reject(makeAbortError()),
+        searchArtifacts: () => Promise.reject(makeAbortError()),
+        getArtifact: () => Promise.reject(makeAbortError()),
+        subscribeArtifactStream: () => Promise.reject(makeAbortError()),
+        heartbeatArtifactPresence: () => Promise.reject(makeAbortError()),
+        downloadArtifactImageBlob: () => Promise.reject(makeAbortError()),
+        getArtifactImageUrl: () => "",
+      };
+
+      rt.render(rt.hooks.jsx(OrrenArtifactCollection, { client: abortClient }));
+      await flushAsync();
+      let cRoot = rt.render(rt.hooks.jsx(OrrenArtifactCollection, { client: abortClient }));
+      assert.ok(!collectText(cRoot).includes("Request aborted"), "Collection must suppress AbortError");
+
+      rt.render(rt.hooks.jsx(OrrenArtifactPanel, { client: abortClient, artifactId: "art_abort" }));
+      await flushAsync();
+      let pRoot = rt.render(rt.hooks.jsx(OrrenArtifactPanel, { client: abortClient, artifactId: "art_abort" }));
+      assert.ok(!collectText(pRoot).includes("Request aborted"), "Panel must suppress AbortError");
+
+      // 2. Mid-flight auth invalidation suppresses errors across collection and panel
+      let invalidated = false;
+      const wsDef = createDeferred();
+      const artDef = createDeferred();
+      const midClient = {
+        isAuthInvalidated: () => invalidated,
+        listArtifactsWorkspace: () => wsDef.promise,
+        getArtifact: () => artDef.promise,
+        subscribeArtifactStream: () => new Promise(() => {}),
+        heartbeatArtifactPresence: () => Promise.resolve(),
+        downloadArtifactImageBlob: () => Promise.resolve(new Blob()),
+        getArtifactImageUrl: () => "",
+      };
+
+      rt.render(rt.hooks.jsx(OrrenArtifactCollection, { client: midClient }));
+      invalidated = true;
+      wsDef.reject(new Error("Unauthorized after logout"));
+      await flushAsync();
+      cRoot = rt.render(rt.hooks.jsx(OrrenArtifactCollection, { client: midClient }));
+      assert.ok(!collectText(cRoot).includes("Unauthorized after logout"), "Collection must suppress post-invalidation error");
+
+      invalidated = false;
+      rt.render(rt.hooks.jsx(OrrenArtifactPanel, { client: midClient, artifactId: "art_mid" }));
+      invalidated = true;
+      artDef.reject(new Error("Session token revoked"));
+      await flushAsync();
+      pRoot = rt.render(rt.hooks.jsx(OrrenArtifactPanel, { client: midClient, artifactId: "art_mid" }));
+      assert.ok(!collectText(pRoot).includes("Session token revoked"), "Panel must suppress post-invalidation error");
+
+      // 3. Unmounting mid-mutation does not trigger follow-up listArtifactsWorkspace() reload
+      let workspaceLoads = 0;
+      const createDef = createDeferred();
+      const unmountClient = {
+        isAuthInvalidated: () => false,
+        listArtifactsWorkspace: async () => {
+          workspaceLoads += 1;
+          return { artifacts: [], sharedWithMe: [], trashedArtifacts: [], folders: [], tags: [] };
+        },
+        createArtifactPage: () => createDef.promise,
+      };
+      rt.render(rt.hooks.jsx(OrrenArtifactCollection, { client: unmountClient }));
+      await flushAsync();
+      cRoot = rt.render(rt.hooks.jsx(OrrenArtifactCollection, { client: unmountClient }));
+      assert.equal(workspaceLoads, 1, "Initial mount loads workspace once");
+
+      const newPageBtn = collectFibers(cRoot, (f) => f.type === "button" && collectText(f).includes("New Page"))[0];
+      assert.ok(newPageBtn, "Expected New Page button");
+      newPageBtn.lastElement.props.onClick();
+      rt.unmount();
+      createDef.resolve({ artifact: { _id: "art_created_after_unmount" } });
+      await flushAsync();
+      assert.equal(workspaceLoads, 1, "Post-unmount mutation completion must not trigger follow-up loadWorkspace()");
+    });
+  } finally {
+    rt.unmount();
+    delete globalThis.__webArtAbortHooks;
+    delete globalThis.__webArtAbortCtx;
+  }
+});

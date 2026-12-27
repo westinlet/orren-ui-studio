@@ -15,41 +15,63 @@ import type { ArtifactSaveState } from "./artifact-panel-header";
 const latestClientAuthIdentity = new WeakMap<OrrenRestClient, string>();
 
 export function recordArtifactClientAuthIdentity(
-  client: OrrenRestClient,
+  client: OrrenRestClient | null | undefined,
   authIdentityKey: string
 ): void {
+  if (!client) return;
   latestClientAuthIdentity.set(client, authIdentityKey);
 }
 
 function isMatchingClientAuthIdentity(
-  client: OrrenRestClient,
+  client: OrrenRestClient | null | undefined,
   expectedAuthIdentityKey: string
 ): boolean {
+  if (!client) return false;
   const latest = latestClientAuthIdentity.get(client);
   return latest === undefined || latest === expectedAuthIdentityKey;
 }
 
-function isClientAuthInvalidated(client: OrrenRestClient): boolean {
-  return (
-    typeof client.isAuthInvalidated === "function" &&
-    client.isAuthInvalidated()
+export function isClientAuthInvalidated(
+  client: OrrenRestClient | null | undefined
+): boolean {
+  return Boolean(
+    client &&
+      typeof client.isAuthInvalidated === "function" &&
+      client.isAuthInvalidated()
   );
 }
 
-function isAbortError(err: unknown): boolean {
-  return err instanceof Error && err.name === "AbortError";
+export function isAbortError(err: unknown): boolean {
+  return (
+    (err instanceof Error && err.name === "AbortError") ||
+    (typeof err === "object" &&
+      err !== null &&
+      "name" in err &&
+      (err as { name?: unknown }).name === "AbortError")
+  );
+}
+
+export function isPreviewContext(
+  orrenCtx:
+    | { mode?: "live" | "preview"; designPreview?: boolean }
+    | null
+    | undefined
+): boolean {
+  if (!orrenCtx) return false;
+  return orrenCtx.mode === "preview" || Boolean(orrenCtx.designPreview);
 }
 
 function flushPendingSaveIfSameIdentity(
   pendingSave: React.MutableRefObject<PendingPageSave | null>,
   authIdentityKeyRef: React.MutableRefObject<string>,
-  client: OrrenRestClient
+  client: OrrenRestClient | null | undefined,
+  designPreviewRef: React.MutableRefObject<boolean>
 ): void {
   if (!pendingSave.current) return;
   const queued = pendingSave.current;
   clearTimeout(queued.timer);
   pendingSave.current = null;
-  if (isClientAuthInvalidated(client)) return;
+  if (!client || designPreviewRef.current || isClientAuthInvalidated(client)) return;
   if (
     queued.authIdentityKey === authIdentityKeyRef.current &&
     isMatchingClientAuthIdentity(client, queued.authIdentityKey)
@@ -62,7 +84,8 @@ export function useArtifactPanelSyncEffects(params: {
   artifactId: string;
   authIdentityKey: string;
   artifact: OrrenArtifactDetail | null;
-  client: OrrenRestClient;
+  client: OrrenRestClient | null | undefined;
+  designPreview?: boolean;
   mode: "edit" | "review";
   refreshSignal: number;
   loadArtifact: (options?: {
@@ -78,15 +101,26 @@ export function useArtifactPanelSyncEffects(params: {
     authIdentityKey,
     artifact,
     client,
+    designPreview = false,
     mode,
     refreshSignal,
     loadArtifact,
     onSummaryChange,
   } = params;
   const [imageObjectUrl, setImageObjectUrl] = useState<string | null>(null);
+  const mountedRef = useRef(true);
   const authIdentityKeyRef = useRef(authIdentityKey);
   authIdentityKeyRef.current = authIdentityKey;
+  const designPreviewRef = useRef(designPreview);
+  designPreviewRef.current = designPreview;
   const imageReqSeqRef = useRef(0);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   useEffect(() => {
     if (!artifact || !onSummaryChange) return;
@@ -95,17 +129,32 @@ export function useArtifactPanelSyncEffects(params: {
   }, [artifact, onSummaryChange]);
 
   useEffect(() => {
-    if (refreshSignal > 0) void loadArtifact({ silent: true });
-  }, [loadArtifact, refreshSignal]);
+    if (
+      refreshSignal > 0 &&
+      client &&
+      !designPreview &&
+      !isClientAuthInvalidated(client)
+    ) {
+      void loadArtifact({ silent: true });
+    }
+  }, [client, designPreview, loadArtifact, refreshSignal]);
 
   useEffect(() => {
+    if (!client || designPreview || isClientAuthInvalidated(client)) return;
     const capturedAuthKey = authIdentityKey;
     const controller = new AbortController();
     void client
       .subscribeArtifactStream(
         artifactId,
         (evt) => {
-          if (authIdentityKeyRef.current !== capturedAuthKey) return;
+          if (
+            !mountedRef.current ||
+            designPreviewRef.current ||
+            authIdentityKeyRef.current !== capturedAuthKey ||
+            isClientAuthInvalidated(client)
+          ) {
+            return;
+          }
           const t = String(evt.type || "");
           if (
             t === "artifact_updated" ||
@@ -120,10 +169,18 @@ export function useArtifactPanelSyncEffects(params: {
       )
       .catch(() => {});
     return () => controller.abort();
-  }, [artifactId, authIdentityKey, client, loadArtifact]);
+  }, [artifactId, authIdentityKey, client, designPreview, loadArtifact]);
 
   useEffect(() => {
-    if (!artifact || artifact.deletedAt) return;
+    if (
+      !artifact ||
+      artifact.deletedAt ||
+      !client ||
+      designPreview ||
+      isClientAuthInvalidated(client)
+    ) {
+      return;
+    }
     const capturedAuthKey = authIdentityKey;
     const presenceMode =
       mode === "review"
@@ -133,13 +190,22 @@ export function useArtifactPanelSyncEffects(params: {
           ? "editing"
           : "viewing";
     const sendHeartbeat = () => {
-      if (authIdentityKeyRef.current !== capturedAuthKey) return;
-      void client.heartbeatArtifactPresence(artifact._id, presenceMode);
+      if (
+        !mountedRef.current ||
+        designPreviewRef.current ||
+        authIdentityKeyRef.current !== capturedAuthKey ||
+        isClientAuthInvalidated(client)
+      ) {
+        return;
+      }
+      void client
+        .heartbeatArtifactPresence(artifact._id, presenceMode)
+        .catch(() => {});
     };
     sendHeartbeat();
     const timer = setInterval(sendHeartbeat, 12_000);
     return () => clearInterval(timer);
-  }, [artifact, authIdentityKey, client, mode]);
+  }, [artifact, authIdentityKey, client, designPreview, mode]);
 
   useEffect(() => {
     const reqSeq = ++imageReqSeqRef.current;
@@ -155,14 +221,18 @@ export function useArtifactPanelSyncEffects(params: {
       return;
     }
     setImageObjectUrl(null);
+    if (!client || designPreview || isClientAuthInvalidated(client)) return;
     void client
       .downloadArtifactImageBlob(artifact._id)
       .then((blob) => {
         const url = URL.createObjectURL(blob);
         if (
           cancelled ||
+          !mountedRef.current ||
+          designPreviewRef.current ||
           imageReqSeqRef.current !== reqSeq ||
-          authIdentityKeyRef.current !== capturedAuthKey
+          authIdentityKeyRef.current !== capturedAuthKey ||
+          isClientAuthInvalidated(client)
         ) {
           URL.revokeObjectURL(url);
           return;
@@ -175,7 +245,7 @@ export function useArtifactPanelSyncEffects(params: {
       cancelled = true;
       if (revokedUrl) URL.revokeObjectURL(revokedUrl);
     };
-  }, [artifact, authIdentityKey, client]);
+  }, [artifact, authIdentityKey, client, designPreview]);
 
   return { imageObjectUrl };
 }
@@ -249,12 +319,29 @@ function applyArtifactPageSaveResult(params: {
   onArtifactChanged?.();
 }
 
-function useArtifactPageSave(params: {
+function canCommitArtifactPage(
+  client: OrrenRestClient | null | undefined,
+  designPreview: boolean,
+  authIdentityKeyRef: React.MutableRefObject<string>,
+  expectedAuthKey: string
+): client is OrrenRestClient {
+  return (
+    Boolean(client) &&
+    !designPreview &&
+    !isClientAuthInvalidated(client) &&
+    authIdentityKeyRef.current === expectedAuthKey &&
+    isMatchingClientAuthIdentity(client, expectedAuthKey)
+  );
+}
+
+interface ArtifactPageSaveParams {
   artifact: OrrenArtifactDetail | null;
   authIdentityKey: string;
   authIdentityKeyRef: React.MutableRefObject<string>;
   canEdit: boolean;
-  client: OrrenRestClient;
+  client: OrrenRestClient | null | undefined;
+  designPreviewRef: React.MutableRefObject<boolean>;
+  mountedRef: React.MutableRefObject<boolean>;
   activeArtifactIdRef: React.MutableRefObject<string>;
   dirtyRef: React.MutableRefObject<boolean>;
   pendingSave: React.MutableRefObject<PendingPageSave | null>;
@@ -268,13 +355,17 @@ function useArtifactPageSave(params: {
     React.SetStateAction<OrrenArtifactEditResult | null>
   >;
   onArtifactChanged?: () => void;
-}) {
+}
+
+function useArtifactPageSave(params: ArtifactPageSaveParams) {
   const {
     artifact,
     authIdentityKey,
     authIdentityKeyRef,
     canEdit,
     client,
+    designPreviewRef,
+    mountedRef,
     activeArtifactIdRef,
     dirtyRef,
     pendingSave,
@@ -304,11 +395,14 @@ function useArtifactPageSave(params: {
         options?.targetBaseRevision ?? latestBaseRevRef.current;
       const expectedAuthKey =
         options?.targetAuthIdentityKey ?? authIdentityKeyRef.current;
-      if (!targetId) return;
       if (
-        isClientAuthInvalidated(client) ||
-        authIdentityKeyRef.current !== expectedAuthKey ||
-        !isMatchingClientAuthIdentity(client, expectedAuthKey)
+        !targetId ||
+        !canCommitArtifactPage(
+          client,
+          designPreviewRef.current,
+          authIdentityKeyRef,
+          expectedAuthKey
+        )
       ) {
         return;
       }
@@ -319,11 +413,16 @@ function useArtifactPageSave(params: {
         return;
       }
       const isCurrentIdentity = () =>
-        !isClientAuthInvalidated(client) &&
-        authIdentityKeyRef.current === expectedAuthKey &&
-        isMatchingClientAuthIdentity(client, expectedAuthKey);
+        canCommitArtifactPage(
+          client,
+          designPreviewRef.current,
+          authIdentityKeyRef,
+          expectedAuthKey
+        );
       const isCurrentTarget = () =>
-        activeArtifactIdRef.current === targetId && isCurrentIdentity();
+        mountedRef.current &&
+        activeArtifactIdRef.current === targetId &&
+        isCurrentIdentity();
       if (isCurrentTarget()) setSaveState("saving");
       try {
         const res = await client.editArtifactPage(targetId, {
@@ -332,9 +431,7 @@ function useArtifactPageSave(params: {
           summary: options?.summary,
           forceOverwrite: options?.forceOverwrite,
         });
-        if (!isCurrentIdentity()) {
-          return;
-        }
+        if (!isCurrentIdentity()) return;
         if (!isCurrentTarget()) {
           onArtifactChanged?.();
           return;
@@ -353,8 +450,8 @@ function useArtifactPageSave(params: {
           setConflictData,
           onArtifactChanged,
         });
-      } catch {
-        if (isCurrentTarget()) setSaveState("error");
+      } catch (err) {
+        if (isCurrentTarget() && !isAbortError(err)) setSaveState("error");
       }
     },
     [
@@ -363,9 +460,11 @@ function useArtifactPageSave(params: {
       authIdentityKeyRef,
       canEdit,
       client,
+      designPreviewRef,
       dirtyRef,
       latestBaseRevRef,
       latestDraftRef,
+      mountedRef,
       onArtifactChanged,
       setArtifact,
       setBaseRevision,
@@ -402,9 +501,12 @@ function useArtifactPageSave(params: {
           pendingSave.current = null;
         }
         if (
-          isClientAuthInvalidated(client) ||
-          authIdentityKeyRef.current !== capturedAuthKey ||
-          !isMatchingClientAuthIdentity(client, capturedAuthKey)
+          !canCommitArtifactPage(
+            client,
+            designPreviewRef.current,
+            authIdentityKeyRef,
+            capturedAuthKey
+          )
         ) {
           return;
         }
@@ -429,6 +531,7 @@ function useArtifactPageSave(params: {
       canEdit,
       client,
       commitPageSave,
+      designPreviewRef,
       dirtyRef,
       latestBaseRevRef,
       latestDraftRef,
@@ -440,9 +543,14 @@ function useArtifactPageSave(params: {
   useEffect(() => {
     return () => {
       // Flush pending keystrokes on close/switch only while the auth identity still matches.
-      flushPendingSaveIfSameIdentity(pendingSave, authIdentityKeyRef, client);
+      flushPendingSaveIfSameIdentity(
+        pendingSave,
+        authIdentityKeyRef,
+        client,
+        designPreviewRef
+      );
     };
-  }, [authIdentityKeyRef, client, pendingSave]);
+  }, [authIdentityKeyRef, client, designPreviewRef, pendingSave]);
 
   return { commitPageSave, handleMarkdownChange };
 }
@@ -452,7 +560,9 @@ async function persistArtifactTitleChange(params: {
   canEdit: boolean;
   isOwner: boolean;
   titleDraft: string;
-  client: OrrenRestClient;
+  client: OrrenRestClient | null | undefined;
+  designPreviewRef: React.MutableRefObject<boolean>;
+  mountedRef: React.MutableRefObject<boolean>;
   authIdentityKeyRef: React.MutableRefObject<string>;
   artifactEpochRef: React.MutableRefObject<number>;
   latestBaseRevRef: React.MutableRefObject<number>;
@@ -469,6 +579,8 @@ async function persistArtifactTitleChange(params: {
     isOwner,
     titleDraft,
     client,
+    designPreviewRef,
+    mountedRef,
     authIdentityKeyRef,
     artifactEpochRef,
     latestBaseRevRef,
@@ -476,7 +588,15 @@ async function persistArtifactTitleChange(params: {
     loadArtifact,
     onArtifactChanged,
   } = params;
-  if (!artifact || !canEdit) return;
+  if (
+    !artifact ||
+    !canEdit ||
+    !client ||
+    designPreviewRef.current ||
+    isClientAuthInvalidated(client)
+  ) {
+    return;
+  }
   const trimmed = titleDraft.trim();
   if (!trimmed || trimmed === artifact.title) {
     setTitleDraft(artifact.title);
@@ -484,6 +604,12 @@ async function persistArtifactTitleChange(params: {
   }
   const capturedAuthKey = authIdentityKeyRef.current;
   const epoch = artifactEpochRef.current;
+  const isStale = () =>
+    !mountedRef.current ||
+    designPreviewRef.current ||
+    isClientAuthInvalidated(client) ||
+    authIdentityKeyRef.current !== capturedAuthKey ||
+    artifactEpochRef.current !== epoch;
   try {
     if (isOwner) {
       await client.updateArtifactMeta(artifact._id, { title: trimmed });
@@ -493,77 +619,77 @@ async function persistArtifactTitleChange(params: {
         title: trimmed,
       });
     }
-    if (
-      authIdentityKeyRef.current !== capturedAuthKey ||
-      artifactEpochRef.current !== epoch
-    ) {
-      return;
-    }
+    if (isStale()) return;
     await loadArtifact({ silent: true });
+    if (isStale()) return;
     onArtifactChanged?.();
-  } catch {
-    if (
-      authIdentityKeyRef.current === capturedAuthKey &&
-      artifactEpochRef.current === epoch
-    ) {
+  } catch (err) {
+    if (!isStale() && !isAbortError(err)) {
       setTitleDraft(artifact.title);
     }
   }
 }
 
-export function useArtifactPanelDocument(params: {
+function useArtifactLoader(params: {
   artifactId: string;
   authIdentityKey: string;
-  client: OrrenRestClient;
-  onArtifactChanged?: () => void;
+  client: OrrenRestClient | null | undefined;
+  designPreview: boolean;
+  mountedRef: React.MutableRefObject<boolean>;
+  dirtyRef: React.MutableRefObject<boolean>;
+  artifactEpochRef: React.MutableRefObject<number>;
+  activeArtifactIdRef: React.MutableRefObject<string>;
+  authIdentityKeyRef: React.MutableRefObject<string>;
+  designPreviewRef: React.MutableRefObject<boolean>;
+  latestDraftRef: React.MutableRefObject<string>;
+  latestBaseRevRef: React.MutableRefObject<number>;
 }) {
-  const { artifactId, authIdentityKey, client, onArtifactChanged } = params;
+  const {
+    artifactId,
+    authIdentityKey,
+    client,
+    designPreview,
+    mountedRef,
+    dirtyRef,
+    artifactEpochRef,
+    activeArtifactIdRef,
+    authIdentityKeyRef,
+    designPreviewRef,
+    latestDraftRef,
+    latestBaseRevRef,
+  } = params;
   const [artifact, setArtifact] = useState<OrrenArtifactDetail | null>(null);
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(
+    () => Boolean(client) && !designPreview && !isClientAuthInvalidated(client)
+  );
   const [error, setError] = useState<string | null>(null);
   const [titleDraft, setTitleDraft] = useState("");
   const [markdownDraft, setMarkdownDraft] = useState("");
   const [baseRevision, setBaseRevision] = useState(1);
-  const [saveState, setSaveState] = useState<ArtifactSaveState>("idle");
   const [conflictData, setConflictData] =
     useState<OrrenArtifactEditResult | null>(null);
-
-  const dirtyRef = useRef(false);
-  const artifactEpochRef = useRef(0);
-  const activeArtifactIdRef = useRef(artifactId);
-  activeArtifactIdRef.current = artifactId;
-  const authIdentityKeyRef = useRef(authIdentityKey);
-  authIdentityKeyRef.current = authIdentityKey;
-  const prevAuthIdentityKeyRef = useRef(authIdentityKey);
-  recordArtifactClientAuthIdentity(client, authIdentityKey);
-  const pendingSave = useRef<PendingPageSave | null>(null);
-  const latestDraftRef = useRef(markdownDraft);
-  const latestBaseRevRef = useRef(baseRevision);
-
-  useEffect(() => {
-    latestDraftRef.current = markdownDraft;
-  }, [markdownDraft]);
-
-  useEffect(() => {
-    latestBaseRevRef.current = baseRevision;
-  }, [baseRevision]);
 
   const loadArtifact = useCallback(
     async (options?: { silent?: boolean; forceReplaceDraft?: boolean }) => {
       const epoch = artifactEpochRef.current;
       const requestedId = artifactId;
       const capturedAuthKey = authIdentityKey;
+      if (!client || designPreview || isClientAuthInvalidated(client)) {
+        if (!options?.silent && mountedRef.current) setLoading(false);
+        return;
+      }
+      const isStale = () =>
+        !mountedRef.current ||
+        designPreviewRef.current ||
+        isClientAuthInvalidated(client) ||
+        artifactEpochRef.current !== epoch ||
+        activeArtifactIdRef.current !== requestedId ||
+        authIdentityKeyRef.current !== capturedAuthKey;
       if (!options?.silent) setLoading(true);
       setError(null);
       try {
         const res = await client.getArtifact(requestedId);
-        if (
-          artifactEpochRef.current !== epoch ||
-          activeArtifactIdRef.current !== requestedId ||
-          authIdentityKeyRef.current !== capturedAuthKey
-        ) {
-          return;
-        }
+        if (isStale()) return;
         const doc = res.artifact;
         setArtifact(doc);
         if (!dirtyRef.current || options?.forceReplaceDraft) {
@@ -576,19 +702,14 @@ export function useArtifactPanelDocument(params: {
           setConflictData(null);
         }
       } catch (err) {
-        if (
-          artifactEpochRef.current !== epoch ||
-          activeArtifactIdRef.current !== requestedId ||
-          authIdentityKeyRef.current !== capturedAuthKey
-        ) {
-          return;
-        }
+        if (isStale() || isAbortError(err)) return;
         setError(
           err instanceof Error ? err.message : "Failed to load artifact."
         );
       } finally {
         if (
           !options?.silent &&
+          mountedRef.current &&
           artifactEpochRef.current === epoch &&
           activeArtifactIdRef.current === requestedId &&
           authIdentityKeyRef.current === capturedAuthKey
@@ -597,47 +718,171 @@ export function useArtifactPanelDocument(params: {
         }
       }
     },
-    [artifactId, authIdentityKey, client]
+    [
+      activeArtifactIdRef,
+      artifactEpochRef,
+      artifactId,
+      authIdentityKey,
+      authIdentityKeyRef,
+      client,
+      designPreview,
+      designPreviewRef,
+      dirtyRef,
+      latestBaseRevRef,
+      latestDraftRef,
+      mountedRef,
+    ]
   );
+
+  const resetForIdentityChange = useCallback((nextLoading: boolean) => {
+    setTitleDraft("");
+    setMarkdownDraft("");
+    setBaseRevision(1);
+    setError(null);
+    setLoading(nextLoading);
+  }, []);
+
+  const clearLoadedArtifact = useCallback(() => {
+    setArtifact(null);
+    setConflictData(null);
+  }, []);
+
+  return {
+    artifact,
+    setArtifact,
+    loading,
+    error,
+    setError,
+    titleDraft,
+    setTitleDraft,
+    markdownDraft,
+    setMarkdownDraft,
+    baseRevision,
+    setBaseRevision,
+    conflictData,
+    setConflictData,
+    resetForIdentityChange,
+    clearLoadedArtifact,
+    loadArtifact,
+  };
+}
+
+export function useArtifactPanelDocument(params: {
+  artifactId: string;
+  authIdentityKey: string;
+  client: OrrenRestClient | null | undefined;
+  designPreview?: boolean;
+  onArtifactChanged?: () => void;
+}) {
+  const {
+    artifactId,
+    authIdentityKey,
+    client,
+    designPreview = false,
+    onArtifactChanged,
+  } = params;
+  const [saveState, setSaveState] = useState<ArtifactSaveState>("idle");
+  const mountedRef = useRef(true);
+  const dirtyRef = useRef(false);
+  const artifactEpochRef = useRef(0);
+  const activeArtifactIdRef = useRef(artifactId);
+  activeArtifactIdRef.current = artifactId;
+  const authIdentityKeyRef = useRef(authIdentityKey);
+  authIdentityKeyRef.current = authIdentityKey;
+  const designPreviewRef = useRef(designPreview);
+  designPreviewRef.current = designPreview;
+  const prevAuthIdentityKeyRef = useRef(authIdentityKey);
+  recordArtifactClientAuthIdentity(client, authIdentityKey);
+  const pendingSave = useRef<PendingPageSave | null>(null);
+  const latestDraftRef = useRef("");
+  const latestBaseRevRef = useRef(1);
+
+  const {
+    artifact,
+    setArtifact,
+    loading,
+    error,
+    setError,
+    titleDraft,
+    setTitleDraft,
+    markdownDraft,
+    setMarkdownDraft,
+    baseRevision,
+    setBaseRevision,
+    conflictData,
+    setConflictData,
+    resetForIdentityChange,
+    clearLoadedArtifact,
+    loadArtifact,
+  } = useArtifactLoader({
+    artifactId,
+    authIdentityKey,
+    client,
+    designPreview,
+    mountedRef,
+    dirtyRef,
+    artifactEpochRef,
+    activeArtifactIdRef,
+    authIdentityKeyRef,
+    designPreviewRef,
+    latestDraftRef,
+    latestBaseRevRef,
+  });
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      artifactEpochRef.current += 1;
+    };
+  }, []);
+
+  useEffect(() => {
+    latestDraftRef.current = markdownDraft;
+  }, [markdownDraft]);
+
+  useEffect(() => {
+    latestBaseRevRef.current = baseRevision;
+  }, [baseRevision]);
 
   useEffect(() => {
     const identityChanged = prevAuthIdentityKeyRef.current !== authIdentityKey;
     prevAuthIdentityKeyRef.current = authIdentityKey;
     if (identityChanged) {
-      // Discard any queued debounced save across identity changes; never flush into a new identity.
       if (pendingSave.current) {
         clearTimeout(pendingSave.current.timer);
         pendingSave.current = null;
       }
-      setTitleDraft("");
-      setMarkdownDraft("");
       latestDraftRef.current = "";
-      setBaseRevision(1);
       latestBaseRevRef.current = 1;
-      setError(null);
-      setLoading(true);
+      resetForIdentityChange(
+        Boolean(client) && !designPreview && !isClientAuthInvalidated(client)
+      );
     } else if (
       pendingSave.current &&
       pendingSave.current.artifactId !== artifactId
     ) {
-      const prev = pendingSave.current;
-      clearTimeout(prev.timer);
-      pendingSave.current = null;
-      if (
-        !isClientAuthInvalidated(client) &&
-        prev.authIdentityKey === authIdentityKeyRef.current &&
-        isMatchingClientAuthIdentity(client, prev.authIdentityKey)
-      ) {
-        prev.flush();
-      }
+      flushPendingSaveIfSameIdentity(
+        pendingSave,
+        authIdentityKeyRef,
+        client,
+        designPreviewRef
+      );
     }
     artifactEpochRef.current += 1;
     dirtyRef.current = false;
-    setArtifact(null);
-    setConflictData(null);
+    clearLoadedArtifact();
     setSaveState("idle");
     void loadArtifact({ forceReplaceDraft: true });
-  }, [artifactId, authIdentityKey, client, loadArtifact]);
+  }, [
+    artifactId,
+    authIdentityKey,
+    clearLoadedArtifact,
+    client,
+    designPreview,
+    loadArtifact,
+    resetForIdentityChange,
+  ]);
 
   const canEdit =
     artifact?.effectiveRole === "owner" || artifact?.effectiveRole === "editor";
@@ -650,6 +895,8 @@ export function useArtifactPanelDocument(params: {
     authIdentityKeyRef,
     canEdit,
     client,
+    designPreviewRef,
+    mountedRef,
     activeArtifactIdRef,
     dirtyRef,
     pendingSave,
@@ -670,6 +917,8 @@ export function useArtifactPanelDocument(params: {
       isOwner,
       titleDraft,
       client,
+      designPreviewRef,
+      mountedRef,
       authIdentityKeyRef,
       artifactEpochRef,
       latestBaseRevRef,
@@ -732,7 +981,9 @@ function useCommentScrollNavigation(
 
 interface ArtifactCommentActionsParams {
   artifact: OrrenArtifactDetail | null;
-  client: OrrenRestClient;
+  client: OrrenRestClient | null | undefined;
+  designPreviewRef: React.MutableRefObject<boolean>;
+  mountedRef: React.MutableRefObject<boolean>;
   authIdentityKeyRef: React.MutableRefObject<string>;
   commentReqSeqRef: React.MutableRefObject<number>;
   pendingAnchor: OrrenArtifactCommentAnchor | null;
@@ -756,10 +1007,16 @@ interface ArtifactCommentActionsParams {
 }
 
 function createArtifactCommentActions(p: ArtifactCommentActionsParams) {
-  const isStale = (authKey: string, reqSeq: number) =>
-    p.authIdentityKeyRef.current !== authKey ||
-    p.commentReqSeqRef.current !== reqSeq ||
+  const isBlocked = () =>
+    !p.mountedRef.current ||
+    !p.client ||
+    p.designPreviewRef.current ||
     isClientAuthInvalidated(p.client);
+
+  const isStale = (authKey: string, reqSeq: number) =>
+    isBlocked() ||
+    p.authIdentityKeyRef.current !== authKey ||
+    p.commentReqSeqRef.current !== reqSeq;
 
   const reportIfFresh = (authKey: string, reqSeq: number, err: unknown, fallback: string) => {
     if (isStale(authKey, reqSeq) || isAbortError(err)) return;
@@ -767,7 +1024,7 @@ function createArtifactCommentActions(p: ArtifactCommentActionsParams) {
   };
 
   const handleCreateComment = async () => {
-    if (!p.artifact || !p.newCommentBody.trim() || isClientAuthInvalidated(p.client)) return;
+    if (!p.artifact || !p.newCommentBody.trim() || isBlocked() || !p.client) return;
     const authKey = p.authIdentityKeyRef.current;
     const reqSeq = p.commentReqSeqRef.current;
     try {
@@ -790,7 +1047,7 @@ function createArtifactCommentActions(p: ArtifactCommentActionsParams) {
 
   const handleReplyComment = async (parentId: string) => {
     const body = (p.replyDrafts[parentId] || "").trim();
-    if (!p.artifact || !body || isClientAuthInvalidated(p.client)) return;
+    if (!p.artifact || !body || isBlocked() || !p.client) return;
     const authKey = p.authIdentityKeyRef.current;
     const reqSeq = p.commentReqSeqRef.current;
     try {
@@ -807,7 +1064,7 @@ function createArtifactCommentActions(p: ArtifactCommentActionsParams) {
     commentId: string,
     status: "open" | "addressed" | "resolved"
   ) => {
-    if (!p.artifact || isClientAuthInvalidated(p.client)) return;
+    if (!p.artifact || isBlocked() || !p.client) return;
     const authKey = p.authIdentityKeyRef.current;
     const reqSeq = p.commentReqSeqRef.current;
     try {
@@ -821,7 +1078,7 @@ function createArtifactCommentActions(p: ArtifactCommentActionsParams) {
   };
 
   const handleAcceptAllAddressed = async () => {
-    if (!p.artifact || isClientAuthInvalidated(p.client)) return;
+    if (!p.artifact || isBlocked() || !p.client) return;
     const authKey = p.authIdentityKeyRef.current;
     const reqSeq = p.commentReqSeqRef.current;
     try {
@@ -834,12 +1091,7 @@ function createArtifactCommentActions(p: ArtifactCommentActionsParams) {
   };
 
   const handleSendCommentsToAgent = async (targets: OrrenArtifactComment[]) => {
-    if (
-      !p.artifact ||
-      !p.onSendCommentsToAgent ||
-      targets.length === 0 ||
-      isClientAuthInvalidated(p.client)
-    ) {
+    if (!p.artifact || !p.onSendCommentsToAgent || targets.length === 0 || isBlocked()) {
       return;
     }
     const authKey = p.authIdentityKeyRef.current;
@@ -874,7 +1126,8 @@ export function useArtifactPanelComments(params: {
   artifactId: string;
   authIdentityKey: string;
   artifact: OrrenArtifactDetail | null;
-  client: OrrenRestClient;
+  client: OrrenRestClient | null | undefined;
+  designPreview?: boolean;
   bodyRef: RefObject<HTMLDivElement | null>;
   setShowComments: (show: boolean) => void;
   setMode: (mode: "edit" | "review") => void;
@@ -894,6 +1147,7 @@ export function useArtifactPanelComments(params: {
     authIdentityKey,
     artifact,
     client,
+    designPreview = false,
     bodyRef,
     setShowComments,
     setMode,
@@ -914,9 +1168,19 @@ export function useArtifactPanelComments(params: {
   const [jump, setJump] = useState<{ id: string; direction?: number } | null>(
     null
   );
+  const mountedRef = useRef(true);
   const authIdentityKeyRef = useRef(authIdentityKey);
   authIdentityKeyRef.current = authIdentityKey;
+  const designPreviewRef = useRef(designPreview);
+  designPreviewRef.current = designPreview;
   const commentReqSeqRef = useRef(0);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   useEffect(() => {
     commentReqSeqRef.current += 1;
@@ -951,6 +1215,8 @@ export function useArtifactPanelComments(params: {
   const actions = createArtifactCommentActions({
     artifact,
     client,
+    designPreviewRef,
+    mountedRef,
     authIdentityKeyRef,
     commentReqSeqRef,
     pendingAnchor,

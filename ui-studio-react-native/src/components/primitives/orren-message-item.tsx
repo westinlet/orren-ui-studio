@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { ActivityIndicator, Image, Pressable, Text, View } from "react-native";
 import { useOrren } from "../../context/orren-provider";
 import type { ResolvedOrrenTheme } from "../../theme";
@@ -15,6 +15,20 @@ import { OrrenReasoningBlock } from "./orren-reasoning-block";
 import { OrrenTokenBadge } from "./orren-token-badge";
 import { OrrenToolCallCard } from "./orren-tool-call-card";
 import { OrrenToolCallGroup } from "./orren-tool-call-group";
+
+async function safeCopyToClipboard(
+  copyToClipboard: ((text: string) => Promise<void> | void) | undefined,
+  text: string
+): Promise<boolean> {
+  if (!copyToClipboard) return false;
+  try {
+    await Promise.resolve(copyToClipboard(text));
+    return true;
+  } catch {
+    // Prevent unhandled promise rejection when clipboard access fails
+    return false;
+  }
+}
 
 export interface OrrenMessageItemProps {
   step: OrrenStep;
@@ -236,6 +250,19 @@ export function OrrenMessageItem({
     userIdentity,
   } = useOrren();
   const [copied, setCopied] = useState(false);
+  const mountedRef = useRef(true);
+  const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      if (copyTimerRef.current !== null) {
+        clearTimeout(copyTimerRef.current);
+        copyTimerRef.current = null;
+      }
+    };
+  }, []);
 
   if (step.type === "compaction") {
     if (!config.behavior.showCompactionNotices) return null;
@@ -362,9 +389,21 @@ export function OrrenMessageItem({
           copied={copied}
           theme={theme}
           onCopy={() => {
-            void adapters.copyToClipboard?.(step.content ?? "");
-            setCopied(true);
-            setTimeout(() => setCopied(false), 1500);
+            void (async () => {
+              const ok = await safeCopyToClipboard(
+                adapters.copyToClipboard,
+                step.content ?? ""
+              );
+              if (!ok || !mountedRef.current) return;
+              setCopied(true);
+              if (copyTimerRef.current !== null) {
+                clearTimeout(copyTimerRef.current);
+              }
+              copyTimerRef.current = setTimeout(() => {
+                copyTimerRef.current = null;
+                if (mountedRef.current) setCopied(false);
+              }, 1500);
+            })();
           }}
         />
       )}
