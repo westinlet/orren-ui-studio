@@ -218,12 +218,16 @@ function useSessionSyncEffects(
     setArchivedSessionsHasMore: React.Dispatch<React.SetStateAction<boolean>>;
     setPreviewArchivedLimit: React.Dispatch<React.SetStateAction<number>>;
     setPreviewAllSessions: React.Dispatch<React.SetStateAction<OrrenSession[]>>;
+    setSessionSearch: React.Dispatch<React.SetStateAction<string>>;
     setSessionArchiveFilter: React.Dispatch<React.SetStateAction<OrrenSessionArchiveFilter>>;
     setArchivingSessionId: React.Dispatch<React.SetStateAction<string | null>>;
     setSwitchingAgent: React.Dispatch<React.SetStateAction<boolean>>;
   },
   authIdentityKey: string,
-  refreshSessions: () => Promise<void>,
+  refreshSessions: (overrides?: {
+    q?: string;
+    archiveFilter?: OrrenSessionArchiveFilter;
+  }) => Promise<void>,
   loadSessionSteps: (
     sessionId: string,
     attachIfRunning?: boolean,
@@ -231,16 +235,24 @@ function useSessionSyncEffects(
   ) => Promise<void>,
   loadArchivedSessions: (opts?: { append?: boolean }) => Promise<void>
 ) {
+  const prevSearchFilterRef = useRef({
+    search: sessionSearch,
+    filter: sessionArchiveFilter,
+  });
+
   useEffect(() => {
     const p = paramsRef.current;
     activeListSeqRef.current += 1;
     archivedListSeqRef.current += 1;
+    prevSearchFilterRef.current = { search: "", filter: "active" };
     p.resetStreamingState();
     p.setError(null);
     p.setActiveAgentVersion(null);
     p.setSessionFeedbackList([]);
     p.setPendingAttachments([]);
     p.setSessionFiles([]);
+    setters.setSessionSearch("");
+    setters.setSessionArchiveFilter("active");
     setters.setArchivingSessionId(null);
     setters.setSwitchingAgent(false);
     setters.resetActiveLoading();
@@ -255,7 +267,6 @@ function useSessionSyncEffects(
     setters.setPreviewArchivedLimit(SESSIONS_PAGE_SIZE);
     if (p.mode === "preview") {
       setters.setPreviewAllSessions([...ORREN_SAMPLE_SESSIONS]);
-      setters.setSessionArchiveFilter("active");
       p.setSessions(ORREN_SAMPLE_SESSIONS.slice(0, SESSIONS_PAGE_SIZE));
       setters.setGatewaySessionsHasMore(ORREN_SAMPLE_SESSIONS.length > SESSIONS_PAGE_SIZE);
       const firstSession =
@@ -297,7 +308,7 @@ function useSessionSyncEffects(
     p.setActiveSessionDoc(initial?.session ?? null);
     p.setSteps(initial?.steps ?? []);
     if (p.hasLiveCredentials) {
-      void refreshSessions();
+      void refreshSessions({ q: "", archiveFilter: "active" });
       if (p.initialSessionId) {
         void loadSessionSteps(p.initialSessionId, true, Boolean(initial));
       }
@@ -330,11 +341,6 @@ function useSessionSyncEffects(
     if (p.hasLiveCredentials) void loadSessionSteps(params.initialSessionId);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [params.initialSessionId]);
-
-  const prevSearchFilterRef = useRef({
-    search: sessionSearch,
-    filter: sessionArchiveFilter,
-  });
 
   useEffect(() => {
     const prev = prevSearchFilterRef.current;
@@ -686,6 +692,22 @@ function filterPreviewSessions(
   });
 }
 
+function resolveEffectiveHostList(
+  p: UseSessionsLifecycleParams,
+  hasHostList: boolean,
+  hasOverrides: boolean,
+  archiveFilter: OrrenSessionArchiveFilter,
+  search: string
+): boolean {
+  if (!hasOverrides) return hasHostList;
+  return (
+    p.mode === "live" &&
+    archiveFilter === "active" &&
+    !search.trim() &&
+    p.liveSessions !== undefined
+  );
+}
+
 function useActiveSessionsPagination(
   paramsRef: React.MutableRefObject<UseSessionsLifecycleParams>,
   authIdentityKeyRef: React.MutableRefObject<string>,
@@ -715,82 +737,77 @@ function useActiveSessionsPagination(
     setPreviewActiveLimit,
   } = state;
 
-  const refreshSessions = useCallback(async () => {
-    const p = paramsRef.current;
-    if (p.mode === "preview") {
-      const filtered = filterPreviewSessions(previewAllSessions, sessionArchiveFilter, sessionSearch);
-      p.setSessions(filtered.slice(0, previewActiveLimit));
-      setSessionsNextCursor(null);
-      setGatewaySessionsHasMore(filtered.length > previewActiveLimit);
-      return;
-    }
-    const client = p.clientRef.current;
-    if (
-      !client ||
-      isClientInvalidated(client) ||
-      !shouldFetchGatewaySessionList({
-        persistentMode: p.persistentMode,
-        hasHostList,
-        hasClient: true,
-        hasLiveCredentials: p.hasLiveCredentials,
-      })
-    ) {
-      return;
-    }
-    const epoch = p.sessionEpoch.current;
-    const expectedIdentity = authIdentityKeyRef.current;
-    const reqSeq = ++activeListSeqRef.current;
-    const isStale = () =>
-      activeListSeqRef.current !== reqSeq ||
-      p.sessionEpoch.current !== epoch ||
-      isAuthInvalidated(authIdentityKeyRef, expectedIdentity, client);
-    const nextLoading: ListLoadingState = {
-      authIdentityKey: expectedIdentity,
-      epoch,
-      reqSeq,
-      mode: "initial",
-    };
-    activeLoadingRef.current = nextLoading;
-    setActiveLoadingState(nextLoading);
-    try {
-      const res = await client.listSessions({
-        q: sessionSearch.trim() || undefined,
-        archived: toArchivedQueryParam(sessionArchiveFilter),
-        limit: SESSIONS_PAGE_SIZE,
-      });
-      if (isStale()) return;
-      p.setSessions(res.sessions ?? []);
-      setSessionsNextCursor(res.nextCursor ?? null);
-      setGatewaySessionsHasMore(!res.isDone && Boolean(res.nextCursor));
-    } catch (err) {
-      if (!isStale() && !isAbortError(err)) {
-        p.setError(err instanceof Error ? err.message : "Failed to load sessions.");
-      }
-    } finally {
-      if (!isStale()) {
-        clearListLoadingIfMatch(
-          activeLoadingRef,
-          setActiveLoadingState,
-          expectedIdentity,
-          epoch,
-          reqSeq
+  const refreshSessions = useCallback(
+    async (overrides?: { q?: string; archiveFilter?: OrrenSessionArchiveFilter }) => {
+      const effectiveSearch = overrides?.q ?? sessionSearch;
+      const effectiveArchiveFilter = overrides?.archiveFilter ?? sessionArchiveFilter;
+      const p = paramsRef.current;
+      if (p.mode === "preview") {
+        const filtered = filterPreviewSessions(
+          previewAllSessions,
+          effectiveArchiveFilter,
+          effectiveSearch
         );
+        p.setSessions(filtered.slice(0, previewActiveLimit));
+        setSessionsNextCursor(null);
+        setGatewaySessionsHasMore(filtered.length > previewActiveLimit);
+        return;
       }
-    }
-  }, [
-    activeListSeqRef,
-    activeLoadingRef,
-    authIdentityKeyRef,
-    hasHostList,
-    paramsRef,
-    previewActiveLimit,
-    previewAllSessions,
-    sessionArchiveFilter,
-    sessionSearch,
-    setActiveLoadingState,
-    setGatewaySessionsHasMore,
-    setSessionsNextCursor,
-  ]);
+      const client = p.clientRef.current;
+      if (
+        !client ||
+        isClientInvalidated(client) ||
+        !shouldFetchGatewaySessionList({
+          persistentMode: p.persistentMode,
+          hasHostList: resolveEffectiveHostList(
+            p,
+            hasHostList,
+            overrides !== undefined,
+            effectiveArchiveFilter,
+            effectiveSearch
+          ),
+          hasClient: true,
+          hasLiveCredentials: p.hasLiveCredentials,
+        })
+      ) {
+        return;
+      }
+      const epoch = p.sessionEpoch.current;
+      const expectedIdentity = authIdentityKeyRef.current;
+      const reqSeq = ++activeListSeqRef.current;
+      const isStale = () =>
+        activeListSeqRef.current !== reqSeq ||
+        p.sessionEpoch.current !== epoch ||
+        isAuthInvalidated(authIdentityKeyRef, expectedIdentity, client);
+      const nextLoading: ListLoadingState = { authIdentityKey: expectedIdentity, epoch, reqSeq, mode: "initial" };
+      activeLoadingRef.current = nextLoading;
+      setActiveLoadingState(nextLoading);
+      try {
+        const res = await client.listSessions({
+          q: effectiveSearch.trim() || undefined,
+          archived: toArchivedQueryParam(effectiveArchiveFilter),
+          limit: SESSIONS_PAGE_SIZE,
+        });
+        if (isStale()) return;
+        p.setSessions(res.sessions ?? []);
+        setSessionsNextCursor(res.nextCursor ?? null);
+        setGatewaySessionsHasMore(!res.isDone && Boolean(res.nextCursor));
+      } catch (err) {
+        if (!isStale() && !isAbortError(err)) {
+          p.setError(err instanceof Error ? err.message : "Failed to load sessions.");
+        }
+      } finally {
+        if (!isStale()) {
+          clearListLoadingIfMatch(activeLoadingRef, setActiveLoadingState, expectedIdentity, epoch, reqSeq);
+        }
+      }
+    },
+    [
+      activeListSeqRef, activeLoadingRef, authIdentityKeyRef, hasHostList, paramsRef,
+      previewActiveLimit, previewAllSessions, sessionArchiveFilter, sessionSearch,
+      setActiveLoadingState, setGatewaySessionsHasMore, setSessionsNextCursor,
+    ]
+  );
 
   useEffect(() => {
     refreshSessionsRef.current = refreshSessions;
@@ -803,32 +820,17 @@ function useActiveSessionsPagination(
     const client = p.clientRef.current;
     const epoch = p.sessionEpoch.current;
     const expectedIdentity = authIdentityKeyRef.current;
-    const alreadyLoading = isListLoadingActive(
-      activeLoadingRef.current,
-      expectedIdentity,
-      epoch,
-      activeListSeqRef.current
-    );
+    const alreadyLoading = isListLoadingActive(activeLoadingRef.current, expectedIdentity, epoch, activeListSeqRef.current);
     if (
-      !client ||
-      isClientInvalidated(client) ||
-      !sessionsNextCursor ||
-      alreadyLoading ||
-      !shouldFetchGatewaySessionList({
-        persistentMode: p.persistentMode, hasClient: true, hasLiveCredentials: p.hasLiveCredentials,
-      })
+      !client || isClientInvalidated(client) || !sessionsNextCursor || alreadyLoading ||
+      !shouldFetchGatewaySessionList({ persistentMode: p.persistentMode, hasClient: true, hasLiveCredentials: p.hasLiveCredentials })
     ) return;
     const reqSeq = ++activeListSeqRef.current;
     const isStale = () =>
       activeListSeqRef.current !== reqSeq ||
       p.sessionEpoch.current !== epoch ||
       isAuthInvalidated(authIdentityKeyRef, expectedIdentity, client);
-    const nextLoading: ListLoadingState = {
-      authIdentityKey: expectedIdentity,
-      epoch,
-      reqSeq,
-      mode: "more",
-    };
+    const nextLoading: ListLoadingState = { authIdentityKey: expectedIdentity, epoch, reqSeq, mode: "more" };
     activeLoadingRef.current = nextLoading;
     setActiveLoadingState(nextLoading);
     try {
@@ -848,28 +850,13 @@ function useActiveSessionsPagination(
       }
     } finally {
       if (!isStale()) {
-        clearListLoadingIfMatch(
-          activeLoadingRef,
-          setActiveLoadingState,
-          expectedIdentity,
-          epoch,
-          reqSeq
-        );
+        clearListLoadingIfMatch(activeLoadingRef, setActiveLoadingState, expectedIdentity, epoch, reqSeq);
       }
     }
   }, [
-    activeListSeqRef,
-    activeLoadingRef,
-    authIdentityKeyRef,
-    hasHostList,
-    paramsRef,
-    sessionArchiveFilter,
-    sessionSearch,
-    sessionsNextCursor,
-    setActiveLoadingState,
-    setGatewaySessionsHasMore,
-    setPreviewActiveLimit,
-    setSessionsNextCursor,
+    activeListSeqRef, activeLoadingRef, authIdentityKeyRef, hasHostList, paramsRef,
+    sessionArchiveFilter, sessionSearch, sessionsNextCursor,
+    setActiveLoadingState, setGatewaySessionsHasMore, setPreviewActiveLimit, setSessionsNextCursor,
   ]);
 
   return { refreshSessions, loadMoreSessions };
@@ -976,6 +963,61 @@ function useActiveLoadingSlots(
   };
 }
 
+function useIdentityScopedSessionFilters(
+  authIdentityKey: string,
+  authIdentityKeyRef: React.MutableRefObject<string>
+) {
+  const [searchState, setSearchState] = useState<{
+    authIdentityKey: string;
+    value: string;
+  }>(() => ({ authIdentityKey, value: "" }));
+  const [archiveFilterState, setArchiveFilterState] = useState<{
+    authIdentityKey: string;
+    value: OrrenSessionArchiveFilter;
+  }>(() => ({ authIdentityKey, value: "active" }));
+
+  const sessionSearch =
+    searchState.authIdentityKey === authIdentityKey ? searchState.value : "";
+  const sessionArchiveFilter: OrrenSessionArchiveFilter =
+    archiveFilterState.authIdentityKey === authIdentityKey
+      ? archiveFilterState.value
+      : "active";
+
+  const setSessionSearch = useCallback<React.Dispatch<React.SetStateAction<string>>>(
+    (next) => {
+      setSearchState((prev) => {
+        const currentIdentity = authIdentityKeyRef.current;
+        const currentVal = prev.authIdentityKey === currentIdentity ? prev.value : "";
+        const resolved = typeof next === "function" ? next(currentVal) : next;
+        return { authIdentityKey: currentIdentity, value: resolved };
+      });
+    },
+    [authIdentityKeyRef]
+  );
+
+  const setSessionArchiveFilter = useCallback<
+    React.Dispatch<React.SetStateAction<OrrenSessionArchiveFilter>>
+  >(
+    (next) => {
+      setArchiveFilterState((prev) => {
+        const currentIdentity = authIdentityKeyRef.current;
+        const currentVal =
+          prev.authIdentityKey === currentIdentity ? prev.value : "active";
+        const resolved = typeof next === "function" ? next(currentVal) : next;
+        return { authIdentityKey: currentIdentity, value: resolved };
+      });
+    },
+    [authIdentityKeyRef]
+  );
+
+  return {
+    sessionSearch,
+    setSessionSearch,
+    sessionArchiveFilter,
+    setSessionArchiveFilter,
+  };
+}
+
 export function useSessionsLifecycle(params: UseSessionsLifecycleParams) {
   const paramsRef = useRef(params);
   paramsRef.current = params;
@@ -1004,9 +1046,12 @@ export function useSessionsLifecycle(params: UseSessionsLifecycleParams) {
   const [sessionsNextCursor, setSessionsNextCursor] = useState<string | null>(null);
   const [gatewaySessionsHasMore, setGatewaySessionsHasMore] = useState(false);
   const [previewActiveLimit, setPreviewActiveLimit] = useState(SESSIONS_PAGE_SIZE);
-  const [sessionSearch, setSessionSearch] = useState("");
-  const [sessionArchiveFilter, setSessionArchiveFilter] =
-    useState<OrrenSessionArchiveFilter>("active");
+  const {
+    sessionSearch,
+    setSessionSearch,
+    sessionArchiveFilter,
+    setSessionArchiveFilter,
+  } = useIdentityScopedSessionFilters(authIdentityKey, authIdentityKeyRef);
   const [archivingSessionId, setArchivingSessionId] = useState<string | null>(null);
   const [switchingAgent, setSwitchingAgent] = useState(false);
 
@@ -1090,6 +1135,7 @@ export function useSessionsLifecycle(params: UseSessionsLifecycleParams) {
       setArchivedSessionsHasMore: archived.setArchivedSessionsHasMore,
       setPreviewArchivedLimit: archived.setPreviewArchivedLimit,
       setPreviewAllSessions,
+      setSessionSearch,
       setSessionArchiveFilter,
       setArchivingSessionId,
       setSwitchingAgent,

@@ -150,7 +150,7 @@ function makeStubPlugin(globalKey, extraVirtual = {}) {
         namespace: "icons-stub",
       }));
       b.onLoad({ filter: /.*/, namespace: "icons-stub" }, () => ({
-        contents: `const I = () => null; export { I as AlertTriangle, I as ArrowUp, I as BookmarkPlus, I as Bot, I as Brain, I as Check, I as CheckCircle2, I as ChevronDown, I as ChevronLeft, I as ChevronRight, I as Clock, I as Copy, I as Download, I as Edit3, I as ExternalLink, I as Eye, I as FileText, I as Folder, I as FolderOpen, I as Globe, I as History, I as Image, I as KeyRound, I as Link2, I as Loader2, I as Maximize2, I as MessageSquare, I as Paperclip, I as Plug, I as RefreshCw, I as RotateCcw, I as Search, I as Share2, I as Sparkles, I as Tag, I as Trash2, I as Users, I as X };`,
+        contents: `const I = () => null; export { I as AlertTriangle, I as ArrowUp, I as BookmarkPlus, I as Bot, I as Brain, I as Check, I as CheckCircle2, I as ChevronDown, I as ChevronLeft, I as ChevronRight, I as Clock, I as Copy, I as Database, I as Download, I as Edit3, I as ExternalLink, I as Eye, I as FileText, I as Folder, I as FolderOpen, I as Globe, I as History, I as Image, I as KeyRound, I as Link2, I as Loader2, I as Maximize2, I as MessageSquare, I as Paperclip, I as Plug, I as Plus, I as RefreshCw, I as RotateCcw, I as Search, I as Share2, I as Sparkles, I as Table2, I as Tag, I as Trash2, I as Users, I as X };`,
         loader: "js",
       }));
       for (const [pattern, contents] of Object.entries(extraVirtual)) {
@@ -2294,5 +2294,335 @@ test("RN OrrenArtifactViewer guards handleSave and handleComment across artifact
   } finally {
     rt.unmount();
     delete globalThis.__isoRnArtHooks;
+  }
+});
+
+test("OrrenDatabaseTableGrid and OrrenDatabasePanel isolate inserts, deletes, and snapshot restores across scope switches", async () => {
+  const gridRt = createHookRuntime();
+  const panelRt = createHookRuntime();
+  globalThis.__isoDbGridHooks = gridRt.hooks;
+  globalThis.__isoDbPanelHooks = panelRt.hooks;
+
+  const providerStub = "export const useOptionalOrren = () => ({ authIdentityKey: 'user_a' });";
+  const [{ OrrenDatabaseTableGrid }, { OrrenDatabasePanel }] = await Promise.all([
+    loadBundledTs(
+      ["ui-studio", "src", "components", "primitives", "orren-databases.tsx"],
+      [makeStubPlugin("__isoDbGridHooks", { "orren-provider$": providerStub })],
+      { jsx: "automatic" }
+    ),
+    loadBundledTs(
+      ["ui-studio", "src", "components", "primitives", "orren-databases.tsx"],
+      [makeStubPlugin("__isoDbPanelHooks", { "orren-provider$": providerStub })],
+      { jsx: "automatic" }
+    ),
+  ]);
+
+  try {
+    const queryCalls = [];
+    let insertDef = createDeferred();
+    let deleteDef = createDeferred();
+    const gridClient = {
+      queryDatabaseTable: async (dbId, tableId) => {
+        queryCalls.push(`${dbId}:${tableId}`);
+        return { rows: [{ _id: "r1", title: "Alpha" }], rowsReturned: 1, totalCount: 1, hasMore: false };
+      },
+      insertDatabaseRow: () => insertDef.promise,
+      deleteDatabaseRow: () => deleteDef.promise,
+    };
+    const makeTable = (id) => ({
+      _id: id,
+      name: id,
+      columns: [{ columnId: "c1", name: "title", displayName: "Title", type: "text" }],
+      permissions: { insert: true, delete: true },
+    });
+    const renderGrid = (dbId, tableId, idKey = "user_a") => {
+      gridRt.resetCursors();
+      const tree = OrrenDatabaseTableGrid({
+        client: gridClient,
+        databaseId: dbId,
+        table: makeTable(tableId),
+        authIdentityKey: idKey,
+      });
+      gridRt.runEffects();
+      return tree;
+    };
+
+    // 1. Insert started on t1, then switch to t2 -> stale insert resolution/error must not mutate t2 or trigger query
+    let gTree = renderGrid("db_1", "t1");
+    await new Promise((r) => setTimeout(r, 5));
+    gTree = renderGrid("db_1", "t1");
+    findElements(gTree, (n) => n.type?.name === "DatabaseGridToolbar")[0].props.onToggleAddRow();
+    gTree = renderGrid("db_1", "t1");
+    const form = findElements(gTree, (n) => n.type?.name === "DatabaseInsertRowForm")[0];
+    const insertProm = form.props.onSubmit({ preventDefault() {} });
+    renderGrid("db_1", "t2");
+    await new Promise((r) => setTimeout(r, 5));
+    const queriesBeforeStaleInsert = queryCalls.length;
+    insertDef.reject(new Error("stale insert failure"));
+    await insertProm;
+    gTree = renderGrid("db_1", "t2");
+    assert.equal(queryCalls.length, queriesBeforeStaleInsert);
+    assert.equal(findElements(gTree, (n) => String(n.props?.className ?? "").includes("text-red-500")).length, 0);
+
+    // 2. Delete started on t2, then switch databaseId -> stale delete must not trigger reload or error
+    findElements(gTree, (n) => n.type?.name === "DatabaseGridTable")[0].props.onDeleteRow("r1");
+    renderGrid("db_2", "t2");
+    await new Promise((r) => setTimeout(r, 5));
+    const queriesBeforeStaleDelete = queryCalls.length;
+    deleteDef.reject(new Error("stale delete failure"));
+    await new Promise((r) => setTimeout(r, 5));
+    gTree = renderGrid("db_2", "t2");
+    assert.equal(queryCalls.length, queriesBeforeStaleDelete);
+    assert.equal(findElements(gTree, (n) => String(n.props?.className ?? "").includes("text-red-500")).length, 0);
+
+    // 3. OrrenDatabasePanel keys OrrenDatabaseTableGrid and guards snapshot restore across databaseId switch
+    const getDbCalls = [];
+    const restoreDef = createDeferred();
+    const panelClient = {
+      getDatabase: async (dbId) => {
+        getDbCalls.push(dbId);
+        return { database: { _id: dbId, name: dbId }, tables: [makeTable(`t_${dbId}`)] };
+      },
+      subscribeDatabaseStream: async () => {},
+      listDatabaseSnapshots: async () => ({
+        snapshots: [{ snapshotId: "snap_1", rowCount: 2, reason: "manual" }],
+      }),
+      restoreDatabaseSnapshot: () => restoreDef.promise,
+    };
+    const renderPanel = (dbId) => {
+      panelRt.resetCursors();
+      const tree = OrrenDatabasePanel({ client: panelClient, databaseId: dbId, authIdentityKey: "user_a" });
+      panelRt.runEffects();
+      return tree;
+    };
+    renderPanel("db_a");
+    await new Promise((r) => setTimeout(r, 5));
+    let pTree = renderPanel("db_a");
+    const gridEl = findElements(pTree, (n) => n.type?.name === "OrrenDatabaseTableGrid")[0];
+    assert.ok(gridEl, "OrrenDatabasePanel should render OrrenDatabaseTableGrid on data tab");
+    const snapBtn = findElements(pTree, (n) => n.type === "button" && n.props?.children === "snapshots")[0];
+    snapBtn.props.onClick();
+    renderPanel("db_a");
+    await new Promise((r) => setTimeout(r, 5));
+    pTree = renderPanel("db_a");
+    findElements(pTree, (n) => n.type?.name === "DatabaseSnapshotsTab")[0].props.onRestore("snap_1");
+    renderPanel("db_b");
+    await new Promise((r) => setTimeout(r, 5));
+    const dbCallsBeforeStaleRestore = getDbCalls.length;
+    restoreDef.reject(new Error("stale restore error"));
+    await new Promise((r) => setTimeout(r, 5));
+    pTree = renderPanel("db_b");
+    assert.equal(getDbCalls.length, dbCallsBeforeStaleRestore);
+    assert.equal(findElements(pTree, (n) => String(n.props?.className ?? "").includes("text-red-500")).length, 0);
+  } finally {
+    gridRt.unmount();
+    panelRt.unmount();
+    delete globalThis.__isoDbGridHooks;
+    delete globalThis.__isoDbPanelHooks;
+  }
+});
+
+test("OrrenMcpConnectCard resets on session/server scope switches and deduplicates postMessage callbacks", async () => {
+  const rt = createHookRuntime();
+  globalThis.__isoMcpScopeHooks = rt.hooks;
+  let ctx = {};
+  globalThis.__isoMcpScopeCtx = () => ctx;
+
+  const { OrrenMcpConnectCard } = await loadBundledTs(
+    ["ui-studio", "src", "components", "primitives", "orren-mcp-connect-card.tsx"],
+    [makeStubPlugin("__isoMcpScopeHooks", { "orren-provider$": "export const useOrren = () => globalThis.__isoMcpScopeCtx();" })],
+    { jsx: "automatic" }
+  );
+
+  const origWindow = globalThis.window;
+  const listeners = new Set();
+  const popups = [];
+  globalThis.window = {
+    location: { origin: "https://host.example" },
+    screenX: 0, screenY: 0, outerWidth: 1000, outerHeight: 800,
+    open: () => {
+      const p = { closed: false, closeCalls: 0, close() { this.closed = true; this.closeCalls += 1; } };
+      popups.push(p);
+      return p;
+    },
+    addEventListener: (type, fn) => { if (type === "message") listeners.add(fn); },
+    removeEventListener: (type, fn) => { if (type === "message") listeners.delete(fn); },
+  };
+  const dispatchMsg = (event) => { for (const fn of [...listeners]) fn(event); };
+
+  try {
+    const connected = [];
+    let refreshSessionCalls = 0;
+    const renderCard = ({ activeSessionId = "s1", mcpServerId = "srv_1", refreshFn = async () => null, expiresAt = Date.now() + 60_000 } = {}) => {
+      ctx = {
+        mode: "live",
+        authIdentityKey: "user_a",
+        activeSessionId,
+        client: { isAuthInvalidated: () => false, getTrustedOrigins: () => ["https://oauth.example"] },
+        trustedOAuthOrigins: ["https://oauth.example"],
+        refreshMcpConnectLink: refreshFn,
+        refreshActiveSession: async () => { refreshSessionCalls += 1; },
+      };
+      rt.resetCursors();
+      const tree = OrrenMcpConnectCard({
+        payload: { mcpServerId, serverName: `Srv-${mcpServerId}`, connectUrl: "https://oauth.example/api/mcp-oauth/start?token=valid", expiresAt },
+        onConnected: (name) => connected.push(name),
+      });
+      rt.runEffects();
+      return tree;
+    };
+
+    // 1. In-flight refresh dropped when activeSessionId changes
+    const refreshDef = createDeferred();
+    let tree = renderCard({ activeSessionId: "s1", expiresAt: Date.now() - 10_000, refreshFn: () => refreshDef.promise });
+    const clickProm = findElements(tree, (n) => n.type === "button")[0].props.onClick();
+    renderCard({ activeSessionId: "s2", expiresAt: Date.now() - 10_000, refreshFn: () => refreshDef.promise });
+    refreshDef.resolve({ connectUrl: "https://oauth.example/api/mcp-oauth/start?token=fresh" });
+    await clickProm;
+    assert.equal(popups.length, 0, "Stale refresh after session switch must not open popup");
+
+    // 2. Switching mcpServerId closes active popup and resets authorizing state
+    tree = renderCard({ activeSessionId: "s2", mcpServerId: "srv_1" });
+    await findElements(tree, (n) => n.type === "button")[0].props.onClick();
+    assert.equal(popups.length, 1);
+    renderCard({ activeSessionId: "s2", mcpServerId: "srv_2" });
+    tree = renderCard({ activeSessionId: "s2", mcpServerId: "srv_2" });
+    assert.equal(popups[0].closeCalls, 1, "Switching mcpServerId must close previous popup");
+    assert.equal(findElements(tree, (n) => n.type === "button")[0].props.disabled, false);
+
+    // 3. Duplicate postMessage from same popup invokes onConnected and refreshActiveSession only once
+    await findElements(tree, (n) => n.type === "button")[0].props.onClick();
+    assert.equal(popups.length, 2);
+    const activePopup = popups[1];
+    dispatchMsg({ origin: "https://oauth.example", source: activePopup, data: { type: "orren:mcp_oauth_connected", mcpServerId: "srv_2" } });
+    dispatchMsg({ origin: "https://oauth.example", source: activePopup, data: { type: "orren:mcp_oauth_connected", mcpServerId: "srv_2" } });
+    assert.deepEqual(connected, ["Srv-srv_2"]);
+    assert.equal(refreshSessionCalls, 1, "Duplicate postMessage must not re-fire refreshActiveSession");
+  } finally {
+    rt.unmount();
+    globalThis.window = origWindow;
+    delete globalThis.__isoMcpScopeHooks;
+    delete globalThis.__isoMcpScopeCtx;
+  }
+});
+
+test("Web useSessionsLifecycle and RN useNativeSessions reset search and archiveFilter on authIdentityKey switch without leaking prior query", async () => {
+  const webRt = createHookRuntime();
+  const rnRt = createHookRuntime();
+  globalThis.__isoWebSearchResetHooks = webRt.hooks;
+  globalThis.__isoRnSearchResetHooks = rnRt.hooks;
+
+  const [{ useSessionsLifecycle }, { useNativeSessions }] = await Promise.all([
+    loadBundledTs(
+      ["ui-studio", "src", "context", "hooks", "use-sessions-lifecycle.ts"],
+      [makeStubPlugin("__isoWebSearchResetHooks")]
+    ),
+    loadBundledTs(
+      ["ui-studio-react-native", "src", "context", "hooks", "use-native-sessions.ts"],
+      [makeStubPlugin("__isoRnSearchResetHooks")]
+    ),
+  ]);
+
+  try {
+    // 1. Web useSessionsLifecycle: switch authIdentityKey while sessionSearch="secret" and filter="archived"
+    const webCalls = [];
+    const webEpoch = { current: 1 };
+    const webClient = {
+      isAuthInvalidated: () => false,
+      listSessions: async (args) => {
+        webCalls.push(args);
+        return { sessions: [], nextCursor: null, isDone: true };
+      },
+    };
+    const renderWeb = (idKey) => {
+      webRt.resetCursors();
+      const api = useSessionsLifecycle({
+        mode: "live", readOnly: false, persistentMode: false, config: { layout: {} },
+        hasLiveCredentials: true, authIdentityKey: idKey, liveSessionsHasMore: false,
+        liveSessionsLoadingMore: false, agents: [], effectiveSelectedAgentId: null,
+        activeSessionId: null, isRunning: false, previewStepsMap: {},
+        clientRef: { current: webClient }, sessionEpoch: webEpoch, sessionContextRef: { current: null },
+        previewQueueMapRef: { current: {} }, loadSessionStepsRef: { current: null },
+        refreshSessionsRef: { current: null },
+        setSelectedAgentId: () => {}, setActiveSessionId: () => {}, setActiveSessionDoc: () => {},
+        setActiveAgentVersion: () => {}, setSessions: () => {}, setSteps: () => {},
+        setPreviewStepsMap: () => {}, setStepsLoading: () => {}, setPendingApprovals: () => {},
+        setPendingQuestions: () => {}, setSessionFeedbackList: () => {}, setPendingAttachments: () => {},
+        setSessionFiles: () => {}, setPreviewQueueMap: () => {}, setMessageQueue: () => {},
+        setError: () => {}, gatewaySessions: [], resetStreamingState: () => {},
+        attachToRunStream: async () => {}, refreshSessionFilesFor: async () => {},
+        resolveOutgoingContexts: async () => ({}), runPreviewSimulation: () => {},
+      });
+      webRt.runEffects();
+      return api;
+    };
+
+    let wApi = renderWeb("user_a");
+    wApi.setSessionSearch("confidential");
+    wApi.setSessionArchiveFilter("archived");
+    wApi = renderWeb("user_a");
+    assert.equal(wApi.sessionSearch, "confidential");
+    assert.equal(wApi.sessionArchiveFilter, "archived");
+
+    webCalls.length = 0;
+    wApi = renderWeb("user_b");
+    wApi = renderWeb("user_b");
+    assert.equal(wApi.sessionSearch, "");
+    assert.equal(wApi.sessionArchiveFilter, "active");
+    assert.ok(webCalls.length >= 1, "Expected fresh listSessions call for new identity");
+    for (const call of webCalls) {
+      assert.equal(call.q, undefined, "New identity listSessions must never carry prior search query");
+      assert.equal(call.archived, "false", "New identity listSessions must use active archive filter");
+    }
+
+    // 2. RN useNativeSessions: switch authIdentityKey while sessionSearch="confidential" and archiveFilter="archived"
+    const rnCalls = [];
+    const rnEpoch = { current: 1 };
+    const rnClient = {
+      isAuthInvalidated: () => false,
+      getApiBaseUrl: () => "https://gw.example",
+      listAgents: async () => [],
+      listSessions: async (args) => {
+        rnCalls.push(args);
+        return [];
+      },
+    };
+    const renderRn = (idKey) => {
+      rnRt.resetCursors();
+      const api = useNativeSessions({
+        client: rnClient, authIdentityKey: idKey, config: { layout: {} },
+        designPreview: false, isStreaming: false, selectedAgentId: null,
+        activeSessionId: null, streamAbortRef: { current: null }, sessionEpochRef: rnEpoch,
+        setAgents: () => {}, setSelectedAgentId: () => {}, setActiveSessionId: () => {},
+        setSteps: () => {}, setIsStreaming: () => {}, setError: () => {},
+        setPendingApprovals: () => {}, setPendingQuestions: () => {},
+        setQueue: () => {}, setEditingQueuedItem: () => {}, reportError: () => {},
+      });
+      rnRt.runEffects();
+      return api;
+    };
+
+    let rApi = renderRn("rn_a");
+    rApi.setSessionSearch("confidential");
+    rApi.setArchiveFilter("archived");
+    rApi = renderRn("rn_a");
+    assert.equal(rApi.sessionSearch, "confidential");
+    assert.equal(rApi.archiveFilter, "archived");
+
+    rnCalls.length = 0;
+    rApi = renderRn("rn_b");
+    rApi = renderRn("rn_b");
+    assert.equal(rApi.sessionSearch, "");
+    assert.equal(rApi.archiveFilter, "active");
+    assert.ok(rnCalls.length >= 1, "Expected fresh RN listSessions call for new identity");
+    for (const call of rnCalls) {
+      assert.equal(call.search, undefined, "RN listSessions must never carry prior identity search");
+      assert.equal(call.archiveFilter, "active", "RN listSessions must reset archiveFilter to active");
+    }
+  } finally {
+    webRt.unmount();
+    rnRt.unmount();
+    delete globalThis.__isoWebSearchResetHooks;
+    delete globalThis.__isoRnSearchResetHooks;
   }
 });

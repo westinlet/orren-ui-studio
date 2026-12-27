@@ -295,15 +295,14 @@ function DatabaseInsertRowForm({
   );
 }
 
-export function OrrenDatabaseTableGrid({
-  client,
-  databaseId,
-  table,
-  refreshSignal = 0,
-  authIdentityKey: propAuthIdentityKey,
-}: OrrenDatabaseTableGridProps) {
-  const orrenCtx = useOptionalOrren();
-  const authIdentityKey = propAuthIdentityKey ?? orrenCtx?.authIdentityKey ?? "";
+function useDatabaseTableGridState(params: {
+  client: OrrenRestClient;
+  databaseId: string;
+  table: OrrenDatabaseTable;
+  refreshSignal: number;
+  authIdentityKey: string;
+}) {
+  const { client, databaseId, table, refreshSignal, authIdentityKey } = params;
   const [result, setResult] = useState<OrrenDatabaseQueryResult | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -315,8 +314,12 @@ export function OrrenDatabaseTableGrid({
   const [addingRow, setAddingRow] = useState(false);
   const [draftRow, setDraftRow] = useState<Record<string, string>>({});
   const loadSeqRef = useRef(0);
+  const scopeSeqRef = useRef(0);
+  const mountedRef = useRef(true);
   const authIdentityKeyRef = useRef(authIdentityKey);
   authIdentityKeyRef.current = authIdentityKey;
+  const tableScopeRef = useRef({ databaseId, tableId: table._id });
+  tableScopeRef.current = { databaseId, tableId: table._id };
 
   const validColumnNames = useMemo(
     () => new Set(["_id", ...table.columns.map((c) => c.name)]),
@@ -327,6 +330,16 @@ export function OrrenDatabaseTableGrid({
     : (table.columns[0]?.name ?? "_id");
 
   useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      scopeSeqRef.current += 1;
+      loadSeqRef.current += 1;
+    };
+  }, []);
+
+  useEffect(() => {
+    scopeSeqRef.current += 1;
     loadSeqRef.current += 1;
     setSearchText("");
     setDebouncedSearchText("");
@@ -354,6 +367,16 @@ export function OrrenDatabaseTableGrid({
     async (cursor?: string) => {
       const seq = ++loadSeqRef.current;
       const expectedIdentity = authIdentityKeyRef.current;
+      const capturedScopeSeq = scopeSeqRef.current;
+      const capturedDbId = databaseId;
+      const capturedTableId = table._id;
+      const isStale = () =>
+        !mountedRef.current ||
+        loadSeqRef.current !== seq ||
+        scopeSeqRef.current !== capturedScopeSeq ||
+        expectedIdentity !== authIdentityKeyRef.current ||
+        tableScopeRef.current.databaseId !== capturedDbId ||
+        tableScopeRef.current.tableId !== capturedTableId;
       setLoading(true);
       setError(null);
       try {
@@ -365,34 +388,19 @@ export function OrrenDatabaseTableGrid({
                 value: debouncedSearchText,
               }
             : undefined;
-        const res = await client.queryDatabaseTable(databaseId, table._id, {
+        const res = await client.queryDatabaseTable(capturedDbId, capturedTableId, {
           where,
           limit: 50,
           cursor,
           includeTotalCount: true,
         });
-        if (
-          loadSeqRef.current !== seq ||
-          expectedIdentity !== authIdentityKeyRef.current
-        ) {
-          return;
-        }
+        if (isStale()) return;
         setResult(res);
       } catch (err) {
-        if (
-          loadSeqRef.current !== seq ||
-          expectedIdentity !== authIdentityKeyRef.current
-        ) {
-          return;
-        }
+        if (isStale()) return;
         setError(err instanceof Error ? err.message : "Failed to load rows.");
       } finally {
-        if (
-          loadSeqRef.current === seq &&
-          expectedIdentity === authIdentityKeyRef.current
-        ) {
-          setLoading(false);
-        }
+        if (!isStale()) setLoading(false);
       }
     },
     [client, databaseId, table._id, effectiveSearchCol, debouncedSearchText]
@@ -405,24 +413,114 @@ export function OrrenDatabaseTableGrid({
     };
   }, [authIdentityKey, load, refreshSignal]);
 
+  const isMutationStale = (
+    expectedIdentity: string,
+    capturedScopeSeq: number,
+    capturedDbId: string,
+    capturedTableId: string
+  ) =>
+    !mountedRef.current ||
+    authIdentityKeyRef.current !== expectedIdentity ||
+    scopeSeqRef.current !== capturedScopeSeq ||
+    tableScopeRef.current.databaseId !== capturedDbId ||
+    tableScopeRef.current.tableId !== capturedTableId;
+
   const handleInsert = async (e: React.FormEvent) => {
     e.preventDefault();
     const expectedIdentity = authIdentityKeyRef.current;
+    const capturedScopeSeq = scopeSeqRef.current;
+    const capturedDbId = databaseId;
+    const capturedTableId = table._id;
     try {
       const data: Record<string, unknown> = {};
       for (const col of table.columns) {
         if (draftRow[col.name]) data[col.name] = draftRow[col.name];
       }
-      await client.insertDatabaseRow(databaseId, table._id, data);
-      if (authIdentityKeyRef.current !== expectedIdentity) return;
+      await client.insertDatabaseRow(capturedDbId, capturedTableId, data);
+      if (isMutationStale(expectedIdentity, capturedScopeSeq, capturedDbId, capturedTableId)) {
+        return;
+      }
       setAddingRow(false);
       setDraftRow({});
       await load(undefined);
     } catch (err) {
-      if (authIdentityKeyRef.current !== expectedIdentity) return;
+      if (isMutationStale(expectedIdentity, capturedScopeSeq, capturedDbId, capturedTableId)) {
+        return;
+      }
       setError(err instanceof Error ? err.message : "Failed to insert row.");
     }
   };
+
+  const handleDeleteRow = (id: string) => {
+    const expectedIdentity = authIdentityKeyRef.current;
+    const capturedScopeSeq = scopeSeqRef.current;
+    const capturedDbId = databaseId;
+    const capturedTableId = table._id;
+    void client
+      .deleteDatabaseRow(capturedDbId, capturedTableId, id)
+      .then(() => {
+        if (isMutationStale(expectedIdentity, capturedScopeSeq, capturedDbId, capturedTableId)) {
+          return;
+        }
+        return load(undefined);
+      })
+      .catch((err) => {
+        if (isMutationStale(expectedIdentity, capturedScopeSeq, capturedDbId, capturedTableId)) {
+          return;
+        }
+        setError(err instanceof Error ? err.message : "Failed to delete row.");
+      });
+  };
+
+  return {
+    result,
+    loading,
+    error,
+    searchText,
+    setSearchText,
+    searchCol,
+    setSearchCol,
+    addingRow,
+    setAddingRow,
+    draftRow,
+    setDraftRow,
+    load,
+    handleInsert,
+    handleDeleteRow,
+  };
+}
+
+export function OrrenDatabaseTableGrid({
+  client,
+  databaseId,
+  table,
+  refreshSignal = 0,
+  authIdentityKey: propAuthIdentityKey,
+}: OrrenDatabaseTableGridProps) {
+  const orrenCtx = useOptionalOrren();
+  const authIdentityKey = propAuthIdentityKey ?? orrenCtx?.authIdentityKey ?? "";
+  const {
+    result,
+    loading,
+    error,
+    searchText,
+    setSearchText,
+    searchCol,
+    setSearchCol,
+    addingRow,
+    setAddingRow,
+    draftRow,
+    setDraftRow,
+    load,
+    handleInsert,
+    handleDeleteRow,
+  } = useDatabaseTableGridState({
+    client,
+    databaseId,
+    table,
+    refreshSignal,
+    authIdentityKey,
+  });
 
   return (
     <div className="flex h-full min-h-0 flex-col text-xs">
@@ -456,21 +554,7 @@ export function OrrenDatabaseTableGrid({
         table={table}
         loading={loading}
         rows={result?.rows ?? []}
-        onDeleteRow={(id) => {
-          const expectedIdentity = authIdentityKeyRef.current;
-          void client
-            .deleteDatabaseRow(databaseId, table._id, id)
-            .then(() => {
-              if (authIdentityKeyRef.current !== expectedIdentity) return;
-              return load(undefined);
-            })
-            .catch((err) => {
-              if (authIdentityKeyRef.current !== expectedIdentity) return;
-              setError(
-                err instanceof Error ? err.message : "Failed to delete row."
-              );
-            });
-        }}
+        onDeleteRow={handleDeleteRow}
       />
 
       <div
@@ -566,10 +650,25 @@ function useDatabasePanelState(params: {
   const [liveTick, setLiveTick] = useState(0);
   const dbReqSeqRef = useRef(0);
   const snapshotReqSeqRef = useRef(0);
+  const panelScopeSeqRef = useRef(0);
+  const mountedRef = useRef(true);
   const authIdentityKeyRef = useRef(authIdentityKey);
   authIdentityKeyRef.current = authIdentityKey;
+  const databaseIdRef = useRef(databaseId);
+  databaseIdRef.current = databaseId;
 
   useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      panelScopeSeqRef.current += 1;
+      dbReqSeqRef.current += 1;
+      snapshotReqSeqRef.current += 1;
+    };
+  }, []);
+
+  useEffect(() => {
+    panelScopeSeqRef.current += 1;
     dbReqSeqRef.current += 1;
     snapshotReqSeqRef.current += 1;
     setDatabase(null);
@@ -626,11 +725,19 @@ function useDatabasePanelState(params: {
   useEffect(() => {
     const ac = new AbortController();
     const expectedIdentity = authIdentityKeyRef.current;
+    const capturedDatabaseId = databaseId;
     void client
       .subscribeDatabaseStream(
-        databaseId,
+        capturedDatabaseId,
         () => {
-          if (authIdentityKeyRef.current !== expectedIdentity) return;
+          if (
+            ac.signal.aborted ||
+            !mountedRef.current ||
+            authIdentityKeyRef.current !== expectedIdentity ||
+            databaseIdRef.current !== capturedDatabaseId
+          ) {
+            return;
+          }
           setLiveTick((n) => n + 1);
         },
         ac.signal
@@ -670,6 +777,32 @@ function useDatabasePanelState(params: {
     };
   }, [authIdentityKey, client, databaseId, selectedTableId, tab, liveTick]);
 
+  const restoreSnapshot = useCallback(
+    (snapshotId: string) => {
+      const expectedIdentity = authIdentityKeyRef.current;
+      const capturedDatabaseId = databaseId;
+      const capturedScopeSeq = panelScopeSeqRef.current;
+      const isRestoreStale = () =>
+        !mountedRef.current ||
+        authIdentityKeyRef.current !== expectedIdentity ||
+        databaseIdRef.current !== capturedDatabaseId ||
+        panelScopeSeqRef.current !== capturedScopeSeq;
+      void client
+        .restoreDatabaseSnapshot(capturedDatabaseId, snapshotId)
+        .then(() => {
+          if (isRestoreStale()) return;
+          setLiveTick((n) => n + 1);
+        })
+        .catch((err) => {
+          if (isRestoreStale()) return;
+          setError(
+            err instanceof Error ? err.message : "Failed to restore snapshot."
+          );
+        });
+    },
+    [client, databaseId]
+  );
+
   return {
     database,
     tables,
@@ -679,9 +812,8 @@ function useDatabasePanelState(params: {
     setTab,
     snapshots,
     error,
-    setError,
     liveTick,
-    setLiveTick,
+    restoreSnapshot,
   };
 }
 
@@ -696,8 +828,6 @@ export function OrrenDatabasePanel({
 }: OrrenDatabasePanelProps) {
   const orrenCtx = useOptionalOrren();
   const authIdentityKey = propAuthIdentityKey ?? orrenCtx?.authIdentityKey ?? "";
-  const authIdentityKeyRef = useRef(authIdentityKey);
-  authIdentityKeyRef.current = authIdentityKey;
   const {
     database,
     tables,
@@ -707,9 +837,8 @@ export function OrrenDatabasePanel({
     setTab,
     snapshots,
     error,
-    setError,
     liveTick,
-    setLiveTick,
+    restoreSnapshot,
   } = useDatabasePanelState({
     client,
     databaseId,
@@ -808,6 +937,7 @@ export function OrrenDatabasePanel({
           </div>
         ) : tab === "data" ? (
           <OrrenDatabaseTableGrid
+            key={`${databaseId}:${activeTable._id}`}
             client={client}
             databaseId={databaseId}
             table={activeTable}
@@ -830,23 +960,7 @@ export function OrrenDatabasePanel({
         ) : (
           <DatabaseSnapshotsTab
             snapshots={snapshots}
-            onRestore={(snapshotId) => {
-              const expectedIdentity = authIdentityKeyRef.current;
-              void client
-                .restoreDatabaseSnapshot(databaseId, snapshotId)
-                .then(() => {
-                  if (authIdentityKeyRef.current !== expectedIdentity) return;
-                  setLiveTick((n) => n + 1);
-                })
-                .catch((err) => {
-                  if (authIdentityKeyRef.current !== expectedIdentity) return;
-                  setError(
-                    err instanceof Error
-                      ? err.message
-                      : "Failed to restore snapshot."
-                  );
-                });
-            }}
+            onRestore={restoreSnapshot}
           />
         )}
       </div>

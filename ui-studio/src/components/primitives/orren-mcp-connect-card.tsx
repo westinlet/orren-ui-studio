@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useRef, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import { CheckCircle2, ExternalLink, KeyRound, Loader2, Plug } from "lucide-react";
 import { useOrren } from "../../context/orren-provider";
 import {
@@ -98,76 +98,52 @@ function isClientInvalidated(
   );
 }
 
-function useMcpConnectCardController(
-  payload: OrrenMcpConnectPayload,
-  onConnected?: (serverName: string) => void
-) {
+function useMcpOAuthMessageListener(params: {
+  authIdentityKey: string;
+  scopeKey: string;
+  payload: OrrenMcpConnectPayload;
+  mountedRef: React.MutableRefObject<boolean>;
+  authIdentityKeyRef: React.MutableRefObject<string>;
+  scopeKeyRef: React.MutableRefObject<string>;
+  popupRef: React.MutableRefObject<Window | null>;
+  pollTimerRef: React.MutableRefObject<ReturnType<typeof setInterval> | null>;
+  expectedOriginRef: React.MutableRefObject<string | null>;
+  popupIdentityRef: React.MutableRefObject<string | null>;
+  closeActivePopup: () => void;
+  setAuthorizing: React.Dispatch<React.SetStateAction<boolean>>;
+  setJustConnected: React.Dispatch<React.SetStateAction<boolean>>;
+  setErrorMsg: React.Dispatch<React.SetStateAction<string | null>>;
+  onConnected?: (serverName: string) => void;
+  refreshActiveSession: () => Promise<void>;
+}) {
   const {
-    mode,
     authIdentityKey,
-    client,
-    trustedOAuthOrigins,
-    refreshMcpConnectLink,
+    scopeKey,
+    payload,
+    mountedRef,
+    authIdentityKeyRef,
+    scopeKeyRef,
+    popupRef,
+    pollTimerRef,
+    expectedOriginRef,
+    popupIdentityRef,
+    closeActivePopup,
+    setAuthorizing,
+    setJustConnected,
+    setErrorMsg,
+    onConnected,
     refreshActiveSession,
-  } = useOrren();
-  const [authorizing, setAuthorizing] = useState(false);
-  const [justConnected, setJustConnected] = useState(false);
-  const [errorMsg, setErrorMsg] = useState<string | null>(null);
-  const mountedRef = useRef(true);
-  const authIdentityKeyRef = useRef(authIdentityKey);
-  authIdentityKeyRef.current = authIdentityKey;
-  const prevAuthIdentityKeyRef = useRef(authIdentityKey);
-  const popupRef = useRef<Window | null>(null);
-  const pollTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
-  const previewTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const expectedOriginRef = useRef<string | null>(null);
-  const popupIdentityRef = useRef<string | null>(null);
-
-  const clearTimers = () => {
-    if (pollTimerRef.current !== null) {
-      clearInterval(pollTimerRef.current);
-      pollTimerRef.current = null;
-    }
-    if (previewTimerRef.current !== null) {
-      clearTimeout(previewTimerRef.current);
-      previewTimerRef.current = null;
-    }
-  };
-
-  const closeActivePopup = () => {
-    try {
-      popupRef.current?.close();
-    } catch {
-      // ignore cross-origin or already-closed popup errors
-    }
-    popupRef.current = null;
-    expectedOriginRef.current = null;
-    popupIdentityRef.current = null;
-  };
-
-  useEffect(() => {
-    mountedRef.current = true;
-    return () => {
-      mountedRef.current = false;
-      clearTimers();
-      closeActivePopup();
-    };
-  }, []);
-
-  useEffect(() => {
-    if (prevAuthIdentityKeyRef.current === authIdentityKey) return;
-    prevAuthIdentityKeyRef.current = authIdentityKey;
-    clearTimers();
-    closeActivePopup();
-    setAuthorizing(false);
-    setJustConnected(false);
-    setErrorMsg(null);
-  }, [authIdentityKey]);
+  } = params;
 
   useEffect(() => {
     const expectedIdentity = authIdentityKey;
+    const expectedScopeKey = scopeKey;
     const onMessage = (event: MessageEvent) => {
-      if (!mountedRef.current || authIdentityKeyRef.current !== expectedIdentity) {
+      if (
+        !mountedRef.current ||
+        authIdentityKeyRef.current !== expectedIdentity ||
+        scopeKeyRef.current !== expectedScopeKey
+      ) {
         return;
       }
       if (
@@ -192,26 +168,156 @@ function useMcpConnectCardController(
       if (!matchesServer) return;
 
       if (data.type === "orren:mcp_oauth_connected") {
+        if (pollTimerRef.current !== null) {
+          clearInterval(pollTimerRef.current);
+          pollTimerRef.current = null;
+        }
+        closeActivePopup();
         setAuthorizing(false);
         setJustConnected(true);
         setErrorMsg(null);
         onConnected?.(payload.serverName);
         void refreshActiveSession();
       } else if (data.type === "orren:mcp_oauth_error") {
+        if (pollTimerRef.current !== null) {
+          clearInterval(pollTimerRef.current);
+          pollTimerRef.current = null;
+        }
+        closeActivePopup();
         setAuthorizing(false);
         setErrorMsg(data.error || "OAuth authorization failed.");
       }
     };
     window.addEventListener("message", onMessage);
     return () => window.removeEventListener("message", onMessage);
-  }, [authIdentityKey, onConnected, payload.mcpServerId, payload.serverName, refreshActiveSession]);
+  }, [
+    authIdentityKey,
+    authIdentityKeyRef,
+    closeActivePopup,
+    expectedOriginRef,
+    mountedRef,
+    onConnected,
+    payload.mcpServerId,
+    payload.serverName,
+    pollTimerRef,
+    popupIdentityRef,
+    popupRef,
+    refreshActiveSession,
+    scopeKey,
+    scopeKeyRef,
+    setAuthorizing,
+    setErrorMsg,
+    setJustConnected,
+  ]);
+}
+
+function useMcpConnectCardController(
+  payload: OrrenMcpConnectPayload,
+  onConnected?: (serverName: string) => void
+) {
+  const {
+    mode,
+    authIdentityKey,
+    activeSessionId,
+    client,
+    trustedOAuthOrigins,
+    refreshMcpConnectLink,
+    refreshActiveSession,
+  } = useOrren();
+  const scopeKey = `${authIdentityKey}\0${activeSessionId ?? ""}\0${payload.mcpServerId}`;
+  const [prevScopeKey, setPrevScopeKey] = useState(scopeKey);
+  const [authorizing, setAuthorizing] = useState(false);
+  const [justConnected, setJustConnected] = useState(false);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const mountedRef = useRef(true);
+  const authIdentityKeyRef = useRef(authIdentityKey);
+  authIdentityKeyRef.current = authIdentityKey;
+  const scopeKeyRef = useRef(scopeKey);
+  scopeKeyRef.current = scopeKey;
+  const prevEffectScopeKeyRef = useRef(scopeKey);
+  const connectSeqRef = useRef(0);
+  const popupRef = useRef<Window | null>(null);
+  const pollTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const previewTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const expectedOriginRef = useRef<string | null>(null);
+  const popupIdentityRef = useRef<string | null>(null);
+
+  if (prevScopeKey !== scopeKey) {
+    setPrevScopeKey(scopeKey);
+    setAuthorizing(false);
+    setJustConnected(false);
+    setErrorMsg(null);
+  }
+
+  const clearTimers = useCallback(() => {
+    if (pollTimerRef.current !== null) {
+      clearInterval(pollTimerRef.current);
+      pollTimerRef.current = null;
+    }
+    if (previewTimerRef.current !== null) {
+      clearTimeout(previewTimerRef.current);
+      previewTimerRef.current = null;
+    }
+  }, []);
+
+  const closeActivePopup = useCallback(() => {
+    try {
+      popupRef.current?.close();
+    } catch {
+      // ignore cross-origin or already-closed popup errors
+    }
+    popupRef.current = null;
+    expectedOriginRef.current = null;
+    popupIdentityRef.current = null;
+  }, []);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      connectSeqRef.current += 1;
+      clearTimers();
+      closeActivePopup();
+    };
+  }, [clearTimers, closeActivePopup]);
+
+  useEffect(() => {
+    if (prevEffectScopeKeyRef.current === scopeKey) return;
+    prevEffectScopeKeyRef.current = scopeKey;
+    connectSeqRef.current += 1;
+    clearTimers();
+    closeActivePopup();
+  }, [scopeKey, clearTimers, closeActivePopup]);
+
+  useMcpOAuthMessageListener({
+    authIdentityKey,
+    scopeKey,
+    payload,
+    mountedRef,
+    authIdentityKeyRef,
+    scopeKeyRef,
+    popupRef,
+    pollTimerRef,
+    expectedOriginRef,
+    popupIdentityRef,
+    closeActivePopup,
+    setAuthorizing,
+    setJustConnected,
+    setErrorMsg,
+    onConnected,
+    refreshActiveSession,
+  });
 
   const handleConnect = async () => {
     const expectedIdentity = authIdentityKeyRef.current;
+    const expectedScopeKey = scopeKeyRef.current;
+    const seq = ++connectSeqRef.current;
     const capturedClient = client;
     const isStale = () =>
       !mountedRef.current ||
       authIdentityKeyRef.current !== expectedIdentity ||
+      scopeKeyRef.current !== expectedScopeKey ||
+      connectSeqRef.current !== seq ||
       isClientInvalidated(capturedClient);
 
     setErrorMsg(null);
@@ -222,7 +328,12 @@ function useMcpConnectCardController(
       }
       previewTimerRef.current = setTimeout(() => {
         previewTimerRef.current = null;
-        if (!mountedRef.current || authIdentityKeyRef.current !== expectedIdentity) {
+        if (
+          !mountedRef.current ||
+          authIdentityKeyRef.current !== expectedIdentity ||
+          scopeKeyRef.current !== expectedScopeKey ||
+          connectSeqRef.current !== seq
+        ) {
           return;
         }
         setAuthorizing(false);

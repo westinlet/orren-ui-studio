@@ -311,6 +311,8 @@ function useNativeIdentityReset(
   sessionsListSeqRef: React.MutableRefObject<number>,
   setSessions: React.Dispatch<React.SetStateAction<OrrenSession[]>>,
   setPersistentAgents: React.Dispatch<React.SetStateAction<OrrenPersistentAgentSummary[]>>,
+  setSessionSearch: React.Dispatch<React.SetStateAction<string>>,
+  setArchiveFilter: React.Dispatch<React.SetStateAction<OrrenSessionArchiveFilter>>,
   resetLoadingFlags: () => void
 ) {
   const {
@@ -356,6 +358,8 @@ function useNativeIdentityReset(
     setSelectedAgentId(defaultAgentId ?? null);
     setSessions([]);
     setPersistentAgents([]);
+    setSessionSearch("");
+    setArchiveFilter("active");
     onIdentityResetRef.current?.();
   }, [
     authIdentityKey,
@@ -367,6 +371,7 @@ function useNativeIdentityReset(
     sessionsListSeqRef,
     setActiveSessionId,
     setAgents,
+    setArchiveFilter,
     setEditingQueuedItem,
     setError,
     setIsStreaming,
@@ -375,6 +380,7 @@ function useNativeIdentityReset(
     setPersistentAgents,
     setQueue,
     setSelectedAgentId,
+    setSessionSearch,
     setSessions,
     setSteps,
     streamAbortRef,
@@ -580,9 +586,14 @@ export function useNativeSessions(params: UseNativeSessionsParams) {
   } = params;
 
   const [sessions, setSessions] = useState<OrrenSession[]>([]);
-  const [archiveFilter, setArchiveFilter] =
-    useState<OrrenSessionArchiveFilter>("active");
-  const [sessionSearch, setSessionSearch] = useState("");
+  const [archiveFilterState, setArchiveFilterState] = useState<{
+    authIdentityKey: string;
+    value: OrrenSessionArchiveFilter;
+  }>(() => ({ authIdentityKey, value: "active" }));
+  const [searchState, setSearchState] = useState<{
+    authIdentityKey: string;
+    value: string;
+  }>(() => ({ authIdentityKey, value: "" }));
   const [loadingSessionsState, setLoadingSessionsState] = useState<{
     authIdentityKey: string;
     epoch: number;
@@ -615,6 +626,37 @@ export function useNativeSessions(params: UseNativeSessionsParams) {
   const onSessionChangeRef = useRef(onSessionChange);
   onSessionChangeRef.current = onSessionChange;
 
+  const archiveFilter: OrrenSessionArchiveFilter =
+    archiveFilterState.authIdentityKey === authIdentityKey
+      ? archiveFilterState.value
+      : "active";
+  const sessionSearch =
+    searchState.authIdentityKey === authIdentityKey ? searchState.value : "";
+
+  const setArchiveFilter = useCallback<
+    React.Dispatch<React.SetStateAction<OrrenSessionArchiveFilter>>
+  >((next) => {
+    setArchiveFilterState((prev) => {
+      const currentIdentity = authIdentityKeyRef.current;
+      const currentVal =
+        prev.authIdentityKey === currentIdentity ? prev.value : "active";
+      const resolved = typeof next === "function" ? next(currentVal) : next;
+      return { authIdentityKey: currentIdentity, value: resolved };
+    });
+  }, []);
+
+  const setSessionSearch = useCallback<React.Dispatch<React.SetStateAction<string>>>(
+    (next) => {
+      setSearchState((prev) => {
+        const currentIdentity = authIdentityKeyRef.current;
+        const currentVal = prev.authIdentityKey === currentIdentity ? prev.value : "";
+        const resolved = typeof next === "function" ? next(currentVal) : next;
+        return { authIdentityKey: currentIdentity, value: resolved };
+      });
+    },
+    []
+  );
+
   const resetLoadingFlags = useCallback(() => {
     setLoadingSessionsState({
       authIdentityKey: authIdentityKeyRef.current,
@@ -634,6 +676,8 @@ export function useNativeSessions(params: UseNativeSessionsParams) {
     sessionsListSeqRef,
     setSessions,
     setPersistentAgents,
+    setSessionSearch,
+    setArchiveFilter,
     resetLoadingFlags
   );
 
