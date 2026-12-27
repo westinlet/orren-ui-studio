@@ -10,6 +10,7 @@ import type {
 export interface UseNativeQueueParams {
   client: OrrenNativeClient;
   authIdentityKey: string;
+  designPreview?: boolean;
   sessionEpochRef: React.MutableRefObject<number>;
   activeSessionId: string | null;
   queue: OrrenMessageQueueState;
@@ -73,6 +74,7 @@ function captureNativeQueueGuard(
 
 function useNativeQueueItemActions(params: {
   client: OrrenNativeClient;
+  designPreview: boolean;
   activeSessionId: string | null;
   sessionEpochRef: React.MutableRefObject<number>;
   authIdentityKeyRef: React.MutableRefObject<string>;
@@ -83,6 +85,7 @@ function useNativeQueueItemActions(params: {
 }) {
   const {
     client,
+    designPreview,
     activeSessionId,
     sessionEpochRef,
     authIdentityKeyRef,
@@ -94,6 +97,7 @@ function useNativeQueueItemActions(params: {
 
   const saveEditedQueuedMessage = useCallback(
     async (itemId: string, content: string) => {
+      if (designPreview) return;
       const guard = captureNativeQueueGuard(
         client,
         activeSessionId,
@@ -114,11 +118,21 @@ function useNativeQueueItemActions(params: {
         if (!guard.isStale()) reportError(err);
       }
     },
-    [activeSessionId, authIdentityKeyRef, client, reportError, sessionEpochRef, setEditingQueuedItem, setQueue]
+    [
+      activeSessionId,
+      authIdentityKeyRef,
+      client,
+      designPreview,
+      reportError,
+      sessionEpochRef,
+      setEditingQueuedItem,
+      setQueue,
+    ]
   );
 
   const deleteQueuedMessage = useCallback(
     async (itemId: string) => {
+      if (designPreview) return;
       const guard = captureNativeQueueGuard(
         client,
         activeSessionId,
@@ -133,11 +147,20 @@ function useNativeQueueItemActions(params: {
         if (!guard.isStale()) reportError(err);
       }
     },
-    [activeSessionId, authIdentityKeyRef, client, reportError, sessionEpochRef, setQueue]
+    [
+      activeSessionId,
+      authIdentityKeyRef,
+      client,
+      designPreview,
+      reportError,
+      sessionEpochRef,
+      setQueue,
+    ]
   );
 
   const moveQueuedMessage = useCallback(
     async (itemId: string, direction: "up" | "down") => {
+      if (designPreview) return;
       const idx = queue.items.findIndex((i) => i._id === itemId);
       const targetIdx = direction === "up" ? idx - 1 : idx + 1;
       if (idx < 0 || targetIdx < 0 || targetIdx >= queue.items.length) return;
@@ -161,10 +184,20 @@ function useNativeQueueItemActions(params: {
         if (!guard.isStale()) reportError(err);
       }
     },
-    [activeSessionId, authIdentityKeyRef, client, queue.items, reportError, sessionEpochRef, setQueue]
+    [
+      activeSessionId,
+      authIdentityKeyRef,
+      client,
+      designPreview,
+      queue.items,
+      reportError,
+      sessionEpochRef,
+      setQueue,
+    ]
   );
 
   const clearQueue = useCallback(async () => {
+    if (designPreview) return;
     const guard = captureNativeQueueGuard(
       client,
       activeSessionId,
@@ -178,7 +211,15 @@ function useNativeQueueItemActions(params: {
     } catch (err) {
       if (!guard.isStale()) reportError(err);
     }
-  }, [activeSessionId, authIdentityKeyRef, client, reportError, sessionEpochRef, setQueue]);
+  }, [
+    activeSessionId,
+    authIdentityKeyRef,
+    client,
+    designPreview,
+    reportError,
+    sessionEpochRef,
+    setQueue,
+  ]);
 
   return {
     saveEditedQueuedMessage,
@@ -191,6 +232,7 @@ function useNativeQueueItemActions(params: {
 export function useNativeQueue({
   client,
   authIdentityKey,
+  designPreview = false,
   sessionEpochRef,
   activeSessionId,
   queue,
@@ -206,6 +248,7 @@ export function useNativeQueue({
 
   const enqueueMessage = useCallback(
     async (content: string, files?: OrrenPickedFile[]) => {
+      if (designPreview) return;
       if (!activeSessionId) {
         await sendMessage(content, files);
         return;
@@ -251,6 +294,7 @@ export function useNativeQueue({
       activeSessionId,
       attachToRunStream,
       client,
+      designPreview,
       reportError,
       resolveClientContext,
       sendMessage,
@@ -260,6 +304,7 @@ export function useNativeQueue({
   );
 
   const toggleQueuePaused = useCallback(async () => {
+    if (designPreview) return;
     const guard = captureNativeQueueGuard(
       client,
       activeSessionId,
@@ -278,10 +323,20 @@ export function useNativeQueue({
     } catch (err) {
       if (!guard.isStale()) reportError(err);
     }
-  }, [activeSessionId, attachToRunStream, client, queue.paused, reportError, sessionEpochRef, setQueue]);
+  }, [
+    activeSessionId,
+    attachToRunStream,
+    client,
+    designPreview,
+    queue.paused,
+    reportError,
+    sessionEpochRef,
+    setQueue,
+  ]);
 
   const sendQueuedMessageNow = useCallback(
     async (itemId: string) => {
+      if (designPreview) return;
       const guard = captureNativeQueueGuard(
         client,
         activeSessionId,
@@ -301,11 +356,20 @@ export function useNativeQueue({
         if (!guard.isStale()) reportError(err);
       }
     },
-    [activeSessionId, attachToRunStream, client, reportError, sessionEpochRef, setQueue]
+    [
+      activeSessionId,
+      attachToRunStream,
+      client,
+      designPreview,
+      reportError,
+      sessionEpochRef,
+      setQueue,
+    ]
   );
 
   const itemActions = useNativeQueueItemActions({
     client,
+    designPreview,
     activeSessionId,
     sessionEpochRef,
     authIdentityKeyRef,

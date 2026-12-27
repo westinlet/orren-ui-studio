@@ -36,6 +36,10 @@ function isClientAuthInvalidated(client: OrrenRestClient): boolean {
   );
 }
 
+function isAbortError(err: unknown): boolean {
+  return err instanceof Error && err.name === "AbortError";
+}
+
 function flushPendingSaveIfSameIdentity(
   pendingSave: React.MutableRefObject<PendingPageSave | null>,
   authIdentityKeyRef: React.MutableRefObject<string>,
@@ -726,6 +730,146 @@ function useCommentScrollNavigation(
   }, [bodyRef, jump]);
 }
 
+interface ArtifactCommentActionsParams {
+  artifact: OrrenArtifactDetail | null;
+  client: OrrenRestClient;
+  authIdentityKeyRef: React.MutableRefObject<string>;
+  commentReqSeqRef: React.MutableRefObject<number>;
+  pendingAnchor: OrrenArtifactCommentAnchor | null;
+  newCommentBody: string;
+  replyDrafts: Record<string, string>;
+  batchInstruction: string;
+  setNewCommentBody: React.Dispatch<React.SetStateAction<string>>;
+  setPendingAnchor: React.Dispatch<React.SetStateAction<OrrenArtifactCommentAnchor | null>>;
+  setActiveCommentId: React.Dispatch<React.SetStateAction<string | null>>;
+  setSelectedCommentIds: React.Dispatch<React.SetStateAction<string[]>>;
+  setReplyDrafts: React.Dispatch<React.SetStateAction<Record<string, string>>>;
+  setBatchInstruction: React.Dispatch<React.SetStateAction<string>>;
+  setSendingToAgent: React.Dispatch<React.SetStateAction<boolean>>;
+  setError: (err: string | null) => void;
+  loadArtifact: (options?: { silent?: boolean; forceReplaceDraft?: boolean }) => Promise<void>;
+  onSendCommentsToAgent?: (payload: {
+    artifact: OrrenArtifactDetail;
+    comments: OrrenArtifactComment[];
+    instruction?: string;
+  }) => Promise<void> | void;
+}
+
+function createArtifactCommentActions(p: ArtifactCommentActionsParams) {
+  const isStale = (authKey: string, reqSeq: number) =>
+    p.authIdentityKeyRef.current !== authKey ||
+    p.commentReqSeqRef.current !== reqSeq ||
+    isClientAuthInvalidated(p.client);
+
+  const reportIfFresh = (authKey: string, reqSeq: number, err: unknown, fallback: string) => {
+    if (isStale(authKey, reqSeq) || isAbortError(err)) return;
+    p.setError(err instanceof Error ? err.message : fallback);
+  };
+
+  const handleCreateComment = async () => {
+    if (!p.artifact || !p.newCommentBody.trim() || isClientAuthInvalidated(p.client)) return;
+    const authKey = p.authIdentityKeyRef.current;
+    const reqSeq = p.commentReqSeqRef.current;
+    try {
+      const res = await p.client.createArtifactComment(p.artifact._id, {
+        body: p.newCommentBody.trim(),
+        anchor: p.pendingAnchor ?? undefined,
+      });
+      if (isStale(authKey, reqSeq)) return;
+      p.setNewCommentBody("");
+      p.setPendingAnchor(null);
+      p.setActiveCommentId(res.comment._id);
+      p.setSelectedCommentIds((prev) =>
+        prev.includes(res.comment._id) ? prev : [...prev, res.comment._id]
+      );
+      await p.loadArtifact({ silent: true });
+    } catch (err) {
+      reportIfFresh(authKey, reqSeq, err, "Failed to post comment.");
+    }
+  };
+
+  const handleReplyComment = async (parentId: string) => {
+    const body = (p.replyDrafts[parentId] || "").trim();
+    if (!p.artifact || !body || isClientAuthInvalidated(p.client)) return;
+    const authKey = p.authIdentityKeyRef.current;
+    const reqSeq = p.commentReqSeqRef.current;
+    try {
+      await p.client.createArtifactComment(p.artifact._id, { parentCommentId: parentId, body });
+      if (isStale(authKey, reqSeq)) return;
+      p.setReplyDrafts((prev) => ({ ...prev, [parentId]: "" }));
+      await p.loadArtifact({ silent: true });
+    } catch {
+      // ignore
+    }
+  };
+
+  const handleToggleCommentStatus = async (
+    commentId: string,
+    status: "open" | "addressed" | "resolved"
+  ) => {
+    if (!p.artifact || isClientAuthInvalidated(p.client)) return;
+    const authKey = p.authIdentityKeyRef.current;
+    const reqSeq = p.commentReqSeqRef.current;
+    try {
+      await p.client.updateArtifactCommentStatus(p.artifact._id, commentId, status);
+      if (isStale(authKey, reqSeq)) return;
+      p.setSelectedCommentIds((prev) => prev.filter((id) => id !== commentId));
+      await p.loadArtifact({ silent: true });
+    } catch (err) {
+      reportIfFresh(authKey, reqSeq, err, "Failed to update comments");
+    }
+  };
+
+  const handleAcceptAllAddressed = async () => {
+    if (!p.artifact || isClientAuthInvalidated(p.client)) return;
+    const authKey = p.authIdentityKeyRef.current;
+    const reqSeq = p.commentReqSeqRef.current;
+    try {
+      await p.client.acceptAllAddressedArtifactComments(p.artifact._id);
+      if (isStale(authKey, reqSeq)) return;
+      await p.loadArtifact({ silent: true });
+    } catch (err) {
+      reportIfFresh(authKey, reqSeq, err, "Failed to update comments");
+    }
+  };
+
+  const handleSendCommentsToAgent = async (targets: OrrenArtifactComment[]) => {
+    if (
+      !p.artifact ||
+      !p.onSendCommentsToAgent ||
+      targets.length === 0 ||
+      isClientAuthInvalidated(p.client)
+    ) {
+      return;
+    }
+    const authKey = p.authIdentityKeyRef.current;
+    const reqSeq = p.commentReqSeqRef.current;
+    p.setSendingToAgent(true);
+    try {
+      await p.onSendCommentsToAgent({
+        artifact: p.artifact,
+        comments: targets,
+        instruction: p.batchInstruction.trim() || undefined,
+      });
+      if (isStale(authKey, reqSeq)) return;
+      p.setBatchInstruction("");
+      p.setSelectedCommentIds([]);
+    } catch (err) {
+      reportIfFresh(authKey, reqSeq, err, "Failed to update comments");
+    } finally {
+      if (!isStale(authKey, reqSeq)) p.setSendingToAgent(false);
+    }
+  };
+
+  return {
+    handleCreateComment,
+    handleReplyComment,
+    handleToggleCommentStatus,
+    handleAcceptAllAddressed,
+    handleSendCommentsToAgent,
+  };
+}
+
 export function useArtifactPanelComments(params: {
   artifactId: string;
   authIdentityKey: string;
@@ -785,6 +929,9 @@ export function useArtifactPanelComments(params: {
     setBatchInstruction("");
     setSendingToAgent(false);
     setCommentFilter("open");
+    return () => {
+      commentReqSeqRef.current += 1;
+    };
   }, [artifactId, authIdentityKey]);
 
   const threads = useMemo(
@@ -801,93 +948,26 @@ export function useArtifactPanelComments(params: {
 
   useCommentScrollNavigation(bodyRef, jump);
 
-  const isStaleCommentRequest = (capturedAuthKey: string, reqSeq: number) =>
-    authIdentityKeyRef.current !== capturedAuthKey ||
-    commentReqSeqRef.current !== reqSeq;
-
-  const handleCreateComment = async () => {
-    if (!artifact || !newCommentBody.trim()) return;
-    const capturedAuthKey = authIdentityKeyRef.current;
-    const reqSeq = commentReqSeqRef.current;
-    try {
-      const res = await client.createArtifactComment(artifact._id, {
-        body: newCommentBody.trim(),
-        anchor: pendingAnchor ?? undefined,
-      });
-      if (isStaleCommentRequest(capturedAuthKey, reqSeq)) return;
-      setNewCommentBody("");
-      setPendingAnchor(null);
-      setActiveCommentId(res.comment._id);
-      setSelectedCommentIds((prev) =>
-        prev.includes(res.comment._id) ? prev : [...prev, res.comment._id]
-      );
-      await loadArtifact({ silent: true });
-    } catch (err) {
-      if (isStaleCommentRequest(capturedAuthKey, reqSeq)) return;
-      setError(err instanceof Error ? err.message : "Failed to post comment.");
-    }
-  };
-
-  const handleReplyComment = async (parentId: string) => {
-    const body = (replyDrafts[parentId] || "").trim();
-    if (!artifact || !body) return;
-    const capturedAuthKey = authIdentityKeyRef.current;
-    const reqSeq = commentReqSeqRef.current;
-    try {
-      await client.createArtifactComment(artifact._id, {
-        parentCommentId: parentId,
-        body,
-      });
-      if (isStaleCommentRequest(capturedAuthKey, reqSeq)) return;
-      setReplyDrafts((prev) => ({ ...prev, [parentId]: "" }));
-      await loadArtifact({ silent: true });
-    } catch {
-      // ignore
-    }
-  };
-
-  const handleToggleCommentStatus = async (
-    commentId: string,
-    status: "open" | "addressed" | "resolved"
-  ) => {
-    if (!artifact) return;
-    const capturedAuthKey = authIdentityKeyRef.current;
-    const reqSeq = commentReqSeqRef.current;
-    await client.updateArtifactCommentStatus(artifact._id, commentId, status);
-    if (isStaleCommentRequest(capturedAuthKey, reqSeq)) return;
-    setSelectedCommentIds((prev) => prev.filter((id) => id !== commentId));
-    await loadArtifact({ silent: true });
-  };
-
-  const handleAcceptAllAddressed = async () => {
-    if (!artifact) return;
-    const capturedAuthKey = authIdentityKeyRef.current;
-    const reqSeq = commentReqSeqRef.current;
-    await client.acceptAllAddressedArtifactComments(artifact._id);
-    if (isStaleCommentRequest(capturedAuthKey, reqSeq)) return;
-    await loadArtifact({ silent: true });
-  };
-
-  const handleSendCommentsToAgent = async (targets: OrrenArtifactComment[]) => {
-    if (!artifact || !onSendCommentsToAgent || targets.length === 0) return;
-    const capturedAuthKey = authIdentityKeyRef.current;
-    const reqSeq = commentReqSeqRef.current;
-    setSendingToAgent(true);
-    try {
-      await onSendCommentsToAgent({
-        artifact,
-        comments: targets,
-        instruction: batchInstruction.trim() || undefined,
-      });
-      if (isStaleCommentRequest(capturedAuthKey, reqSeq)) return;
-      setBatchInstruction("");
-      setSelectedCommentIds([]);
-    } finally {
-      if (!isStaleCommentRequest(capturedAuthKey, reqSeq)) {
-        setSendingToAgent(false);
-      }
-    }
-  };
+  const actions = createArtifactCommentActions({
+    artifact,
+    client,
+    authIdentityKeyRef,
+    commentReqSeqRef,
+    pendingAnchor,
+    newCommentBody,
+    replyDrafts,
+    batchInstruction,
+    setNewCommentBody,
+    setPendingAnchor,
+    setActiveCommentId,
+    setSelectedCommentIds,
+    setReplyDrafts,
+    setBatchInstruction,
+    setSendingToAgent,
+    setError,
+    loadArtifact,
+    onSendCommentsToAgent,
+  });
 
   return {
     ...threads,
@@ -907,10 +987,6 @@ export function useArtifactPanelComments(params: {
     commentFilter,
     setCommentFilter,
     navigateComment,
-    handleCreateComment,
-    handleReplyComment,
-    handleToggleCommentStatus,
-    handleAcceptAllAddressed,
-    handleSendCommentsToAgent,
+    ...actions,
   };
 }

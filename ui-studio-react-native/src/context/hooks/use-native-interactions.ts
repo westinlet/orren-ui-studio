@@ -93,6 +93,10 @@ function useNativeSessionFiles(params: {
 
   const deleteSessionFile = useCallback(
     async (fileId: string) => {
+      if (designPreview) {
+        setSessionFiles((prev) => prev.filter((f) => f._id !== fileId));
+        return;
+      }
       if (!activeSessionId || isNativeClientInvalidated(client)) return;
       const capturedEpoch = sessionEpochRef.current;
       const capturedAuthKey = authIdentityKeyRef.current;
@@ -111,7 +115,7 @@ function useNativeSessionFiles(params: {
         reportError(err);
       }
     },
-    [activeSessionId, client, reportError, sessionEpochRef]
+    [activeSessionId, client, designPreview, reportError, sessionEpochRef]
   );
 
   return {
@@ -120,6 +124,27 @@ function useNativeSessionFiles(params: {
     setFilesModalOpen,
     refreshSessionFiles,
     deleteSessionFile,
+  };
+}
+
+function captureInteractionGuard(
+  client: OrrenNativeClient,
+  activeSessionId: string | null,
+  sessionEpochRef: React.MutableRefObject<number>,
+  authIdentityKeyRef: React.MutableRefObject<string | undefined>
+) {
+  if (!activeSessionId || isNativeClientInvalidated(client)) return null;
+  const capturedClient = client;
+  const capturedSessionId = activeSessionId;
+  const capturedEpoch = sessionEpochRef.current;
+  const capturedIdentity = authIdentityKeyRef.current;
+  return {
+    client: capturedClient,
+    sessionId: capturedSessionId,
+    isStale: () =>
+      sessionEpochRef.current !== capturedEpoch ||
+      authIdentityKeyRef.current !== capturedIdentity ||
+      isNativeClientInvalidated(capturedClient),
   };
 }
 
@@ -153,26 +178,27 @@ export function useNativeInteractions({
       decision: OrrenToolApprovalDecision,
       scope: OrrenToolApprovalScope = "once"
     ) => {
-      if (!activeSessionId) return;
-      const capturedClient = client;
-      const capturedSessionId = activeSessionId;
-      const capturedEpoch = sessionEpochRef.current;
-      const capturedIdentity = authIdentityKeyRef.current;
-      if (isNativeClientInvalidated(capturedClient)) return;
-      const isStale = () =>
-        sessionEpochRef.current !== capturedEpoch ||
-        authIdentityKeyRef.current !== capturedIdentity ||
-        isNativeClientInvalidated(capturedClient);
+      if (designPreview) {
+        setPendingApprovals((prev) =>
+          prev.filter((a) => a._id !== approvalId && a.approvalId !== approvalId)
+        );
+        return;
+      }
+      const guard = captureInteractionGuard(
+        client,
+        activeSessionId,
+        sessionEpochRef,
+        authIdentityKeyRef
+      );
+      if (!guard) return;
       try {
         setPendingApprovals((prev) =>
-          prev.filter(
-            (a) => a._id !== approvalId && a.approvalId !== approvalId
-          )
+          prev.filter((a) => a._id !== approvalId && a.approvalId !== approvalId)
         );
-        if (streamResumedTurn && !designPreview) {
-          await streamResumedTurn(capturedSessionId, (onEvent, signal) =>
-            capturedClient.resolveToolApprovalStream(
-              capturedSessionId,
+        if (streamResumedTurn) {
+          await streamResumedTurn(guard.sessionId, (onEvent, signal) =>
+            guard.client.resolveToolApprovalStream(
+              guard.sessionId,
               approvalId,
               { decision, scope },
               onEvent,
@@ -181,20 +207,16 @@ export function useNativeInteractions({
           );
           return;
         }
-        await capturedClient.resolveToolApproval(
-          capturedSessionId,
+        await guard.client.resolveToolApproval(
+          guard.sessionId,
           approvalId,
           decision,
           scope
         );
-        if (isStale()) return;
-        if (loadSessionDetail) {
-          await loadSessionDetail(capturedSessionId);
-        }
+        if (guard.isStale()) return;
+        if (loadSessionDetail) await loadSessionDetail(guard.sessionId);
       } catch (err) {
-        if (!isStale() && !isAbortError(err)) {
-          reportError(err);
-        }
+        if (!guard.isStale() && !isAbortError(err)) reportError(err);
       }
     },
     [
@@ -222,26 +244,27 @@ export function useNativeInteractions({
         };
       }
     ) => {
-      if (!activeSessionId) return;
-      const capturedClient = client;
-      const capturedSessionId = activeSessionId;
-      const capturedEpoch = sessionEpochRef.current;
-      const capturedIdentity = authIdentityKeyRef.current;
-      if (isNativeClientInvalidated(capturedClient)) return;
-      const isStale = () =>
-        sessionEpochRef.current !== capturedEpoch ||
-        authIdentityKeyRef.current !== capturedIdentity ||
-        isNativeClientInvalidated(capturedClient);
+      if (designPreview) {
+        setPendingQuestions((prev) =>
+          prev.filter((q) => q._id !== questionId && q.questionId !== questionId)
+        );
+        return;
+      }
+      const guard = captureInteractionGuard(
+        client,
+        activeSessionId,
+        sessionEpochRef,
+        authIdentityKeyRef
+      );
+      if (!guard) return;
       try {
         setPendingQuestions((prev) =>
-          prev.filter(
-            (q) => q._id !== questionId && q.questionId !== questionId
-          )
+          prev.filter((q) => q._id !== questionId && q.questionId !== questionId)
         );
-        if (streamResumedTurn && !designPreview) {
-          await streamResumedTurn(capturedSessionId, (onEvent, signal) =>
-            capturedClient.resolveUserQuestionStream(
-              capturedSessionId,
+        if (streamResumedTurn) {
+          await streamResumedTurn(guard.sessionId, (onEvent, signal) =>
+            guard.client.resolveUserQuestionStream(
+              guard.sessionId,
               questionId,
               {
                 action: options?.action ?? "answer",
@@ -255,20 +278,16 @@ export function useNativeInteractions({
           );
           return;
         }
-        await capturedClient.answerUserQuestion(
-          capturedSessionId,
+        await guard.client.answerUserQuestion(
+          guard.sessionId,
           questionId,
           answers,
           options
         );
-        if (isStale()) return;
-        if (loadSessionDetail) {
-          await loadSessionDetail(capturedSessionId);
-        }
+        if (guard.isStale()) return;
+        if (loadSessionDetail) await loadSessionDetail(guard.sessionId);
       } catch (err) {
-        if (!isStale() && !isAbortError(err)) {
-          reportError(err);
-        }
+        if (!guard.isStale() && !isAbortError(err)) reportError(err);
       }
     },
     [
@@ -289,22 +308,18 @@ export function useNativeInteractions({
       stepId?: string;
       comment?: string;
     }) => {
-      if (!activeSessionId || designPreview) return;
-      const capturedClient = client;
-      const capturedSessionId = activeSessionId;
-      const capturedEpoch = sessionEpochRef.current;
-      const capturedIdentity = authIdentityKeyRef.current;
-      if (isNativeClientInvalidated(capturedClient)) return;
-      const isStale = () =>
-        sessionEpochRef.current !== capturedEpoch ||
-        authIdentityKeyRef.current !== capturedIdentity ||
-        isNativeClientInvalidated(capturedClient);
+      if (designPreview) return;
+      const guard = captureInteractionGuard(
+        client,
+        activeSessionId,
+        sessionEpochRef,
+        authIdentityKeyRef
+      );
+      if (!guard) return;
       try {
-        await capturedClient.submitFeedback(capturedSessionId, params);
+        await guard.client.submitFeedback(guard.sessionId, params);
       } catch (err) {
-        if (!isStale() && !isAbortError(err)) {
-          reportError(err);
-        }
+        if (!guard.isStale() && !isAbortError(err)) reportError(err);
       }
     },
     [activeSessionId, client, designPreview, reportError, sessionEpochRef]

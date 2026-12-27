@@ -2508,3 +2508,414 @@ test("OrrenSessionHeader handles createArtifactPage rejection cleanly and respec
     delete globalThis.__sessionHdrCtx;
   }
 });
+
+test("useArtifactPanelComments guards auth invalidation, unmount cleanup, and catches comment mutation rejections", async () => {
+  const rt = createReconcilingReactRuntime();
+  globalThis.__artCommentGuardHooks = rt.hooks;
+  const { useArtifactPanelComments } = await loadBundledTs(
+    ["ui-studio", "src", "components", "primitives", "parts", "artifact-panel-hooks.ts"],
+    [makeReconcilerStubPlugin("__artCommentGuardHooks")]
+  );
+
+  const makeAbortErr = () => {
+    const err = new Error("Aborted");
+    err.name = "AbortError";
+    return err;
+  };
+
+  try {
+    let invalidated = false;
+    const calls = [];
+    const errors = [];
+    let loadCalls = 0;
+    let createImpl = async () => ({ comment: { _id: "c_new" } });
+    let toggleImpl = async () => ({});
+    let acceptImpl = async () => ({});
+    let sendImpl = async () => {};
+
+    const client = {
+      isAuthInvalidated: () => invalidated,
+      createArtifactComment: async (...args) => {
+        calls.push(["create", ...args]);
+        return createImpl(...args);
+      },
+      updateArtifactCommentStatus: async (...args) => {
+        calls.push(["toggle", ...args]);
+        return toggleImpl(...args);
+      },
+      acceptAllAddressedArtifactComments: async (...args) => {
+        calls.push(["acceptAll", ...args]);
+        return acceptImpl(...args);
+      },
+    };
+    const artifact = { _id: "art_1", type: "page", title: "Spec", revision: 1, comments: [] };
+    const sampleComment = { _id: "c_1", status: "open", body: "Fix this", authorName: "Alice" };
+    let api = null;
+
+    function Host() {
+      api = useArtifactPanelComments({
+        artifactId: "art_1",
+        authIdentityKey: "user_a",
+        artifact,
+        client,
+        bodyRef: { current: null },
+        setShowComments: () => {},
+        setMode: () => {},
+        setError: (e) => {
+          if (e) errors.push(e);
+        },
+        loadArtifact: async () => {
+          loadCalls += 1;
+        },
+        onSendCommentsToAgent: async (payload) => {
+          calls.push(["sendToAgent", payload.comments.length]);
+          return sendImpl(payload);
+        },
+      });
+      return null;
+    }
+
+    const rerender = () => rt.render(rt.hooks.jsx(Host, {}));
+    rerender();
+    api.setNewCommentBody("Hello comment");
+    api.setReplyDrafts({ c_1: "Reply text" });
+    rerender();
+
+    // 1. Pre-invalidated client short-circuits all comment actions before issuing requests
+    invalidated = true;
+    await api.handleCreateComment();
+    await api.handleReplyComment("c_1");
+    await api.handleToggleCommentStatus("c_1", "resolved");
+    await api.handleAcceptAllAddressed();
+    await api.handleSendCommentsToAgent([sampleComment]);
+    assert.equal(calls.length, 0);
+    assert.equal(errors.length, 0);
+
+    // 2. Normal errors are caught cleanly without unhandled promise rejections and reported via setError
+    invalidated = false;
+    toggleImpl = async () => { throw new Error("Toggle failed"); };
+    acceptImpl = async () => { throw new Error("Accept failed"); };
+    sendImpl = async () => { throw new Error("Send failed"); };
+    await assert.doesNotReject(() => api.handleToggleCommentStatus("c_1", "resolved"));
+    await assert.doesNotReject(() => api.handleAcceptAllAddressed());
+    await assert.doesNotReject(() => api.handleSendCommentsToAgent([sampleComment]));
+    rerender();
+    assert.deepEqual(errors, ["Toggle failed", "Accept failed", "Send failed"]);
+    assert.equal(api.sendingToAgent, false);
+
+    // 3. AbortError and in-flight auth invalidation suppress error reporting and state updates
+    errors.length = 0;
+    createImpl = async () => { throw makeAbortErr(); };
+    toggleImpl = async () => { throw makeAbortErr(); };
+    acceptImpl = async () => { invalidated = true; throw new Error("Stale accept failure"); };
+    sendImpl = async () => { invalidated = true; throw new Error("Stale send failure"); };
+    await assert.doesNotReject(() => api.handleCreateComment());
+    await assert.doesNotReject(() => api.handleToggleCommentStatus("c_1", "resolved"));
+    await assert.doesNotReject(() => api.handleAcceptAllAddressed());
+    invalidated = false;
+    await assert.doesNotReject(() => api.handleSendCommentsToAgent([sampleComment]));
+    assert.deepEqual(errors, []);
+    assert.equal(loadCalls, 0);
+
+    // 4. Unmount cleanup bumps commentReqSeqRef so late-resolving/rejecting requests are ignored cleanly
+    invalidated = false;
+    let resolveCreate;
+    let rejectToggle;
+    createImpl = () => new Promise((r) => { resolveCreate = () => r({ comment: { _id: "c_late" } }); });
+    toggleImpl = () => new Promise((_, rej) => { rejectToggle = () => rej(new Error("Late toggle err")); });
+    const pendingCreate = api.handleCreateComment();
+    const pendingToggle = api.handleToggleCommentStatus("c_1", "resolved");
+    rt.unmount();
+    resolveCreate();
+    rejectToggle();
+    await assert.doesNotReject(() => Promise.all([pendingCreate, pendingToggle]));
+    assert.equal(loadCalls, 0, "Unmounted comment request must not trigger loadArtifact");
+    assert.deepEqual(errors, [], "Unmounted comment rejection must not report stale error");
+  } finally {
+    rt.unmount();
+    delete globalThis.__artCommentGuardHooks;
+  }
+});
+
+test("RN designPreview mode short-circuits interactions, stream steering, archive actions, and persistent agent selection", async () => {
+  const rt = createReconcilingReactRuntime();
+  globalThis.__rnPreviewGuardHooks = rt.hooks;
+  const persistentCtx = { current: null };
+  globalThis.__rnPreviewPersistentCtx = persistentCtx;
+
+  const [{ useNativeInteractions }, { useNativeStream }, { useNativeSessions }, { OrrenPersistentAgentList }] =
+    await Promise.all([
+      loadBundledTs(
+        ["ui-studio-react-native", "src", "context", "hooks", "use-native-interactions.ts"],
+        [makeReconcilerStubPlugin("__rnPreviewGuardHooks")]
+      ),
+      loadBundledTs(
+        ["ui-studio-react-native", "src", "context", "hooks", "use-native-stream.ts"],
+        [makeReconcilerStubPlugin("__rnPreviewGuardHooks")]
+      ),
+      loadBundledTs(
+        ["ui-studio-react-native", "src", "context", "hooks", "use-native-sessions.ts"],
+        [makeReconcilerStubPlugin("__rnPreviewGuardHooks")]
+      ),
+      loadBundledTs(
+        ["ui-studio-react-native", "src", "components", "primitives", "orren-persistent.tsx"],
+        [
+          makeReconcilerStubPlugin("__rnPreviewGuardHooks", {
+            "^react-native$": `
+              const h = globalThis.__rnPreviewGuardHooks;
+              export const View = ({ children }) => children ?? null;
+              export const Text = () => null;
+              export const Pressable = ({ onPress, children }) => h.jsx("pressable", { onPress, children });
+              export const FlatList = ({ data = [], renderItem }) => data.map((item, index) => renderItem({ item, index }));
+            `,
+            "orren-provider$": "export const useOrren = () => globalThis.__rnPreviewPersistentCtx.current;",
+            "orren-session-header$": "export const OrrenSessionHeader = () => null;",
+          }),
+        ],
+        { jsx: "automatic" }
+      ),
+    ]);
+
+  try {
+    const netCalls = [];
+    const client = {
+      isAuthInvalidated: () => false,
+      getApiBaseUrl: () => "https://gw.example/v1",
+      resolveToolApproval: async () => { netCalls.push("resolveToolApproval"); },
+      resolveToolApprovalStream: async () => { netCalls.push("resolveToolApprovalStream"); },
+      answerUserQuestion: async () => { netCalls.push("answerUserQuestion"); },
+      resolveUserQuestionStream: async () => { netCalls.push("resolveUserQuestionStream"); },
+      deleteSessionFile: async () => { netCalls.push("deleteSessionFile"); },
+      steerSession: async () => { netCalls.push("steerSession"); },
+      archiveSession: async () => { netCalls.push("archiveSession"); },
+      unarchiveSession: async () => { netCalls.push("unarchiveSession"); },
+      openPersistentAgent: async () => {
+        netCalls.push("openPersistentAgent");
+        return { session: { _id: "sess_live" } };
+      },
+    };
+
+    let approvals = [{ _id: "appr_1", approvalId: "appr_1" }];
+    let questions = [{ _id: "q_1", questionId: "q_1" }];
+    let interactionsApi = null;
+    let streamApi = null;
+    let sessionsApi = null;
+
+    function HooksHost() {
+      const sessionEpochRef = rt.hooks.useRef(1);
+      const streamAbortRef = rt.hooks.useRef(null);
+      interactionsApi = useNativeInteractions({
+        client,
+        activeSessionId: "sess_preview",
+        authIdentityKey: "preview_user",
+        sessionEpochRef,
+        designPreview: true,
+        setPendingApprovals: (fn) => { approvals = typeof fn === "function" ? fn(approvals) : fn; },
+        setPendingQuestions: (fn) => { questions = typeof fn === "function" ? fn(questions) : fn; },
+        streamResumedTurn: async () => { netCalls.push("streamResumedTurn"); },
+        loadSessionDetail: async () => { netCalls.push("loadSessionDetail"); },
+        reportError: (err) => { netCalls.push(`reportError:${String(err)}`); },
+      });
+      streamApi = useNativeStream({
+        client,
+        authIdentityKey: "preview_user",
+        config: { behavior: { streamingMode: "stream" } },
+        readOnly: false,
+        designPreview: true,
+        agents: [],
+        selectedAgentId: null,
+        activeSessionId: "sess_preview",
+        stepsLength: 0,
+        streamAbortRef,
+        sessionEpochRef,
+        setActiveSessionId: () => {},
+        setSessions: () => {},
+        setSteps: () => {},
+        setIsStreaming: () => {},
+        setError: () => {},
+        setPendingApprovals: () => {},
+        setPendingQuestions: () => {},
+        setQueue: () => {},
+        loadSessionDetail: async () => { netCalls.push("stream.loadSessionDetail"); },
+        refreshSessions: async () => { netCalls.push("stream.refreshSessions"); },
+        reportError: (err) => { netCalls.push(`stream.reportError:${String(err)}`); },
+      });
+      sessionsApi = useNativeSessions({
+        client,
+        authIdentityKey: "preview_user",
+        config: { layout: {} },
+        designPreview: true,
+        isStreaming: false,
+        selectedAgentId: null,
+        activeSessionId: "sess_preview",
+        streamAbortRef,
+        sessionEpochRef,
+        setAgents: () => {},
+        setSelectedAgentId: () => {},
+        setActiveSessionId: () => {},
+        setSteps: () => {},
+        setIsStreaming: () => {},
+        setError: () => {},
+        setPendingApprovals: () => {},
+        setPendingQuestions: () => {},
+        setQueue: () => {},
+        setEditingQueuedItem: () => {},
+        reportError: (err) => { netCalls.push(`sessions.reportError:${String(err)}`); },
+      });
+      return null;
+    }
+
+    rt.render(rt.hooks.jsx(HooksHost, {}));
+    await interactionsApi.resolveToolApproval("appr_1", "approve", "once");
+    await interactionsApi.answerUserQuestion("q_1", [{ question: "Q", answer: "A" }]);
+    await interactionsApi.deleteSessionFile("file_1");
+    await streamApi.steerRun("Redirect run");
+    await sessionsApi.archiveSession("sess_preview");
+    await sessionsApi.unarchiveSession("sess_preview");
+    assert.deepEqual(approvals, [], "resolveToolApproval must update local preview approvals");
+    assert.deepEqual(questions, [], "answerUserQuestion must update local preview questions");
+
+    // Verify OrrenPersistentAgentList short-circuits handleSelectPersistentAgent in designPreview mode
+    const selectedAgents = [];
+    persistentCtx.current = {
+      authIdentityKey: "preview_user",
+      client,
+      designPreview: true,
+      persistentAgents: [{ agentId: "agent_p1", agentName: "Helper" }],
+      refreshPersistentAgents: async () => {},
+      selectedAgentId: null,
+      selectSession: async () => { netCalls.push("selectSession"); },
+      theme: { radiusSm: 6, colors: { surface: "#fff", text: "#000", mutedText: "#666", primary: "#00f", border: "#ccc", background: "#fff" } },
+    };
+    const root = rt.render(
+      rt.hooks.jsx(OrrenPersistentAgentList, {
+        onSelectAgent: (id) => selectedAgents.push(id),
+      })
+    );
+    const pressable = findFiberByType(root, (f) => f.type === "pressable");
+    assert.ok(pressable, "Expected persistent agent Pressable item");
+    await pressable.lastElement.props.onPress();
+    assert.deepEqual(selectedAgents, []);
+    assert.deepEqual(netCalls, [], "designPreview mode must issue zero live network calls");
+  } finally {
+    rt.unmount();
+    delete globalThis.__rnPreviewGuardHooks;
+    delete globalThis.__rnPreviewPersistentCtx;
+  }
+});
+
+test("RN designPreview mode short-circuits useNativeQueue mutations both directly and via OrrenProvider", async () => {
+  const rt = createReconcilingReactRuntime();
+  globalThis.__rnQueuePreviewHooks = rt.hooks;
+  const netCalls = [];
+  const mockClient = {
+    isAuthInvalidated: () => false,
+    getApiBaseUrl: () => "https://gw.example/v1",
+    uploadFile: async () => { netCalls.push("uploadFile"); return { _id: "f1" }; },
+    enqueueMessage: async () => { netCalls.push("enqueueMessage"); return { queue: { paused: false, pauseReason: null, items: [] } }; },
+    setQueuePaused: async () => { netCalls.push("setQueuePaused"); return { queue: { paused: true, pauseReason: null, items: [] } }; },
+    sendQueuedMessageNow: async () => { netCalls.push("sendQueuedMessageNow"); return { queue: { paused: false, pauseReason: null, items: [] } }; },
+    updateQueuedMessage: async () => { netCalls.push("updateQueuedMessage"); return { queue: { paused: false, pauseReason: null, items: [] } }; },
+    deleteQueuedMessage: async () => { netCalls.push("deleteQueuedMessage"); return { queue: { paused: false, pauseReason: null, items: [] } }; },
+    reorderQueue: async () => { netCalls.push("reorderQueue"); return { queue: { paused: false, pauseReason: null, items: [] } }; },
+    clearQueue: async () => { netCalls.push("clearQueue"); return { queue: { paused: false, pauseReason: null, items: [] } }; },
+  };
+  globalThis.__rnQueuePreviewClient = mockClient;
+
+  const [{ useNativeQueue }, { OrrenProvider, useOrren }] = await Promise.all([
+    loadBundledTs(
+      ["ui-studio-react-native", "src", "context", "hooks", "use-native-queue.ts"],
+      [makeReconcilerStubPlugin("__rnQueuePreviewHooks")]
+    ),
+    loadBundledTs(
+      ["ui-studio-react-native", "src", "context", "orren-provider.tsx"],
+      [
+        makeReconcilerStubPlugin("__rnQueuePreviewHooks", {
+          "^react-native$":
+            "export const Linking = { openURL: async () => {} }; export const useColorScheme = () => 'light'; export const View = () => null; export const Text = () => null; export const Pressable = () => null;",
+          "orren-limit-banner$": "export const OrrenLimitBanner = () => null;",
+          "use-native-config-and-limits$":
+            "export const useNativeConfigAndLimits = () => ({ client: globalThis.__rnQueuePreviewClient, config: { layout: {}, identity: {}, behavior: {}, theme: {}, limitUi: {} }, theme: {}, adapters: {}, trustedOAuthOrigins: [], isLoadingConfig: false, endUserStatus: null, limitError: null, hardLockoutInfo: null, refreshEndUserStatus: async () => null, reportError: () => {} });",
+          "use-native-sessions$":
+            "export const useNativeSessions = () => ({ sessions: [], persistentAgents: [], setSessions: () => {}, loadSessionDetail: async () => {}, refreshSessions: async () => {} });",
+          "use-native-stream$":
+            "export const useNativeStream = () => ({ sendMessage: async () => {}, attachToRunStream: async () => {}, streamResumedTurn: async () => {}, resolveClientContext: async () => ({}) });",
+          "use-native-interactions$":
+            "export const useNativeInteractions = () => ({});",
+        }),
+      ],
+      { jsx: "automatic" }
+    ),
+  ]);
+
+  try {
+    const sampleQueue = {
+      paused: false,
+      pauseReason: null,
+      items: [{ _id: "q1", content: "First" }, { _id: "q2", content: "Second" }],
+    };
+
+    // 1. Direct useNativeQueue with designPreview: true
+    let directApi = null;
+    function DirectQueueHost() {
+      const sessionEpochRef = rt.hooks.useRef(1);
+      directApi = useNativeQueue({
+        client: mockClient,
+        authIdentityKey: "preview_user",
+        designPreview: true,
+        sessionEpochRef,
+        activeSessionId: "sess_preview",
+        queue: sampleQueue,
+        setQueue: () => { netCalls.push("setQueue"); },
+        setEditingQueuedItem: () => {},
+        sendMessage: async () => { netCalls.push("sendMessage"); },
+        attachToRunStream: async () => { netCalls.push("attachToRunStream"); },
+        resolveClientContext: async () => ({}),
+        reportError: (e) => { netCalls.push(`reportError:${String(e)}`); },
+      });
+      return null;
+    }
+    rt.render(rt.hooks.jsx(DirectQueueHost, {}));
+    await directApi.enqueueMessage("Queued", [{ uri: "file:///a.txt", name: "a.txt", type: "text/plain", size: 1 }]);
+    await directApi.toggleQueuePaused();
+    await directApi.sendQueuedMessageNow("q1");
+    await directApi.saveEditedQueuedMessage("q1", "Edited");
+    await directApi.deleteQueuedMessage("q1");
+    await directApi.moveQueuedMessage("q1", "down");
+    await directApi.clearQueue();
+    assert.deepEqual(netCalls, [], "Direct useNativeQueue in designPreview must make zero network calls");
+
+    // 2. Real OrrenProvider with designPreview={true} wires designPreview into useNativeQueue
+    let providerCtx = null;
+    function QueueConsumer() {
+      providerCtx = useOrren();
+      return null;
+    }
+    rt.render(
+      rt.hooks.jsx(OrrenProvider, {
+        gatewayUrl: "https://gw.example",
+        authToken: makeJwt({ sub: "preview_user", orgId: "org_1", exp: 1900009999 }),
+        initialSessionId: "sess_preview",
+        designPreview: true,
+        children: rt.hooks.jsx(QueueConsumer, {}),
+      })
+    );
+    assert.equal(providerCtx.designPreview, true);
+    await providerCtx.enqueueMessage("Queued via provider");
+    await providerCtx.toggleQueuePaused();
+    await providerCtx.sendQueuedMessageNow("q1");
+    await providerCtx.saveEditedQueuedMessage("q1", "Edited");
+    await providerCtx.deleteQueuedMessage("q1");
+    await providerCtx.moveQueuedMessage("q1", "down");
+    await providerCtx.clearQueue();
+    assert.deepEqual(
+      netCalls,
+      [],
+      "OrrenProvider with designPreview=true must wire designPreview into useNativeQueue with zero live network calls"
+    );
+  } finally {
+    rt.unmount();
+    delete globalThis.__rnQueuePreviewHooks;
+    delete globalThis.__rnQueuePreviewClient;
+  }
+});

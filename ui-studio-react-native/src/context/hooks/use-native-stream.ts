@@ -538,7 +538,7 @@ function useNativeStreamControls(
   const steerRun = useCallback(
     async (content: string) => {
       const trimmed = content.trim();
-      if (!activeSessionId || !trimmed) return;
+      if (designPreview || !activeSessionId || !trimmed) return;
       const capturedClient = client;
       const capturedSessionId = activeSessionId;
       const capturedEpoch = sessionEpochRef.current;
@@ -562,7 +562,15 @@ function useNativeStreamControls(
         }
       }
     },
-    [activeSessionId, authIdentityKeyRef, client, reportError, resolveClientContext, sessionEpochRef]
+    [
+      activeSessionId,
+      authIdentityKeyRef,
+      client,
+      designPreview,
+      reportError,
+      resolveClientContext,
+      sessionEpochRef,
+    ]
   );
 
   const cancelRun = useCallback(async () => {

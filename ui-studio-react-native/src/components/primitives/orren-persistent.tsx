@@ -86,6 +86,7 @@ export function OrrenPersistentAgentList({
   const {
     authIdentityKey,
     client,
+    designPreview,
     persistentAgents,
     refreshPersistentAgents,
     selectedAgentId,
@@ -116,6 +117,7 @@ export function OrrenPersistentAgentList({
 
   const handleSelectPersistentAgent = useCallback(
     async (agentId: string, existingSessionId?: string) => {
+      if (designPreview) return;
       const capturedClient = client;
       const expectedIdentity = authIdentityKeyRef.current;
       const seq = ++requestSeqRef.current;
@@ -147,7 +149,7 @@ export function OrrenPersistentAgentList({
       if (isStale()) return;
       onSelectAgent?.(agentId, targetSessionId);
     },
-    [client, onSelectAgent, refreshPersistentAgents, selectSession]
+    [client, designPreview, onSelectAgent, refreshPersistentAgents, selectSession]
   );
 
   return (

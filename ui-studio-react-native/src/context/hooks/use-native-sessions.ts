@@ -58,10 +58,17 @@ function useNativeArchiveActions(
   refreshSessions: () => Promise<void>,
   loadSessionDetail: (sessionId: string) => Promise<void>
 ) {
-  const { client, activeSessionId, sessionEpochRef, reportError } = params;
+  const {
+    client,
+    designPreview,
+    activeSessionId,
+    sessionEpochRef,
+    reportError,
+  } = params;
 
   const archiveSession = useCallback(
     async (sessionId: string) => {
+      if (designPreview) return;
       const capturedClient = client;
       const capturedEpoch = sessionEpochRef.current;
       const capturedIdentity = authIdentityKeyRef.current;
@@ -86,6 +93,7 @@ function useNativeArchiveActions(
       activeSessionId,
       authIdentityKeyRef,
       client,
+      designPreview,
       loadSessionDetail,
       refreshSessions,
       reportError,
@@ -95,6 +103,7 @@ function useNativeArchiveActions(
 
   const unarchiveSession = useCallback(
     async (sessionId: string) => {
+      if (designPreview) return;
       const capturedClient = client;
       const capturedEpoch = sessionEpochRef.current;
       const capturedIdentity = authIdentityKeyRef.current;
@@ -119,6 +128,7 @@ function useNativeArchiveActions(
       activeSessionId,
       authIdentityKeyRef,
       client,
+      designPreview,
       loadSessionDetail,
       refreshSessions,
       reportError,

@@ -176,6 +176,7 @@ function OrrenProviderInner(props: OrrenProviderInnerProps) {
   const queueApi = useNativeQueue({
     client: env.client,
     authIdentityKey,
+    designPreview,
     sessionEpochRef,
     activeSessionId,
     queue,
