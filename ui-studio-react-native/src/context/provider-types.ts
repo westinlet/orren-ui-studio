@@ -43,6 +43,7 @@ export interface OrrenImageGalleryState {
 
 export interface OrrenContextValue {
   authIdentityKey: string;
+  trustedOAuthOrigins: string[];
   client: OrrenNativeClient;
   config: OrrenEmbedConfig;
   theme: ResolvedOrrenTheme;

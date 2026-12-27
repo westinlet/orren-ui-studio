@@ -1,6 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Linking, useColorScheme } from "react-native";
-import { isSafeExternalUrl } from "@westinlet/orren-core";
+import {
+  deriveTrustedOAuthOrigins,
+  isSafeExternalUrl,
+} from "@westinlet/orren-core";
 import {
   OrrenNativeClient,
   isOrrenLimitError,
@@ -118,6 +121,101 @@ function useNativeClientSync(clientOpts: OrrenNativeClientOptions): OrrenNativeC
   return clientRef.current;
 }
 
+function resolveHardLockoutInfo(
+  endUserStatus: OrrenEndUserStatus | null,
+  limitError: OrrenLimitEventInfo | null
+): OrrenLimitEventInfo | null {
+  if (endUserStatus?.blockReadAccess && endUserStatus.code) {
+    return {
+      code: endUserStatus.code,
+      status: endUserStatus.status,
+      message:
+        endUserStatus.message || "Your account is currently disabled.",
+      reason: endUserStatus.reason ?? null,
+      readOnly: false,
+      blockReadAccess: true,
+      quota: endUserStatus.quota,
+      rateLimit: endUserStatus.rateLimit ?? null,
+      endUserStatus,
+    };
+  }
+  return limitError?.blockReadAccess ? limitError : null;
+}
+
+function useNativeRemoteEmbedConfig(params: {
+  client: OrrenNativeClient;
+  clientOpts: OrrenNativeClientOptions;
+  authIdentityKey: string;
+  designPreview: boolean;
+  selectedAgentIdRef: React.MutableRefObject<string | null>;
+  reportErrorRef: React.MutableRefObject<(err: unknown) => void>;
+  setRemoteConfig: React.Dispatch<
+    React.SetStateAction<OrrenDeepPartialConfig | null>
+  >;
+  setAgents: React.Dispatch<React.SetStateAction<OrrenAgentInfo[]>>;
+  setSelectedAgentId: React.Dispatch<React.SetStateAction<string | null>>;
+}) {
+  const {
+    client,
+    clientOpts,
+    authIdentityKey,
+    designPreview,
+    selectedAgentIdRef,
+    reportErrorRef,
+    setRemoteConfig,
+    setAgents,
+    setSelectedAgentId,
+  } = params;
+  const [isLoadingConfig, setIsLoadingConfig] = useState(false);
+  const embedId = clientOpts.mobileEmbedId || clientOpts.embedId;
+  const apiBaseUrl = useMemo(() => {
+    if (clientOpts.proxyUrl) {
+      return clientOpts.proxyUrl.trim().replace(/\/+$/, "");
+    }
+    const gw = (clientOpts.gatewayUrl || "").trim().replace(/\/+$/, "");
+    return gw ? `${gw}/v1` : "";
+  }, [clientOpts.gatewayUrl, clientOpts.proxyUrl]);
+
+  useEffect(() => {
+    if (designPreview) return;
+    if (!embedId || !apiBaseUrl) return;
+    let cancelled = false;
+    setIsLoadingConfig(true);
+    client
+      .fetchRemoteEmbedConfig()
+      .then((res) => {
+        if (cancelled || !res) return;
+        setRemoteConfig(res.config);
+        if (res.allowedAgents?.length) setAgents(res.allowedAgents);
+        if (!selectedAgentIdRef.current && res.defaultAgentId) {
+          setSelectedAgentId(res.defaultAgentId);
+        }
+      })
+      .catch((err) => {
+        if (!cancelled) reportErrorRef.current(err);
+      })
+      .finally(() => {
+        if (!cancelled) setIsLoadingConfig(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    apiBaseUrl,
+    authIdentityKey,
+    client,
+    designPreview,
+    embedId,
+    reportErrorRef,
+    selectedAgentIdRef,
+    setAgents,
+    setRemoteConfig,
+    setSelectedAgentId,
+  ]);
+
+  return isLoadingConfig;
+}
+
 export function useNativeConfigAndLimits({
   clientOpts,
   authIdentityKey,
@@ -137,7 +235,6 @@ export function useNativeConfigAndLimits({
   const systemColorScheme = useColorScheme();
   const [remoteConfig, setRemoteConfig] =
     useState<OrrenDeepPartialConfig | null>(null);
-  const [isLoadingConfig, setIsLoadingConfig] = useState(false);
   const [endUserStatus, setEndUserStatus] = useState<OrrenEndUserStatus | null>(
     null
   );
@@ -146,6 +243,25 @@ export function useNativeConfigAndLimits({
   activeIdentityRef.current = authIdentityKey;
 
   const client = useNativeClientSync(clientOpts);
+
+  const allowedOAuthOriginsKey = clientOpts.allowedOAuthOrigins?.join("|") ?? "";
+  const trustedOAuthOrigins = useMemo(
+    () =>
+      deriveTrustedOAuthOrigins({
+        gatewayUrl: clientOpts.gatewayUrl,
+        proxyUrl: clientOpts.proxyUrl,
+        appOrigin: clientOpts.appOrigin,
+        allowedOAuthOrigins: allowedOAuthOriginsKey
+          ? allowedOAuthOriginsKey.split("|")
+          : undefined,
+      }),
+    [
+      allowedOAuthOriginsKey,
+      clientOpts.appOrigin,
+      clientOpts.gatewayUrl,
+      clientOpts.proxyUrl,
+    ]
+  );
 
   const adapters = useMemo<OrrenNativeAdapters>(
     () => ({
@@ -243,55 +359,23 @@ export function useNativeConfigAndLimits({
 
   const reportErrorRef = useRef(reportError);
   reportErrorRef.current = reportError;
-  const embedId = client.getEmbedId();
-  const apiBaseUrl = client.getApiBaseUrl();
+  const isLoadingConfig = useNativeRemoteEmbedConfig({
+    client,
+    clientOpts,
+    authIdentityKey,
+    designPreview,
+    selectedAgentIdRef,
+    reportErrorRef,
+    setRemoteConfig,
+    setAgents,
+    setSelectedAgentId,
+  });
 
-  useEffect(() => {
-    if (designPreview) return;
-    if (!embedId || !apiBaseUrl) return;
-    let cancelled = false;
-    setIsLoadingConfig(true);
-    client
-      .fetchRemoteEmbedConfig()
-      .then((res) => {
-        if (cancelled || !res) return;
-        setRemoteConfig(res.config);
-        if (res.allowedAgents?.length) setAgents(res.allowedAgents);
-        if (!selectedAgentIdRef.current && res.defaultAgentId) {
-          setSelectedAgentId(res.defaultAgentId);
-        }
-      })
-      .catch((err) => {
-        if (!cancelled) reportErrorRef.current(err);
-      })
-      .finally(() => {
-        if (!cancelled) setIsLoadingConfig(false);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [apiBaseUrl, authIdentityKey, client, designPreview, embedId, setAgents, setSelectedAgentId]);
-
-  const hardLockoutInfo: OrrenLimitEventInfo | null =
-    endUserStatus?.blockReadAccess && endUserStatus.code
-      ? {
-          code: endUserStatus.code,
-          status: endUserStatus.status,
-          message:
-            endUserStatus.message || "Your account is currently disabled.",
-          reason: endUserStatus.reason ?? null,
-          readOnly: false,
-          blockReadAccess: true,
-          quota: endUserStatus.quota,
-          rateLimit: endUserStatus.rateLimit ?? null,
-          endUserStatus,
-        }
-      : limitError?.blockReadAccess
-        ? limitError
-        : null;
+  const hardLockoutInfo = resolveHardLockoutInfo(endUserStatus, limitError);
 
   return {
     client,
+    trustedOAuthOrigins,
     adapters,
     config,
     theme,

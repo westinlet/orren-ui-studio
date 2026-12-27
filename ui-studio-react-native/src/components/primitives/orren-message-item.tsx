@@ -228,6 +228,7 @@ export function OrrenMessageItem({
   const {
     config,
     client,
+    trustedOAuthOrigins,
     theme,
     adapters,
     activeSessionId,
@@ -263,7 +264,7 @@ export function OrrenMessageItem({
     ? theme.colors.userBubbleBg
     : theme.colors.agentBubbleBg;
 
-  const allowedOrigins = client.getTrustedOrigins();
+  const allowedOrigins = trustedOAuthOrigins ?? client.getTrustedOrigins();
   const mcpCards = (step.toolCalls ?? [])
     .map((tc) => parseMcpConnectToolResult(tc.result, tc.name, { allowedOrigins }))
     .filter((p): p is NonNullable<typeof p> => Boolean(p));

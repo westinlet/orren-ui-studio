@@ -3,6 +3,7 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { AlertTriangle, Loader2 } from "lucide-react";
 import { cn } from "../../lib/utils";
+import { useOptionalOrren } from "../../context/orren-provider";
 import { OrrenDocumentEditor } from "./orren-document-editor";
 import type { OrrenRestClient } from "../../client/orren-client";
 import type {
@@ -28,6 +29,7 @@ import {
 export interface OrrenArtifactPanelProps {
   artifactId: string;
   client: OrrenRestClient;
+  authIdentityKey?: string;
   folders?: OrrenArtifactFolder[];
   /** Base origin used for constructing copyable `/s/<token>` public share URLs (defaults to window.location.origin). */
   publicShareOrigin?: string;
@@ -194,9 +196,47 @@ function ArtifactPanelBody({
   );
 }
 
+function useArtifactPanelUiState(artifactId: string, authIdentityKey: string) {
+  const [mode, setMode] = useState<"edit" | "review">("edit");
+  const [showComments, setShowComments] = useState(false);
+  const [showHistory, setShowHistory] = useState(false);
+  const [showShare, setShowShare] = useState(false);
+  const [showTags, setShowTags] = useState(false);
+  const prevIdentityRef = useRef(authIdentityKey);
+
+  useEffect(() => {
+    setShowHistory(false);
+    setShowShare(false);
+  }, [artifactId]);
+
+  useEffect(() => {
+    if (prevIdentityRef.current === authIdentityKey) return;
+    prevIdentityRef.current = authIdentityKey;
+    setMode("edit");
+    setShowComments(false);
+    setShowHistory(false);
+    setShowShare(false);
+    setShowTags(false);
+  }, [authIdentityKey]);
+
+  return {
+    mode,
+    setMode,
+    showComments,
+    setShowComments,
+    showHistory,
+    setShowHistory,
+    showShare,
+    setShowShare,
+    showTags,
+    setShowTags,
+  };
+}
+
 export function OrrenArtifactPanel({
   artifactId,
   client,
+  authIdentityKey: propAuthIdentityKey,
   folders = [],
   publicShareOrigin,
   onSendCommentsToAgent,
@@ -208,26 +248,32 @@ export function OrrenArtifactPanel({
   refreshSignal = 0,
   className,
 }: OrrenArtifactPanelProps) {
-  const [mode, setMode] = useState<"edit" | "review">("edit");
-  const [showComments, setShowComments] = useState(false);
-  const [showHistory, setShowHistory] = useState(false);
-  const [showShare, setShowShare] = useState(false);
-  const [showTags, setShowTags] = useState(false);
+  const orrenCtx = useOptionalOrren();
+  const authIdentityKey = propAuthIdentityKey ?? orrenCtx?.authIdentityKey ?? "";
+  const {
+    mode,
+    setMode,
+    showComments,
+    setShowComments,
+    showHistory,
+    setShowHistory,
+    showShare,
+    setShowShare,
+    showTags,
+    setShowTags,
+  } = useArtifactPanelUiState(artifactId, authIdentityKey);
   const bodyRef = useRef<HTMLDivElement>(null);
-
-  useEffect(() => {
-    setShowHistory(false);
-    setShowShare(false);
-  }, [artifactId]);
 
   const doc = useArtifactPanelDocument({
     artifactId,
+    authIdentityKey,
     client,
     onArtifactChanged,
   });
 
   const { imageObjectUrl } = useArtifactPanelSyncEffects({
     artifactId,
+    authIdentityKey,
     artifact: doc.artifact,
     client,
     mode,
@@ -238,6 +284,7 @@ export function OrrenArtifactPanel({
 
   const comments = useArtifactPanelComments({
     artifactId,
+    authIdentityKey,
     artifact: doc.artifact,
     client,
     bodyRef,

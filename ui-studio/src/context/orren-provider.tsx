@@ -144,9 +144,9 @@ function useProviderAuthIdentityReset(
   useEffect(() => {
     if (prevKeyRef.current === authIdentityKey) return;
     prevKeyRef.current = authIdentityKey;
-    setActiveArtifactId(props.initialArtifactId ?? null);
+    setActiveArtifactId(null);
     closeDatabase();
-  }, [authIdentityKey, closeDatabase, props.initialArtifactId, setActiveArtifactId]);
+  }, [authIdentityKey, closeDatabase, setActiveArtifactId]);
   return authIdentityKey;
 }
 
@@ -319,11 +319,14 @@ export function OrrenProvider(props: OrrenProviderProps) {
     [sendMessageWithOverride]
   );
 
-  const value = buildProviderContextValue({
-    props, mode, authIdentityKey, readOnly, persistentMode, core, env, artifacts, databases,
-    previewSim, stream, sess, queueApi, approvals, memFiles, persistent,
-    ...identities, agentNamesById, sendMessageWithOverride, sendArtifactCommentsToAgent,
-  });
+  const value: OrrenContextValue = {
+    ...buildProviderContextValue({
+      props, mode, authIdentityKey, readOnly, persistentMode, core, env, artifacts, databases,
+      previewSim, stream, sess, queueApi, approvals, memFiles, persistent,
+      ...identities, agentNamesById, sendMessageWithOverride, sendArtifactCommentsToAgent,
+    }),
+    trustedOAuthOrigins: env.trustedOAuthOrigins,
+  };
 
   return (
     <OrrenContext.Provider value={value}>

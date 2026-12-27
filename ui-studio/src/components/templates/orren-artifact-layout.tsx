@@ -7,6 +7,7 @@ import { artifactWidth } from "../../lib/artifact-layout";
 import { cn } from "../../lib/utils";
 import type { OrrenArtifactDetail } from "../../types";
 import { OrrenArtifactPanel } from "../primitives/orren-artifact-panel";
+import { recordArtifactClientAuthIdentity } from "../primitives/parts/artifact-panel-hooks";
 import { OrrenDatabasePanel } from "../primitives/orren-databases";
 
 type Layout = "split" | "expanded" | "minimized";
@@ -65,41 +66,67 @@ export function OrrenArtifactLayout({ children, className, composer, footer }: {
   composer: React.ReactNode;
   footer?: React.ReactNode;
 }) {
-  const { activeArtifactId, artifactOpenSignal, artifactRefreshSignal, client, config,
+  const { authIdentityKey, activeArtifactId, artifactOpenSignal, artifactRefreshSignal, client, config,
     closeArtifact, sendArtifactCommentsToAgent, activeDatabaseId, activeTableId,
     databaseRefreshSignal, closeDatabase } = useOrren();
   const [width, setWidth] = useState(54);
-  const [summary, setSummary] = useState<Summary>();
+  const [summaryState, setSummaryState] = useState<{
+    authIdentityKey: string;
+    summary: Summary;
+  } | null>(null);
   const [layout, setLayout] = useState<Layout>("split");
-  const [leaving, setLeaving] = useState<string | null>(null);
+  const [leavingState, setLeavingState] = useState<{
+    authIdentityKey: string;
+    id: string;
+  } | null>(null);
+  const prevIdentityRef = useRef(authIdentityKey);
   const restore = useRef<HTMLButtonElement>(null);
   const minimize = useRef<HTMLButtonElement>(null);
   const dock = useRef<HTMLElement>(null);
+  if (client) {
+    recordArtifactClientAuthIdentity(client, authIdentityKey);
+  }
   const enabled = client && config.behavior.allowArtifacts !== false;
   const dbEnabled = client && config.behavior.allowDatabases !== false;
   const id = enabled ? activeArtifactId : null;
   const dbId = !id && dbEnabled ? activeDatabaseId : null;
+  const leaving =
+    leavingState && leavingState.authIdentityKey === authIdentityKey
+      ? leavingState.id
+      : null;
+  const summary =
+    summaryState && summaryState.authIdentityKey === authIdentityKey
+      ? summaryState.summary
+      : undefined;
   const mountedId = id ?? leaving;
   const hasAnyPanel = Boolean(id || dbId);
+
+  useEffect(() => {
+    if (prevIdentityRef.current === authIdentityKey) return;
+    prevIdentityRef.current = authIdentityKey;
+    setLeavingState(null);
+    setSummaryState(null);
+    setLayout("split");
+  }, [authIdentityKey]);
 
   // Preserve editor and composer state across all layouts. Explicit opens, including
   // another click on the same message card, should bring the artifact back.
   useEffect(() => {
     if (id) {
-      setLeaving(null);
+      setLeavingState(null);
       setLayout("split");
     }
   }, [id, artifactOpenSignal]);
 
   useEffect(() => {
-    if (!leaving) return;
-    const timer = setTimeout(() => setLeaving(null), 220);
+    if (!leavingState) return;
+    const timer = setTimeout(() => setLeavingState(null), 220);
     return () => clearTimeout(timer);
-  }, [leaving]);
+  }, [leavingState]);
 
   function close() {
-    if (!window.matchMedia("(prefers-reduced-motion: reduce)").matches && layout !== "minimized") {
-      setLeaving(id);
+    if (id && !window.matchMedia("(prefers-reduced-motion: reduce)").matches && layout !== "minimized") {
+      setLeavingState({ authIdentityKey, id });
     }
     closeArtifact();
   }
@@ -150,13 +177,16 @@ export function OrrenArtifactLayout({ children, className, composer, footer }: {
         <aside className="orren-chat-artifact-dock" aria-label="Artifact" ref={dock}>
           <ResizeHandle width={width} change={setWidth} />
           <OrrenArtifactPanel
-            key={mountedId}
+            key={`${authIdentityKey}:${mountedId}`}
             artifactId={mountedId}
+            authIdentityKey={authIdentityKey}
             client={client}
             refreshSignal={artifactRefreshSignal}
             onSendCommentsToAgent={sendArtifactCommentsToAgent}
             onClose={close}
-            onSummaryChange={setSummary}
+            onSummaryChange={(nextSummary) =>
+              setSummaryState({ authIdentityKey, summary: nextSummary })
+            }
             windowControls={
               <>
                 <button type="button" className="orren-icon-btn" ref={minimize}

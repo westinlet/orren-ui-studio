@@ -1774,3 +1774,321 @@ test("Secondary SDK panels subscribe to authIdentityKey, guard async fetches, an
   assert.ok(rnArtSrc.includes("reqSeqRef"));
   assert.ok(rnArtSrc.includes("setErrorMsg"));
 });
+
+async function createArtifactHooksHarness() {
+  const { build } = await import("esbuild");
+  const hooksSrc = path.join(
+    rootDir,
+    "ui-studio",
+    "src",
+    "components",
+    "primitives",
+    "parts",
+    "artifact-panel-hooks.ts"
+  );
+  const stateValues = [];
+  const stateSetters = [];
+  const refs = [];
+  const effects = [];
+  let hookCursor = 0;
+  let refCursor = 0;
+  let effectCursor = 0;
+
+  const reactStubPlugin = {
+    name: "react-hooks-lifecycle-stub",
+    setup(b) {
+      b.onResolve({ filter: /^react$/ }, (args) => ({
+        path: args.path,
+        namespace: "react-hooks-lifecycle-stub",
+      }));
+      b.onLoad({ filter: /.*/, namespace: "react-hooks-lifecycle-stub" }, () => ({
+        contents: `
+          export const useState = (init) => globalThis.__artHooks.useState(init);
+          export const useRef = (init) => globalThis.__artHooks.useRef(init);
+          export const useMemo = (fn) => fn();
+          export const useCallback = (fn) => fn;
+          export const useEffect = (fn, deps) => globalThis.__artHooks.useEffect(fn, deps);
+          export default {};
+        `,
+        loader: "js",
+      }));
+    },
+  };
+
+  const built = await build({
+    entryPoints: [hooksSrc],
+    bundle: true,
+    write: false,
+    format: "esm",
+    platform: "node",
+    plugins: [reactStubPlugin],
+  });
+  const hooksUrl = `data:text/javascript;base64,${Buffer.from(built.outputFiles[0].text).toString("base64")}`;
+
+  function depsChanged(prev, next) {
+    if (!prev || !next || prev.length !== next.length) return true;
+    for (let i = 0; i < prev.length; i += 1) {
+      if (!Object.is(prev[i], next[i])) return true;
+    }
+    return false;
+  }
+
+  globalThis.__artHooks = {
+    useState(init) {
+      const idx = hookCursor++;
+      if (!(idx in stateValues)) {
+        stateValues[idx] = typeof init === "function" ? init() : init;
+        stateSetters[idx] = (next) => {
+          stateValues[idx] =
+            typeof next === "function" ? next(stateValues[idx]) : next;
+        };
+      }
+      return [stateValues[idx], stateSetters[idx]];
+    },
+    useRef(init) {
+      const idx = refCursor++;
+      if (!(idx in refs)) refs[idx] = { current: init };
+      return refs[idx];
+    },
+    useEffect(fn, deps) {
+      const idx = effectCursor++;
+      const prev = effects[idx];
+      if (!prev || depsChanged(prev.deps, deps)) {
+        effects[idx] = { fn, deps, cleanup: prev?.cleanup, pending: true };
+      }
+    },
+  };
+
+  const hooksMod = await import(hooksUrl);
+  return {
+    hooksMod,
+    resetCursors() {
+      hookCursor = 0;
+      refCursor = 0;
+      effectCursor = 0;
+    },
+    resetAll() {
+      stateValues.length = 0;
+      stateSetters.length = 0;
+      refs.length = 0;
+      effects.length = 0;
+    },
+    runEffects() {
+      for (const rec of effects) {
+        if (rec.pending) {
+          rec.pending = false;
+          rec.cleanup?.();
+          const nextCleanup = rec.fn();
+          rec.cleanup = typeof nextCleanup === "function" ? nextCleanup : undefined;
+        }
+      }
+    },
+    unmountAll() {
+      for (const rec of effects) {
+        rec.cleanup?.();
+        rec.cleanup = undefined;
+      }
+    },
+  };
+}
+
+test("Web OrrenArtifactPanel hooks discard debounced autosave and abort SSE on authIdentityKey switch, while flushing on same-identity close", async () => {
+  const harness = await createArtifactHooksHarness();
+  try {
+    const {
+      useArtifactPanelDocument,
+      useArtifactPanelSyncEffects,
+      recordArtifactClientAuthIdentity,
+    } = harness.hooksMod;
+
+    const editCalls = [];
+    const sseSignals = [];
+    const fakeClient = {
+      getArtifact: async (id) => ({
+        artifact: {
+          _id: id,
+          type: "page",
+          title: "Doc A",
+          markdown: "initial",
+          revision: 1,
+          effectiveRole: "owner",
+          comments: [],
+          tags: [],
+        },
+      }),
+      editArtifactPage: async (id, payload) => {
+        editCalls.push({ id, payload });
+        return { ok: true, revision: 2, markdown: payload.content };
+      },
+      subscribeArtifactStream: async (_id, _onEvent, signal) => {
+        sseSignals.push(signal);
+      },
+      heartbeatArtifactPresence: async () => {},
+      downloadArtifactImageBlob: async () => new Blob([]),
+    };
+
+    const renderBoth = (artifactId, authIdentityKey) => {
+      harness.resetCursors();
+      const doc = useArtifactPanelDocument({
+        artifactId,
+        authIdentityKey,
+        client: fakeClient,
+      });
+      useArtifactPanelSyncEffects({
+        artifactId,
+        authIdentityKey,
+        artifact: doc.artifact,
+        client: fakeClient,
+        mode: "edit",
+        refreshSignal: 0,
+        loadArtifact: doc.loadArtifact,
+      });
+      harness.runEffects();
+      return doc;
+    };
+
+    renderBoth("art_1", "identity_user_a");
+    await new Promise((r) => setTimeout(r, 10));
+    const loadedDoc = renderBoth("art_1", "identity_user_a");
+    assert.equal(loadedDoc.artifact?._id, "art_1");
+    assert.equal(sseSignals.length >= 1, true);
+    assert.equal(sseSignals[sseSignals.length - 1].aborted, false);
+
+    loadedDoc.handleMarkdownChange("user A secret draft");
+    renderBoth("art_1", "identity_user_b");
+    assert.equal(
+      sseSignals[sseSignals.length - 2].aborted,
+      true,
+      "Switching authIdentityKey must abort the previous artifact SSE stream"
+    );
+    assert.equal(
+      editCalls.length,
+      0,
+      "Switching authIdentityKey must cancel and discard pending autosaves without flushing"
+    );
+
+    await new Promise((r) => setTimeout(r, 10));
+    const docB = renderBoth("art_1", "identity_user_b");
+    docB.handleMarkdownChange("user B draft before identity switch unmount");
+    recordArtifactClientAuthIdentity(fakeClient, "identity_user_c");
+    harness.unmountAll();
+    assert.equal(
+      editCalls.length,
+      0,
+      "Unmounting after an authIdentityKey switch must NOT flush pending autosaves"
+    );
+
+    harness.resetAll();
+    renderBoth("art_2", "identity_user_c");
+    await new Promise((r) => setTimeout(r, 10));
+    const docC = renderBoth("art_2", "identity_user_c");
+    docC.handleMarkdownChange("user C saved on close");
+    harness.unmountAll();
+    assert.equal(editCalls.length, 1);
+    assert.equal(editCalls[0].id, "art_2");
+    assert.equal(editCalls[0].payload.content, "user C saved on close");
+  } finally {
+    delete globalThis.__artHooks;
+  }
+});
+
+test("Web & RN providers expose reactive trustedOAuthOrigins, reset artifact panels cleanly, and avoid render-time RN client getters", async () => {
+  const fs = await import("node:fs");
+
+  const webEmbedCfgSrc = fs.readFileSync(
+    path.join(rootDir, "ui-studio", "src", "context", "hooks", "use-embed-config.ts"),
+    "utf8"
+  );
+  assert.ok(webEmbedCfgSrc.includes("deriveTrustedOAuthOrigins"));
+  assert.ok(webEmbedCfgSrc.includes("trustedOAuthOrigins"));
+
+  const webProviderSrc = fs.readFileSync(
+    path.join(rootDir, "ui-studio", "src", "context", "orren-provider.tsx"),
+    "utf8"
+  );
+  assert.ok(webProviderSrc.includes("trustedOAuthOrigins: env.trustedOAuthOrigins"));
+  assert.ok(webProviderSrc.includes("setActiveArtifactId(null)"));
+
+  const webCollectionSrc = fs.readFileSync(
+    path.join(
+      rootDir,
+      "ui-studio",
+      "src",
+      "components",
+      "primitives",
+      "orren-artifact-collection.tsx"
+    ),
+    "utf8"
+  );
+  assert.ok(webCollectionSrc.includes("setSelectedArtifactId(null)"));
+  assert.ok(webCollectionSrc.includes("key={`${authIdentityKey}:${state.selectedArtifactId}`}"));
+
+  const webLayoutSrc = fs.readFileSync(
+    path.join(
+      rootDir,
+      "ui-studio",
+      "src",
+      "components",
+      "templates",
+      "orren-artifact-layout.tsx"
+    ),
+    "utf8"
+  );
+  assert.ok(webLayoutSrc.includes("authIdentityKey"));
+  assert.ok(webLayoutSrc.includes("key={`${authIdentityKey}:${mountedId}`}"));
+
+  const webMsgListSrc = fs.readFileSync(
+    path.join(
+      rootDir,
+      "ui-studio",
+      "src",
+      "components",
+      "primitives",
+      "orren-message-list.tsx"
+    ),
+    "utf8"
+  );
+  assert.ok(webMsgListSrc.includes("trustedOAuthOrigins"));
+
+  const rnConfigSrc = fs.readFileSync(
+    path.join(
+      rootDir,
+      "ui-studio-react-native",
+      "src",
+      "context",
+      "hooks",
+      "use-native-config-and-limits.ts"
+    ),
+    "utf8"
+  );
+  assert.ok(rnConfigSrc.includes("deriveTrustedOAuthOrigins"));
+  assert.ok(rnConfigSrc.includes("trustedOAuthOrigins"));
+  assert.equal(rnConfigSrc.includes("client.getEmbedId()"), false);
+  assert.equal(rnConfigSrc.includes("client.getApiBaseUrl()"), false);
+
+  const rnMsgItemSrc = fs.readFileSync(
+    path.join(
+      rootDir,
+      "ui-studio-react-native",
+      "src",
+      "components",
+      "primitives",
+      "orren-message-item.tsx"
+    ),
+    "utf8"
+  );
+  assert.ok(rnMsgItemSrc.includes("trustedOAuthOrigins"));
+
+  const rnMcpCardSrc = fs.readFileSync(
+    path.join(
+      rootDir,
+      "ui-studio-react-native",
+      "src",
+      "components",
+      "primitives",
+      "orren-mcp-connect-card.tsx"
+    ),
+    "utf8"
+  );
+  assert.ok(rnMcpCardSrc.includes("trustedOAuthOrigins"));
+});

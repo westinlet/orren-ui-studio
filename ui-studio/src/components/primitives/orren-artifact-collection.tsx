@@ -5,6 +5,7 @@ import { Loader2 } from "lucide-react";
 import { cn } from "../../lib/utils";
 import { useOptionalOrren } from "../../context/orren-provider";
 import { OrrenArtifactPanel } from "./orren-artifact-panel";
+import { recordArtifactClientAuthIdentity } from "./parts/artifact-panel-hooks";
 import type { OrrenRestClient } from "../../client/orren-client";
 import type {
   OrrenArtifactSummary,
@@ -177,10 +178,10 @@ function useArtifactCollectionState(
     setTypeFilter("all");
     setSearchQuery("");
     setSearchResults(null);
-    setSelectedArtifactId(initialArtifactId);
+    setSelectedArtifactId(null);
     setCreatingFolder(false);
     setNewFolderName("");
-  }, [authIdentityKey, initialArtifactId]);
+  }, [authIdentityKey]);
 
   const loadWorkspace = useCallback(async () => {
     const seq = ++workspaceReqSeqRef.current;
@@ -326,6 +327,7 @@ export function OrrenArtifactCollection({
 }: OrrenArtifactCollectionProps) {
   const orrenCtx = useOptionalOrren();
   const authIdentityKey = propAuthIdentityKey ?? orrenCtx?.authIdentityKey ?? "";
+  recordArtifactClientAuthIdentity(client, authIdentityKey);
   const state = useArtifactCollectionState(
     client,
     initialArtifactId,
@@ -378,7 +380,9 @@ export function OrrenArtifactCollection({
       <div className="orren-collection-main">
         {state.selectedArtifactId ? (
           <OrrenArtifactPanel
+            key={`${authIdentityKey}:${state.selectedArtifactId}`}
             artifactId={state.selectedArtifactId}
+            authIdentityKey={authIdentityKey}
             client={client}
             folders={state.workspace?.folders ?? []}
             publicShareOrigin={publicShareOrigin}

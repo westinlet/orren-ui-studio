@@ -12,8 +12,8 @@ export interface OrrenMcpConnectCardProps {
 }
 
 export function OrrenMcpConnectCard({ payload }: OrrenMcpConnectCardProps) {
-  const { client, theme, adapters } = useOrren();
-  const allowedOrigins = client.getTrustedOrigins();
+  const { client, trustedOAuthOrigins, theme, adapters } = useOrren();
+  const allowedOrigins = trustedOAuthOrigins ?? client.getTrustedOrigins();
 
   return (
     <View

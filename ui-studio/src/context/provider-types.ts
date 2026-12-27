@@ -118,6 +118,7 @@ export interface OrrenProviderProps {
 export interface OrrenContextValue {
   mode: "live" | "preview";
   authIdentityKey: string;
+  trustedOAuthOrigins?: string[];
   hasLiveCredentials: boolean;
   readOnly: boolean;
   config: OrrenEmbedConfig;

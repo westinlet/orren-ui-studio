@@ -573,6 +573,7 @@ export function OrrenMessageList({
 }: OrrenMessageListProps) {
   const {
     client,
+    trustedOAuthOrigins,
     config,
     readOnly,
     resolvedAgent,
@@ -592,11 +593,13 @@ export function OrrenMessageList({
     sendMessage,
   } = useOrren();
 
-  const rawAllowedMcpOrigins = client
-    ? client.getTrustedOrigins()
-    : typeof window !== "undefined" && window.location?.origin
-      ? [window.location.origin]
-      : [];
+  const rawAllowedMcpOrigins =
+    trustedOAuthOrigins ??
+    (client
+      ? client.getTrustedOrigins()
+      : typeof window !== "undefined" && window.location?.origin
+        ? [window.location.origin]
+        : []);
   const allowedMcpOriginsKey = rawAllowedMcpOrigins.join("|");
   const allowedMcpOrigins = useMemo(
     () => (allowedMcpOriginsKey ? allowedMcpOriginsKey.split("|") : []),

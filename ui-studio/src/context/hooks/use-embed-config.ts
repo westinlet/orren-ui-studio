@@ -1,6 +1,9 @@
 import type React from "react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { deriveAuthIdentityKey } from "@westinlet/orren-core";
+import {
+  deriveAuthIdentityKey,
+  deriveTrustedOAuthOrigins,
+} from "@westinlet/orren-core";
 import { OrrenRestClient } from "../../client/orren-client";
 import { themeToCssVariables } from "../../lib/utils";
 import {
@@ -290,6 +293,8 @@ export function useEmbedConfig(
     mode = "live",
     gatewayUrl,
     proxyUrl,
+    appOrigin,
+    allowedOAuthOrigins,
     authToken,
     userId,
     publicEmbedId,
@@ -303,6 +308,24 @@ export function useEmbedConfig(
     sessionContext,
     turnContext,
   } = props;
+
+  const allowedOAuthOriginsKey = allowedOAuthOrigins?.join("|") ?? "";
+  const trustedOAuthOrigins = useMemo(
+    () =>
+      deriveTrustedOAuthOrigins({
+        gatewayUrl: gatewayUrl || "https://gateway.orren.so",
+        proxyUrl,
+        appOrigin,
+        allowedOAuthOrigins: allowedOAuthOriginsKey
+          ? allowedOAuthOriginsKey.split("|")
+          : undefined,
+        browserOrigin:
+          typeof window !== "undefined" && window.location?.origin
+            ? window.location.origin
+            : null,
+      }),
+    [allowedOAuthOriginsKey, appOrigin, gatewayUrl, proxyUrl]
+  );
 
   const config = useMemo(() => {
     const merged = mergeOrrenConfig(partialConfig);
@@ -432,6 +455,7 @@ export function useEmbedConfig(
     cssVars,
     clientRef,
     hasLiveCredentials,
+    trustedOAuthOrigins,
     sessionContextRef,
     resolveOutgoingContexts,
     agents,
