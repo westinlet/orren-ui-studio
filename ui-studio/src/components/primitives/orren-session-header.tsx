@@ -328,6 +328,7 @@ function SessionHeaderActions({
   rightSlot,
 }: SessionHeaderActionsProps) {
   const {
+    authIdentityKey,
     config,
     readOnly,
     persistentMode,
@@ -343,7 +344,22 @@ function SessionHeaderActions({
     closeArtifact,
   } = useOrren();
 
-  const [filesOpen, setFilesOpen] = useState(false);
+  const [filesOpenState, setFilesOpenState] = useState<{
+    authIdentityKey: string;
+    open: boolean;
+  }>(() => ({ authIdentityKey, open: false }));
+  const authIdentityKeyRef = useRef(authIdentityKey);
+  authIdentityKeyRef.current = authIdentityKey;
+  const filesOpen =
+    filesOpenState.authIdentityKey === authIdentityKey && filesOpenState.open;
+  const setFilesOpen = (next: boolean | ((prev: boolean) => boolean)) => {
+    setFilesOpenState((prev) => {
+      const currentIdentity = authIdentityKeyRef.current;
+      const currentVal = prev.authIdentityKey === currentIdentity && prev.open;
+      const resolved = typeof next === "function" ? next(currentVal) : next;
+      return { authIdentityKey: currentIdentity, open: resolved };
+    });
+  };
 
   return (
     <>

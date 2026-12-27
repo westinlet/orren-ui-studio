@@ -200,6 +200,12 @@ function useComputerStream(
   const connectStream = useCallback(
     async (ticketMode: "watch" | "control" = "watch") => {
       const expectedIdentity = authIdentityKey;
+      if (
+        unmountedRef.current ||
+        authIdentityKeyRef.current !== expectedIdentity
+      ) {
+        return;
+      }
       const seq = ++connectSeqRef.current;
       const isStale = () =>
         unmountedRef.current ||
@@ -633,44 +639,11 @@ function ComputerViewerStage({
   );
 }
 
-export function OrrenComputerViewer({
-  agentId,
-  agentName,
-  displayNumber,
-  className,
-  onClose,
-}: OrrenComputerViewerProps) {
-  const {
-    mode,
-    computerActionBusy,
-    wakeComputer,
-    pauseComputer,
-    resetComputer,
-    readOnly,
-  } = useOrren();
-
-  const [confirmReset, setConfirmReset] = useState(false);
-  const screenRef = useRef<HTMLDivElement | null>(null);
-  const stream = useComputerStream(agentId, displayNumber);
-
-  const handleWake = async () => {
-    stream.setWarning(null);
-    if (
-      mode !== "preview" &&
-      stream.protocolModeRef.current === "json" &&
-      stream.wsRef.current &&
-      stream.wsRef.current.readyState === WebSocket.OPEN
-    ) {
-      stream.setLiveStatus("starting");
-      stream.wsRef.current.send(JSON.stringify({ type: "wake" }));
-      return;
-    }
-    await wakeComputer(agentId);
-    if (mode !== "preview") {
-      void stream.connectStream();
-    }
-  };
-
+function createViewerInputHandlers(
+  screenRef: React.RefObject<HTMLDivElement | null>,
+  interactive: boolean,
+  sendInput: (event: Record<string, unknown>) => void
+) {
   const mapCoords = (e: React.MouseEvent<HTMLDivElement>) => {
     const rect = screenRef.current?.getBoundingClientRect();
     if (!rect || rect.width === 0 || rect.height === 0) return { x: 0, y: 0 };
@@ -683,10 +656,10 @@ export function OrrenComputerViewer({
   };
 
   const handleClick = (e: React.MouseEvent<HTMLDivElement>) => {
-    if (!stream.interactive) return;
+    if (!interactive) return;
     screenRef.current?.focus();
     const { x, y } = mapCoords(e);
-    stream.sendInput({
+    sendInput({
       type: e.detail >= 2 ? "dblclick" : "click",
       x,
       y,
@@ -695,11 +668,11 @@ export function OrrenComputerViewer({
   };
 
   const handleWheel = (e: React.WheelEvent<HTMLDivElement>) => {
-    if (!stream.interactive) return;
+    if (!interactive) return;
     const { x, y } = mapCoords(
       e as unknown as React.MouseEvent<HTMLDivElement>
     );
-    stream.sendInput({
+    sendInput({
       type: "scroll",
       x,
       y,
@@ -709,10 +682,10 @@ export function OrrenComputerViewer({
   };
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
-    if (!stream.interactive) return;
+    if (!interactive) return;
     e.preventDefault();
     if (e.key.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey) {
-      stream.sendInput({ type: "type", text: e.key });
+      sendInput({ type: "type", text: e.key });
       return;
     }
     const parts: string[] = [];
@@ -721,8 +694,100 @@ export function OrrenComputerViewer({
     if (e.metaKey) parts.push("super");
     if (e.shiftKey && e.key.length > 1) parts.push("shift");
     parts.push(e.key);
-    stream.sendInput({ type: "key", key: parts.join("+") });
+    sendInput({ type: "key", key: parts.join("+") });
   };
+
+  return { handleClick, handleWheel, handleKeyDown };
+}
+
+export function OrrenComputerViewer({
+  agentId,
+  agentName,
+  displayNumber,
+  className,
+  onClose,
+}: OrrenComputerViewerProps) {
+  const {
+    mode,
+    authIdentityKey,
+    computerActionBusy,
+    wakeComputer,
+    pauseComputer,
+    resetComputer,
+    readOnly,
+  } = useOrren();
+
+  const resetScopeKey = `${authIdentityKey}\0${agentId}`;
+  const [confirmResetState, setConfirmResetState] = useState<{
+    scopeKey: string;
+    open: boolean;
+  }>(() => ({ scopeKey: resetScopeKey, open: false }));
+  const screenRef = useRef<HTMLDivElement | null>(null);
+  const unmountedRef = useRef(false);
+  const authIdentityKeyRef = useRef(authIdentityKey);
+  authIdentityKeyRef.current = authIdentityKey;
+  const agentIdRef = useRef(agentId);
+  agentIdRef.current = agentId;
+
+  useEffect(() => {
+    unmountedRef.current = false;
+    return () => {
+      unmountedRef.current = true;
+    };
+  }, []);
+
+  const confirmReset =
+    confirmResetState.scopeKey === resetScopeKey && confirmResetState.open;
+  const setConfirmReset = (next: boolean | ((prev: boolean) => boolean)) => {
+    setConfirmResetState((prev) => {
+      const currentScope = `${authIdentityKeyRef.current}\0${agentIdRef.current}`;
+      const currentVal = prev.scopeKey === currentScope && prev.open;
+      const resolved = typeof next === "function" ? next(currentVal) : next;
+      return { scopeKey: currentScope, open: resolved };
+    });
+  };
+
+  const stream = useComputerStream(agentId, displayNumber);
+
+  const handleWake = async () => {
+    const expectedIdentity = authIdentityKey;
+    const expectedAgentId = agentId;
+    if (
+      unmountedRef.current ||
+      authIdentityKeyRef.current !== expectedIdentity ||
+      agentIdRef.current !== expectedAgentId
+    ) {
+      return;
+    }
+    stream.setWarning(null);
+    if (
+      mode !== "preview" &&
+      stream.protocolModeRef.current === "json" &&
+      stream.wsRef.current &&
+      stream.wsRef.current.readyState === WebSocket.OPEN
+    ) {
+      stream.setLiveStatus("starting");
+      stream.wsRef.current.send(JSON.stringify({ type: "wake" }));
+      return;
+    }
+    await wakeComputer(expectedAgentId);
+    if (
+      unmountedRef.current ||
+      authIdentityKeyRef.current !== expectedIdentity ||
+      agentIdRef.current !== expectedAgentId
+    ) {
+      return;
+    }
+    if (mode !== "preview") {
+      void stream.connectStream();
+    }
+  };
+
+  const { handleClick, handleWheel, handleKeyDown } = createViewerInputHandlers(
+    screenRef,
+    stream.interactive,
+    stream.sendInput
+  );
 
   return (
     <div

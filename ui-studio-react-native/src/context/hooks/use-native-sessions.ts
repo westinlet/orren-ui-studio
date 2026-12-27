@@ -308,6 +308,7 @@ function useSessionLifecycleActions(
 
 function useNativeIdentityReset(
   params: UseNativeSessionsParams,
+  committedIdentityRef: React.MutableRefObject<string>,
   sessionsListSeqRef: React.MutableRefObject<number>,
   setSessions: React.Dispatch<React.SetStateAction<OrrenSession[]>>,
   setPersistentAgents: React.Dispatch<React.SetStateAction<OrrenPersistentAgentSummary[]>>,
@@ -336,11 +337,10 @@ function useNativeIdentityReset(
   } = params;
   const onIdentityResetRef = useRef(onIdentityReset);
   onIdentityResetRef.current = onIdentityReset;
-  const prevAuthIdentityKeyRef = useRef(authIdentityKey);
 
   useEffect(() => {
-    if (prevAuthIdentityKeyRef.current === authIdentityKey) return;
-    prevAuthIdentityKeyRef.current = authIdentityKey;
+    if (committedIdentityRef.current === authIdentityKey) return;
+    committedIdentityRef.current = authIdentityKey;
     sessionEpochRef.current += 1;
     sessionsListSeqRef.current += 1;
     streamAbortRef.current?.abort();
@@ -363,6 +363,7 @@ function useNativeIdentityReset(
     onIdentityResetRef.current?.();
   }, [
     authIdentityKey,
+    committedIdentityRef,
     defaultAgentId,
     designPreview,
     initialSessionId,
@@ -620,11 +621,21 @@ export function useNativeSessions(params: UseNativeSessionsParams) {
 
   const authIdentityKeyRef = useRef(authIdentityKey);
   authIdentityKeyRef.current = authIdentityKey;
+  const committedIdentityRef = useRef(authIdentityKey);
   const sessionsListSeqRef = useRef(0);
   const reportErrorRef = useRef(reportError);
   reportErrorRef.current = reportError;
   const onSessionChangeRef = useRef(onSessionChange);
   onSessionChangeRef.current = onSessionChange;
+
+  const effectiveSelectedAgentId =
+    committedIdentityRef.current === authIdentityKey
+      ? params.selectedAgentId
+      : (params.defaultAgentId ?? null);
+  const scopedParams: UseNativeSessionsParams =
+    effectiveSelectedAgentId === params.selectedAgentId
+      ? params
+      : { ...params, selectedAgentId: effectiveSelectedAgentId };
 
   const archiveFilter: OrrenSessionArchiveFilter =
     archiveFilterState.authIdentityKey === authIdentityKey
@@ -672,7 +683,8 @@ export function useNativeSessions(params: UseNativeSessionsParams) {
   }, [sessionEpochRef]);
 
   useNativeIdentityReset(
-    params,
+    scopedParams,
+    committedIdentityRef,
     sessionsListSeqRef,
     setSessions,
     setPersistentAgents,
@@ -693,7 +705,7 @@ export function useNativeSessions(params: UseNativeSessionsParams) {
 
   const { refreshSessions, loadSessionDetail, refreshPersistentAgents } =
     useNativeSessionQueries(
-      params,
+      scopedParams,
       authIdentityKeyRef,
       sessionsListSeqRef,
       reportErrorRef,
@@ -707,7 +719,7 @@ export function useNativeSessions(params: UseNativeSessionsParams) {
     );
 
   const lifecycle = useSessionLifecycleActions(
-    params,
+    scopedParams,
     authIdentityKeyRef,
     setSessions,
     resetLoadingFlags,

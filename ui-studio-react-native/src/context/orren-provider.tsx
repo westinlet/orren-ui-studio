@@ -95,20 +95,6 @@ export function OrrenProvider(props: OrrenProviderProps) {
     children,
     ...clientOpts
   } = props;
-  const [agents, setAgents] = useState<OrrenAgentInfo[]>([]);
-  const [selectedAgentId, setSelectedAgentId] = useState<string | null>(clientOpts.agentId ?? null);
-  const [activeSessionId, setActiveSessionId] = useState<string | null>(initialSessionId ?? null);
-  const [steps, setSteps] = useState<OrrenStep[]>(designPreview ? DESIGN_PREVIEW_STEPS : []);
-  const [isStreaming, setIsStreaming] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [queue, setQueue] = useState<OrrenMessageQueueState>({ paused: false, pauseReason: null, items: [] });
-  const [editingQueuedItem, setEditingQueuedItem] = useState<OrrenQueuedMessage | null>(null);
-  const [pendingApprovals, setPendingApprovals] = useState<OrrenToolApprovalRecord[]>([]);
-  const [pendingQuestions, setPendingQuestions] = useState<OrrenUserQuestionRecord[]>([]);
-  const [gallery, setGallery] = useState<OrrenImageGalleryState | null>(null);
-  const streamAbortRef = useRef<AbortController | null>(null);
-  const sessionEpochRef = useRef(0);
-
   const authIdentityKey = useMemo(
     () =>
       deriveAuthIdentityKey({
@@ -128,6 +114,46 @@ export function OrrenProvider(props: OrrenProviderProps) {
       clientOpts.gatewayUrl,
     ]
   );
+
+  const defaultAgentId = clientOpts.agentId ?? null;
+  const authIdentityKeyRef = useRef(authIdentityKey);
+  authIdentityKeyRef.current = authIdentityKey;
+  const defaultAgentIdRef = useRef(defaultAgentId);
+  defaultAgentIdRef.current = defaultAgentId;
+
+  const [agents, setAgents] = useState<OrrenAgentInfo[]>([]);
+  const [selectedAgentState, setSelectedAgentState] = useState<{
+    authIdentityKey: string;
+    value: string | null;
+  }>(() => ({ authIdentityKey, value: defaultAgentId }));
+  const selectedAgentId =
+    selectedAgentState.authIdentityKey === authIdentityKey
+      ? selectedAgentState.value
+      : defaultAgentId;
+  const setSelectedAgentId = useCallback<
+    React.Dispatch<React.SetStateAction<string | null>>
+  >((next) => {
+    setSelectedAgentState((prev) => {
+      const currentIdentity = authIdentityKeyRef.current;
+      const currentVal =
+        prev.authIdentityKey === currentIdentity
+          ? prev.value
+          : defaultAgentIdRef.current;
+      const resolved = typeof next === "function" ? next(currentVal) : next;
+      return { authIdentityKey: currentIdentity, value: resolved };
+    });
+  }, []);
+  const [activeSessionId, setActiveSessionId] = useState<string | null>(initialSessionId ?? null);
+  const [steps, setSteps] = useState<OrrenStep[]>(designPreview ? DESIGN_PREVIEW_STEPS : []);
+  const [isStreaming, setIsStreaming] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [queue, setQueue] = useState<OrrenMessageQueueState>({ paused: false, pauseReason: null, items: [] });
+  const [editingQueuedItem, setEditingQueuedItem] = useState<OrrenQueuedMessage | null>(null);
+  const [pendingApprovals, setPendingApprovals] = useState<OrrenToolApprovalRecord[]>([]);
+  const [pendingQuestions, setPendingQuestions] = useState<OrrenUserQuestionRecord[]>([]);
+  const [gallery, setGallery] = useState<OrrenImageGalleryState | null>(null);
+  const streamAbortRef = useRef<AbortController | null>(null);
+  const sessionEpochRef = useRef(0);
 
   const env = useNativeConfigAndLimits({
     clientOpts, authIdentityKey, localConfig, customAdapters, designPreview, selectedAgentId,

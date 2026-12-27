@@ -15,6 +15,7 @@ export function OrrenToolPermissionsPopover({
   showLabel = false,
 }: OrrenToolPermissionsPopoverProps) {
   const {
+    authIdentityKey,
     readOnly,
     isAnonymousUser,
     toolApprovalPreferences,
@@ -24,8 +25,24 @@ export function OrrenToolPermissionsPopover({
     revokeToolApprovalPreference,
   } = useOrren();
 
-  const [open, setOpen] = useState(false);
+  const [openState, setOpenState] = useState<{
+    authIdentityKey: string;
+    open: boolean;
+  }>(() => ({ authIdentityKey, open: false }));
+  const authIdentityKeyRef = useRef(authIdentityKey);
+  authIdentityKeyRef.current = authIdentityKey;
   const anchorRef = useRef<HTMLDivElement | null>(null);
+
+  const open =
+    openState.authIdentityKey === authIdentityKey && openState.open;
+  const setOpen = (next: boolean | ((prev: boolean) => boolean)) => {
+    setOpenState((prev) => {
+      const currentIdentity = authIdentityKeyRef.current;
+      const currentVal = prev.authIdentityKey === currentIdentity && prev.open;
+      const resolved = typeof next === "function" ? next(currentVal) : next;
+      return { authIdentityKey: currentIdentity, open: resolved };
+    });
+  };
 
   useEffect(() => {
     if (!open) return;

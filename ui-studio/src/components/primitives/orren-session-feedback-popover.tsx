@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useRef, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
   CheckCircle2,
   Loader2,
@@ -152,10 +152,85 @@ function SessionFeedbackForm({
   );
 }
 
+function useScopedFeedbackDraft(scopeKey: string) {
+  const [draftState, setDraftState] = useState<{
+    scopeKey: string;
+    open: boolean;
+    rating: OrrenFeedbackRating | null;
+    comment: string;
+  }>(() => ({ scopeKey, open: false, rating: null, comment: "" }));
+  const scopeKeyRef = useRef(scopeKey);
+  scopeKeyRef.current = scopeKey;
+
+  const isCurrentScope = draftState.scopeKey === scopeKey;
+  const open = isCurrentScope ? draftState.open : false;
+  const rating = isCurrentScope ? draftState.rating : null;
+  const comment = isCurrentScope ? draftState.comment : "";
+
+  const updateDraft = useCallback(
+    (
+      patch: Partial<{
+        open: boolean;
+        rating: OrrenFeedbackRating | null;
+        comment: string;
+      }>
+    ) => {
+      setDraftState((prev) => {
+        const currentScope = scopeKeyRef.current;
+        const inScope = prev.scopeKey === currentScope;
+        return {
+          scopeKey: currentScope,
+          open:
+            patch.open !== undefined ? patch.open : inScope ? prev.open : false,
+          rating:
+            patch.rating !== undefined
+              ? patch.rating
+              : inScope
+                ? prev.rating
+                : null,
+          comment:
+            patch.comment !== undefined
+              ? patch.comment
+              : inScope
+                ? prev.comment
+                : "",
+        };
+      });
+    },
+    []
+  );
+
+  const setOpen = useCallback(
+    (nextOpen: boolean) => updateDraft({ open: nextOpen }),
+    [updateDraft]
+  );
+  const setRating = useCallback(
+    (nextRating: OrrenFeedbackRating | null) =>
+      updateDraft({ rating: nextRating }),
+    [updateDraft]
+  );
+  const setComment = useCallback(
+    (nextComment: string) => updateDraft({ comment: nextComment }),
+    [updateDraft]
+  );
+
+  return {
+    scopeKeyRef,
+    open,
+    rating,
+    comment,
+    setOpen,
+    setRating,
+    setComment,
+    resetDraft: setDraftState,
+  };
+}
+
 export function OrrenSessionFeedbackPopover({
   className,
 }: OrrenSessionFeedbackPopoverProps) {
   const {
+    authIdentityKey,
     config,
     readOnly,
     activeSession,
@@ -165,10 +240,26 @@ export function OrrenSessionFeedbackPopover({
     deleteFeedback,
   } = useOrren();
 
-  const [open, setOpen] = useState(false);
-  const [rating, setRating] = useState<OrrenFeedbackRating | null>(null);
-  const [comment, setComment] = useState("");
+  const scopeKey = `${authIdentityKey}\0${activeSession?._id ?? ""}`;
+  const {
+    scopeKeyRef,
+    open,
+    rating,
+    comment,
+    setOpen,
+    setRating,
+    setComment,
+    resetDraft,
+  } = useScopedFeedbackDraft(scopeKey);
   const anchorRef = useRef<HTMLDivElement>(null);
+  const mountedRef = useRef(true);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   useEffect(() => {
     if (!open) return;
@@ -179,7 +270,7 @@ export function OrrenSessionFeedbackPopover({
     };
     document.addEventListener("mousedown", onClickOutside);
     return () => document.removeEventListener("mousedown", onClickOutside);
-  }, [open]);
+  }, [open, setOpen]);
 
   if (!config.behavior.allowSessionFeedback || !activeSession) {
     return null;
@@ -195,31 +286,48 @@ export function OrrenSessionFeedbackPopover({
     );
 
   const handleOpenToggle = () => {
+    const currentScope = scopeKeyRef.current;
     if (!open) {
-      setRating(sessionFeedback?.rating ?? null);
-      setComment(sessionFeedback?.comment ?? "");
+      resetDraft({
+        scopeKey: currentScope,
+        open: true,
+        rating: sessionFeedback?.rating ?? null,
+        comment: sessionFeedback?.comment ?? "",
+      });
+      return;
     }
-    setOpen((v) => !v);
+    setOpen(false);
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!rating || isLocked || isBusy) return;
+    const expectedScopeKey = scopeKeyRef.current;
     await submitFeedback({
       scope: "session",
       source: "ui_session",
       rating,
       comment: comment.trim() || undefined,
     });
+    if (!mountedRef.current || scopeKeyRef.current !== expectedScopeKey) {
+      return;
+    }
     setOpen(false);
   };
 
   const handleClear = async () => {
     if (!sessionFeedback || isLocked || isBusy) return;
+    const expectedScopeKey = scopeKeyRef.current;
     await deleteFeedback(sessionFeedback.feedbackId);
-    setRating(null);
-    setComment("");
-    setOpen(false);
+    if (!mountedRef.current || scopeKeyRef.current !== expectedScopeKey) {
+      return;
+    }
+    resetDraft({
+      scopeKey: expectedScopeKey,
+      open: false,
+      rating: null,
+      comment: "",
+    });
   };
 
   return (

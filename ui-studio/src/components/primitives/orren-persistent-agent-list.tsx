@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useMemo, useState } from "react";
+import React, { useMemo, useRef, useState } from "react";
 import { Loader2, Plus, Sparkles, X } from "lucide-react";
 import { useOrren } from "../../context/orren-provider";
 import type {
@@ -35,6 +35,50 @@ export interface OrrenPersistentAgentListProps {
   onStartAgent?: (agent: OrrenPersistentAvailableAgent) => void;
 }
 
+function useScopedPickerState(authIdentityKey: string) {
+  const [pickerState, setPickerState] = useState<{
+    authIdentityKey: string;
+    open: boolean;
+    query: string;
+  }>(() => ({ authIdentityKey, open: false, query: "" }));
+  const authIdentityKeyRef = useRef(authIdentityKey);
+  authIdentityKeyRef.current = authIdentityKey;
+
+  const isCurrentPickerScope = pickerState.authIdentityKey === authIdentityKey;
+  const pickerOpen = isCurrentPickerScope && pickerState.open;
+  const pickerQuery = isCurrentPickerScope ? pickerState.query : "";
+
+  const setPickerOpen = (next: boolean | ((prev: boolean) => boolean)) => {
+    setPickerState((prev) => {
+      const currentIdentity = authIdentityKeyRef.current;
+      const inScope = prev.authIdentityKey === currentIdentity;
+      const currentOpen = inScope && prev.open;
+      const resolved = typeof next === "function" ? next(currentOpen) : next;
+      return {
+        authIdentityKey: currentIdentity,
+        open: resolved,
+        query: inScope ? prev.query : "",
+      };
+    });
+  };
+
+  const setPickerQuery = (next: string | ((prev: string) => string)) => {
+    setPickerState((prev) => {
+      const currentIdentity = authIdentityKeyRef.current;
+      const inScope = prev.authIdentityKey === currentIdentity;
+      const currentQuery = inScope ? prev.query : "";
+      const resolved = typeof next === "function" ? next(currentQuery) : next;
+      return {
+        authIdentityKey: currentIdentity,
+        open: inScope && prev.open,
+        query: resolved,
+      };
+    });
+  };
+
+  return { pickerOpen, setPickerOpen, pickerQuery, setPickerQuery };
+}
+
 export function OrrenPersistentAgentList({
   className,
   title = "Agents",
@@ -50,6 +94,7 @@ export function OrrenPersistentAgentList({
   onStartAgent,
 }: OrrenPersistentAgentListProps) {
   const {
+    authIdentityKey,
     persistentThreads,
     availablePersistentAgents,
     persistentComputer,
@@ -64,8 +109,8 @@ export function OrrenPersistentAgentList({
     readOnly,
   } = useOrren();
 
-  const [pickerOpen, setPickerOpen] = useState(false);
-  const [pickerQuery, setPickerQuery] = useState("");
+  const { pickerOpen, setPickerOpen, pickerQuery, setPickerQuery } =
+    useScopedPickerState(authIdentityKey);
 
   const selectedId = activeAgentId ?? activePersistentThread?.agentId ?? null;
 

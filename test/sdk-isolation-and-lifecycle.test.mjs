@@ -136,12 +136,13 @@ function makeStubPlugin(globalKey, extraVirtual = {}) {
           export const useCallback = (...a) => h.useCallback(...a);
           export const useEffect = (...a) => h.useEffect(...a);
           export const useSyncExternalStore = (...a) => h.useSyncExternalStore(...a);
+          export const useId = () => "id_stub";
           export const createContext = (v) => ({ _v: v });
           export const useContext = (c) => c?._v;
-          export const jsx = (type, props) => ({ type, props });
-          export const jsxs = (type, props) => ({ type, props });
+          export const jsx = (type, props, key) => ({ type, props, key });
+          export const jsxs = (type, props, key) => ({ type, props, key });
           export const Fragment = (p) => p.children;
-          export default { useState, useRef, useMemo, useCallback, useEffect, useSyncExternalStore };
+          export default { useState, useRef, useMemo, useCallback, useEffect, useSyncExternalStore, useId };
         `,
         loader: "js",
       }));
@@ -150,7 +151,7 @@ function makeStubPlugin(globalKey, extraVirtual = {}) {
         namespace: "icons-stub",
       }));
       b.onLoad({ filter: /.*/, namespace: "icons-stub" }, () => ({
-        contents: `const I = () => null; export { I as AlertTriangle, I as ArrowUp, I as BookmarkPlus, I as Bot, I as Brain, I as Check, I as CheckCircle2, I as ChevronDown, I as ChevronLeft, I as ChevronRight, I as Clock, I as Copy, I as Database, I as Download, I as Edit3, I as ExternalLink, I as Eye, I as FileText, I as Folder, I as FolderOpen, I as Globe, I as History, I as Image, I as KeyRound, I as Link2, I as Loader2, I as Maximize2, I as MessageSquare, I as Paperclip, I as Plug, I as Plus, I as RefreshCw, I as RotateCcw, I as Search, I as Share2, I as Sparkles, I as Table2, I as Tag, I as Trash2, I as Users, I as X };`,
+        contents: `const I = () => null; export { I as AlertTriangle, I as Archive, I as ArchiveRestore, I as ArrowUp, I as BookmarkPlus, I as Bot, I as Brain, I as Check, I as CheckCircle2, I as ChevronDown, I as ChevronLeft, I as ChevronRight, I as Clock, I as Copy, I as Database, I as Download, I as Edit3, I as EllipsisVertical, I as ExternalLink, I as Eye, I as FileText, I as Folder, I as FolderOpen, I as Globe, I as Hand, I as History, I as Image, I as KeyRound, I as Link2, I as Loader2, I as Maximize2, I as Menu, I as MessageSquare, I as MessageSquareHeart, I as Monitor, I as Paperclip, I as Pause, I as Play, I as Plug, I as Plus, I as RefreshCw, I as RotateCcw, I as Search, I as Share2, I as ShieldCheck, I as Sparkles, I as Table2, I as Tag, I as ThumbsDown, I as ThumbsUp, I as Trash2, I as Users, I as X };`,
         loader: "js",
       }));
       for (const [pattern, contents] of Object.entries(extraVirtual)) {
@@ -2624,5 +2625,238 @@ test("Web useSessionsLifecycle and RN useNativeSessions reset search and archive
     rnRt.unmount();
     delete globalThis.__isoWebSearchResetHooks;
     delete globalThis.__isoRnSearchResetHooks;
+  }
+});
+
+test("OrrenComputerViewer guards connectStream/handleWake and scopes confirmReset across identity and agent swaps", async () => {
+  const rt = createHookRuntime();
+  globalThis.__isoCvHooks = rt.hooks;
+  let ctx = {};
+  globalThis.__isoCvCtx = () => ctx;
+  const { OrrenComputerViewer } = await loadBundledTs(
+    ["ui-studio", "src", "components", "primitives", "orren-computer-viewer.tsx"],
+    [makeStubPlugin("__isoCvHooks", { "orren-provider$": "export const useOrren = () => globalThis.__isoCvCtx();" })],
+    { jsx: "automatic" }
+  );
+  const origWs = globalThis.WebSocket;
+  const sockets = [];
+  class FakeWebSocket {
+    static OPEN = 1;
+    constructor(url) { this.url = url; this.readyState = 1; this.closed = 0; sockets.push(this); }
+    close() { this.closed += 1; }
+    send() {}
+  }
+  globalThis.WebSocket = FakeWebSocket;
+  try {
+    const ticketCalls = [];
+    const wakeDef = createDeferred();
+    const renderViewer = (idKey, agentId = "ag_1", runEff = true) => {
+      ctx = {
+        mode: "live", authIdentityKey: idKey, readOnly: false, computerActionBusy: false,
+        persistentComputer: { sandboxStatus: "paused" },
+        createDisplayTicket: async (aId) => {
+          ticketCalls.push(`${idKey}:${aId}`);
+          return { wsUrl: `wss://disp.example/${idKey}/${aId}`, ticket: { displayNumber: 10, sandboxStatus: "running" } };
+        },
+        wakeComputer: () => wakeDef.promise, pauseComputer: async () => {}, resetComputer: async () => {},
+      };
+      rt.resetCursors();
+      const tree = OrrenComputerViewer({ agentId, agentName: "Agent" });
+      if (runEff) rt.runEffects();
+      return tree;
+    };
+    let tree = renderViewer("user_a", "ag_1");
+    await new Promise((r) => setTimeout(r, 5));
+    findElements(tree, (n) => n.type?.name === "ComputerViewerToolbar")[0].props.onToggleReset();
+    tree = renderViewer("user_a", "ag_1");
+    assert.equal(findElements(tree, (n) => n.props?.className === "orren-computer-reset-banner").length, 1);
+    const tb = findElements(tree, (n) => n.type?.name === "ComputerViewerToolbar")[0];
+    const staleReconnect = tb.props.onReconnect;
+    const wakeProm = tb.props.onWake();
+
+    // Render-time confirmReset reset on identity switch before effects
+    tree = renderViewer("user_b", "ag_1", false);
+    assert.equal(findElements(tree, (n) => n.props?.className === "orren-computer-reset-banner").length, 0);
+    rt.runEffects();
+    await new Promise((r) => setTimeout(r, 5));
+    const userBSocket = sockets.at(-1);
+    const ticketsBeforeStale = ticketCalls.length;
+    await staleReconnect();
+    assert.equal(userBSocket.closed, 0, "Stale connectStream must not close new identity WebSocket");
+    assert.equal(ticketCalls.length, ticketsBeforeStale);
+    wakeDef.resolve();
+    await wakeProm;
+    assert.equal(ticketCalls.length, ticketsBeforeStale, "Stale handleWake must not reconnect under new identity");
+  } finally {
+    rt.unmount();
+    globalThis.WebSocket = origWs;
+    delete globalThis.__isoCvHooks;
+    delete globalThis.__isoCvCtx;
+  }
+});
+
+test("Popovers reset open and draft state immediately on authIdentityKey and session swaps", async () => {
+  const [fbRt, hdrRt, permRt, listRt] = [createHookRuntime(), createHookRuntime(), createHookRuntime(), createHookRuntime()];
+  Object.assign(globalThis, { __isoFbHooks: fbRt.hooks, __isoHdrHooks: hdrRt.hooks, __isoPermHooks: permRt.hooks, __isoListHooks: listRt.hooks });
+  let fbCtx = {}, hdrCtx = {}, permCtx = {}, listCtx = {};
+  Object.assign(globalThis, { __isoFbCtx: () => fbCtx, __isoHdrCtx: () => hdrCtx, __isoPermCtx: () => permCtx, __isoListCtx: () => listCtx });
+  const [origDoc, origWin] = [globalThis.document, globalThis.window];
+  globalThis.document = { addEventListener() {}, removeEventListener() {} };
+  globalThis.window = { addEventListener() {}, removeEventListener() {} };
+  const [{ OrrenSessionFeedbackPopover }, { OrrenSessionHeader }, { OrrenToolPermissionsPopover }, { OrrenPersistentAgentList }] = await Promise.all([
+    loadBundledTs(["ui-studio", "src", "components", "primitives", "orren-session-feedback-popover.tsx"], [makeStubPlugin("__isoFbHooks", { "orren-provider$": "export const useOrren = () => globalThis.__isoFbCtx();" })], { jsx: "automatic" }),
+    loadBundledTs(["ui-studio", "src", "components", "primitives", "orren-session-header.tsx"], [makeStubPlugin("__isoHdrHooks", {
+      "orren-provider$": "export const useOrren = () => globalThis.__isoHdrCtx();",
+      "orren-token-badge$": "export const OrrenTokenBadge = () => null;", "orren-session-files$": "export const OrrenSessionFiles = () => null;",
+      "orren-tool-permissions-popover$": "export const OrrenToolPermissionsPopover = () => null;", "orren-session-feedback-popover$": "export const OrrenSessionFeedbackPopover = () => null;",
+      "orren-memory-drawer$": "export const OrrenMemoryButton = () => null;",
+    })], { jsx: "automatic" }),
+    loadBundledTs(["ui-studio", "src", "components", "primitives", "orren-tool-permissions-popover.tsx"], [makeStubPlugin("__isoPermHooks", { "orren-provider$": "export const useOrren = () => globalThis.__isoPermCtx();" })], { jsx: "automatic" }),
+    loadBundledTs(["ui-studio", "src", "components", "primitives", "orren-persistent-agent-list.tsx"], [makeStubPlugin("__isoListHooks", {
+      "orren-provider$": "export const useOrren = () => globalThis.__isoListCtx();",
+      "orren-persistent-agent-list-parts$": "export const getComputerDisplayState = () => ({ label: 'Running', tone: 'ok' }); export const PersistentAgentPicker = (p) => ({ type: 'Picker', props: p }); export const PersistentAgentRail = () => null; export const PersistentAgentRow = () => null; export const PersistentComputerStatusBar = () => null;",
+    })], { jsx: "automatic" }),
+  ]);
+  try {
+    const submitDef = createDeferred();
+    const renderFb = (idKey, sessId) => {
+      fbCtx = { authIdentityKey: idKey, config: { behavior: { allowSessionFeedback: true } }, readOnly: false, activeSession: { _id: sessId }, sessionFeedback: null, submittingFeedbackKey: null, submitFeedback: () => submitDef.promise, deleteFeedback: async () => {} };
+      fbRt.resetCursors(); const t = OrrenSessionFeedbackPopover({}); fbRt.runEffects(); return t;
+    };
+    let fbTree = renderFb("user_a", "s1");
+    findElements(fbTree, (n) => n.type === "button")[0].props.onClick();
+    fbTree = renderFb("user_a", "s1");
+    const fbForm = findElements(fbTree, (n) => n.type?.name === "SessionFeedbackForm")[0];
+    fbForm.props.onSelectRating("positive"); fbForm.props.onChangeComment("User A note");
+    fbTree = renderFb("user_a", "s1");
+    const submitProm = findElements(fbTree, (n) => n.type?.name === "SessionFeedbackForm")[0].props.onSubmit({ preventDefault() {} });
+    fbTree = renderFb("user_b", "s1");
+    assert.equal(findElements(fbTree, (n) => n.props?.role === "dialog").length, 0);
+    findElements(fbTree, (n) => n.type === "button")[0].props.onClick();
+    fbTree = renderFb("user_b", "s1");
+    assert.equal(findElements(fbTree, (n) => n.type?.name === "SessionFeedbackForm")[0].props.comment, "");
+    submitDef.resolve(); await submitProm;
+    fbTree = renderFb("user_b", "s1");
+    assert.equal(findElements(fbTree, (n) => n.props?.role === "dialog").length, 1);
+
+    const renderHdr = (idKey) => {
+      hdrCtx = { authIdentityKey: idKey, config: { layout: { showHeader: true }, behavior: { allowFileUploads: true, allowArtifacts: false } }, readOnly: false, persistentMode: false, resolvedAgent: { name: "A" }, activeSession: { _id: "s1" }, sessionFiles: [{ _id: "f1" }], isRunning: false, pendingApprovals: [], pendingQuestions: [], archivingSessionId: null, isAnonymousUser: true, client: null, activeArtifactId: null, createNewSession: async () => {}, archiveSession: async () => {}, unarchiveSession: async () => {}, openArtifact: () => {}, closeArtifact: () => {} };
+      hdrRt.resetCursors();
+      const actionsNode = findElements(OrrenSessionHeader({}), (n) => n.type?.name === "SessionHeaderActions")[0];
+      return actionsNode.type(actionsNode.props);
+    };
+    let hdrTree = renderHdr("user_a");
+    findElements(hdrTree, (n) => n.props?.title === "View session files")[0].props.onClick();
+    assert.equal(findElements(renderHdr("user_a"), (n) => n.props?.className === "orren-files-popover").length, 1);
+    assert.equal(findElements(renderHdr("user_b"), (n) => n.props?.className === "orren-files-popover").length, 0);
+
+    const renderPerm = (idKey) => {
+      permCtx = { authIdentityKey: idKey, readOnly: false, isAnonymousUser: false, toolApprovalPreferences: [{ preferenceId: "p1", serverName: "srv", toolName: "t" }], toolApprovalPreferencesLoading: false, revokingPreferenceId: null, refreshToolApprovalPreferences: async () => {}, revokeToolApprovalPreference: async () => {} };
+      permRt.resetCursors(); return OrrenToolPermissionsPopover({});
+    };
+    findElements(renderPerm("user_a"), (n) => n.type === "button")[0].props.onClick();
+    assert.equal(findElements(renderPerm("user_a"), (n) => String(n.props?.className ?? "").includes("orren-perms-popover")).length, 1);
+    assert.equal(findElements(renderPerm("user_b"), (n) => String(n.props?.className ?? "").includes("orren-perms-popover")).length, 0);
+
+    const renderList = (idKey) => {
+      listCtx = { authIdentityKey: idKey, readOnly: false, persistentThreads: [], availablePersistentAgents: [{ agentId: "a1", name: "Alpha" }], persistentComputer: { sandboxStatus: "running" }, persistentLoading: false, openingPersistentAgentId: null, computerActionBusy: false, activePersistentThread: null, openPersistentAgent: async () => {}, hidePersistentAgent: async () => {}, wakeComputer: async () => {}, pauseComputer: async () => {} };
+      listRt.resetCursors(); return OrrenPersistentAgentList({});
+    };
+    findElements(renderList("user_a"), (n) => n.props?.["data-testid"] === "persistent-add-agent-btn")[0].props.onClick();
+    findElements(renderList("user_a"), (n) => n.type?.name === "PersistentAgentPicker")[0].props.onQueryChange("secret");
+    assert.equal(findElements(renderList("user_a"), (n) => n.type?.name === "PersistentAgentPicker")[0].props.pickerQuery, "secret");
+    assert.equal(findElements(renderList("user_b"), (n) => n.type?.name === "PersistentAgentPicker").length, 0);
+  } finally {
+    fbRt.unmount(); hdrRt.unmount(); permRt.unmount(); listRt.unmount();
+    globalThis.document = origDoc; globalThis.window = origWin;
+    for (const k of ["__isoFbHooks", "__isoHdrHooks", "__isoPermHooks", "__isoListHooks", "__isoFbCtx", "__isoHdrCtx", "__isoPermCtx", "__isoListCtx"]) delete globalThis[k];
+  }
+});
+
+test("OrrenDatabasePanel preserves tables on initialTableId switch and gates grid/panel state by authIdentityKey at render time", async () => {
+  const [panelRt, gridRt] = [createHookRuntime(), createHookRuntime()];
+  Object.assign(globalThis, { __isoDbScopePanelHooks: panelRt.hooks, __isoDbScopeGridHooks: gridRt.hooks });
+  const providerStub = "export const useOptionalOrren = () => ({ authIdentityKey: 'user_a' });";
+  const [{ OrrenDatabasePanel }, { OrrenDatabaseTableGrid }] = await Promise.all([
+    loadBundledTs(["ui-studio", "src", "components", "primitives", "orren-databases.tsx"], [makeStubPlugin("__isoDbScopePanelHooks", { "orren-provider$": providerStub })], { jsx: "automatic" }),
+    loadBundledTs(["ui-studio", "src", "components", "primitives", "orren-databases.tsx"], [makeStubPlugin("__isoDbScopeGridHooks", { "orren-provider$": providerStub })], { jsx: "automatic" }),
+  ]);
+  try {
+    let getDbCalls = 0;
+    const makeTable = (id) => ({ _id: id, name: id, columns: [{ columnId: "c1", name: "title", displayName: "Title", type: "text" }], permissions: { insert: true, delete: true } });
+    const client = {
+      getDatabase: async (dbId) => { getDbCalls += 1; return { database: { _id: dbId, name: "CRM" }, tables: [makeTable("t1"), makeTable("t2")] }; },
+      subscribeDatabaseStream: async () => {},
+      queryDatabaseTable: async () => ({ rows: [{ _id: "r1", title: "Secret A" }], rowsReturned: 1, totalCount: 1, hasMore: false }),
+    };
+    const renderPanel = (idKey, initialTableId, runEff = true) => {
+      panelRt.resetCursors(); const t = OrrenDatabasePanel({ client, databaseId: "db_1", initialTableId, authIdentityKey: idKey }); if (runEff) panelRt.runEffects(); return t;
+    };
+    renderPanel("user_a", "t1");
+    await new Promise((r) => setTimeout(r, 5));
+    let pTree = renderPanel("user_a", "t1");
+    assert.equal(findElements(pTree, (n) => n.type?.name === "OrrenDatabaseTableGrid")[0].key, "user_a:db_1:t1");
+    const callsAfterMount = getDbCalls;
+    pTree = renderPanel("user_a", "t2");
+    pTree = renderPanel("user_a", "t2");
+    assert.equal(getDbCalls, callsAfterMount, "Changing initialTableId must not wipe and refetch database");
+    assert.equal(findElements(pTree, (n) => n.type?.name === "OrrenDatabaseTableGrid")[0].key, "user_a:db_1:t2");
+    assert.equal(findElements(renderPanel("user_b", "t2", false), (n) => n.type?.name === "OrrenDatabaseTableGrid").length, 0);
+
+    const renderGrid = (idKey, runEff = true) => {
+      gridRt.resetCursors(); const t = OrrenDatabaseTableGrid({ client, databaseId: "db_1", table: makeTable("t1"), authIdentityKey: idKey }); if (runEff) gridRt.runEffects(); return t;
+    };
+    renderGrid("user_a");
+    await new Promise((r) => setTimeout(r, 5));
+    assert.equal(findElements(renderGrid("user_a"), (n) => n.type?.name === "DatabaseGridTable")[0].props.rows.length, 1);
+    assert.equal(findElements(renderGrid("user_b", false), (n) => n.type?.name === "DatabaseGridTable")[0].props.rows.length, 0);
+  } finally {
+    panelRt.unmount(); gridRt.unmount();
+    delete globalThis.__isoDbScopePanelHooks; delete globalThis.__isoDbScopeGridHooks;
+  }
+});
+
+test("RN OrrenProvider and useNativeSessions scope selectedAgentId to authIdentityKey on first render", async () => {
+  const [provRt, sessRt] = [createHookRuntime(), createHookRuntime()];
+  const listSessionCalls = [];
+  Object.assign(globalThis, { __isoRnProvAgentHooks: provRt.hooks, __isoRnSessAgentHooks: sessRt.hooks, __isoRnProvListCalls: listSessionCalls });
+  const [{ OrrenProvider }, { useNativeSessions }] = await Promise.all([
+    loadBundledTs(["ui-studio-react-native", "src", "context", "orren-provider.tsx"], [makeStubPlugin("__isoRnProvAgentHooks", {
+      "^react-native$": "export const Linking = { openURL: async () => {} }; export const useColorScheme = () => 'light'; export const View = (p) => p; export const Text = (p) => p; export const Pressable = (p) => p;",
+      "orren-limit-banner$": "export const OrrenLimitBanner = () => null;",
+      "use-native-config-and-limits$": "const client = { isAuthInvalidated: () => false, getApiBaseUrl: () => 'https://gw.example', listAgents: async () => [], listSessions: async (args) => { globalThis.__isoRnProvListCalls.push(args); return []; } }; export const useNativeConfigAndLimits = () => ({ client, config: { layout: {}, identity: {}, behavior: {}, theme: {}, limitUi: {} }, theme: {}, adapters: {}, trustedOAuthOrigins: [], isLoadingConfig: false, endUserStatus: null, limitError: null, hardLockoutInfo: null, refreshEndUserStatus: async () => null, reportError: () => {} });",
+      "use-native-stream$": "export const useNativeStream = () => ({ sendMessage: async () => {}, attachToRunStream: async () => {}, streamResumedTurn: async () => {}, resolveClientContext: async () => ({}) });",
+      "use-native-queue$": "export const useNativeQueue = () => ({});", "use-native-interactions$": "export const useNativeInteractions = () => ({});",
+    })], { jsx: "automatic" }),
+    loadBundledTs(["ui-studio-react-native", "src", "context", "hooks", "use-native-sessions.ts"], [makeStubPlugin("__isoRnSessAgentHooks")]),
+  ]);
+  try {
+    const renderProv = (authToken, agentId) => {
+      provRt.resetCursors(); const el = OrrenProvider({ gatewayUrl: "https://gw.example", authToken, agentId, children: null }); provRt.runEffects(); return el.props.value;
+    };
+    let val = renderProv("tok_a", undefined);
+    await val.selectAgent("agent_a");
+    assert.equal(renderProv("tok_a", undefined).selectedAgentId, "agent_a");
+    listSessionCalls.length = 0;
+    val = renderProv("tok_b", "agent_default");
+    assert.equal(val.selectedAgentId, "agent_default");
+    assert.ok(listSessionCalls.length >= 1);
+    for (const call of listSessionCalls) assert.equal(call.agentId, "agent_default");
+
+    const directCalls = [];
+    const directClient = { isAuthInvalidated: () => false, getApiBaseUrl: () => "https://gw.example", listAgents: async () => [], listSessions: async (args) => { directCalls.push(args); return []; } };
+    const renderDirect = (idKey, selectedAgentId, defaultAgentId) => {
+      sessRt.resetCursors();
+      const api = useNativeSessions({ client: directClient, authIdentityKey: idKey, defaultAgentId, config: { layout: {} }, designPreview: false, isStreaming: false, selectedAgentId, activeSessionId: null, streamAbortRef: { current: null }, sessionEpochRef: { current: 1 }, setAgents: () => {}, setSelectedAgentId: () => {}, setActiveSessionId: () => {}, setSteps: () => {}, setIsStreaming: () => {}, setError: () => {}, setPendingApprovals: () => {}, setPendingQuestions: () => {}, setQueue: () => {}, setEditingQueuedItem: () => {}, reportError: () => {} });
+      sessRt.runEffects(); return api;
+    };
+    renderDirect("rn_a", "agent_a", undefined);
+    directCalls.length = 0;
+    renderDirect("rn_b", "agent_a", undefined);
+    assert.ok(directCalls.length >= 1);
+    assert.equal(directCalls[0].agentId, undefined);
+  } finally {
+    provRt.unmount(); sessRt.unmount();
+    delete globalThis.__isoRnProvAgentHooks; delete globalThis.__isoRnSessAgentHooks; delete globalThis.__isoRnProvListCalls;
   }
 });
