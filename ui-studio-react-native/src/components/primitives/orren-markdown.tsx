@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   Linking,
   Pressable,
@@ -19,7 +19,37 @@ import {
 async function defaultOpenUrl(url: string): Promise<void> {
   const trimmed = url.trim();
   if (!isSafeExternalUrl(trimmed)) return;
-  await Linking.openURL(trimmed);
+  try {
+    await Linking.openURL(trimmed);
+  } catch {
+    // Prevent unhandled promise rejection if the OS cannot open the URL
+  }
+}
+
+async function safeOpenUrl(
+  openUrl: ((url: string) => Promise<void> | void) | undefined,
+  url: string
+): Promise<void> {
+  if (!openUrl) return;
+  try {
+    await openUrl(url);
+  } catch {
+    // Prevent unhandled promise rejection when a URL handler rejects
+  }
+}
+
+async function safeCopyToClipboard(
+  copyToClipboard: ((text: string) => Promise<void> | void) | undefined,
+  text: string
+): Promise<boolean> {
+  if (!copyToClipboard) return false;
+  try {
+    await copyToClipboard(text);
+    return true;
+  } catch {
+    // Prevent unhandled promise rejection when clipboard access fails
+    return false;
+  }
 }
 
 interface OrrenMarkdownProps {
@@ -186,7 +216,7 @@ function renderInlineTokens(
           key={key}
           style={{ color: theme.colors.primary, textDecorationLine: "underline" }}
           onPress={() => {
-            void openUrl?.(href);
+            void safeOpenUrl(openUrl, href);
           }}
         >
           {label}
@@ -413,9 +443,22 @@ export function OrrenMarkdown({ content, textColor, style }: OrrenMarkdownProps)
   const adapters = orrenCtx?.adapters;
   const openUrl = adapters?.openUrl ?? defaultOpenUrl;
   const [copiedIndex, setCopiedIndex] = useState<number | null>(null);
+  const isMountedRef = useRef(true);
+  const copyResetTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const blocks = useMemo(() => parseBlocks(content || ""), [content]);
   const color = textColor || theme.colors.text;
   const canCopy = Boolean(adapters?.copyToClipboard);
+
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+      if (copyResetTimerRef.current) {
+        clearTimeout(copyResetTimerRef.current);
+        copyResetTimerRef.current = null;
+      }
+    };
+  }, []);
 
   return (
     <View style={{ gap: 8 }}>
@@ -430,9 +473,18 @@ export function OrrenMarkdown({ content, textColor, style }: OrrenMarkdownProps)
           canCopy={canCopy}
           copied={copiedIndex === idx}
           onCopyCode={() => {
-            void adapters?.copyToClipboard?.(block.text);
-            setCopiedIndex(idx);
-            setTimeout(() => setCopiedIndex(null), 1500);
+            void safeCopyToClipboard(adapters?.copyToClipboard, block.text).then(
+              (copied) => {
+                if (!copied || !isMountedRef.current) return;
+                setCopiedIndex(idx);
+                if (copyResetTimerRef.current) {
+                  clearTimeout(copyResetTimerRef.current);
+                }
+                copyResetTimerRef.current = setTimeout(() => {
+                  if (isMountedRef.current) setCopiedIndex(null);
+                }, 1500);
+              }
+            );
           }}
           openUrl={openUrl}
         />

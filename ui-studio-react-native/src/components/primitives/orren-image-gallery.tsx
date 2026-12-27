@@ -17,6 +17,15 @@ function isImageAttachment(att: OrrenFileAttachment): boolean {
   return /\.(png|jpe?g|webp|gif|heic|heif)$/i.test(att.filename);
 }
 
+function isClientAuthInvalidated(client: {
+  isAuthInvalidated?: () => boolean;
+}): boolean {
+  return (
+    typeof client.isAuthInvalidated === "function" &&
+    client.isAuthInvalidated()
+  );
+}
+
 function AuthenticatedImage({
   sessionId,
   fileId,
@@ -30,13 +39,15 @@ function AuthenticatedImage({
   style: Record<string, unknown>;
   resizeMode?: "cover" | "contain";
 }) {
-  const { client, theme, authIdentityKey } = useOrren();
+  const { client, theme, authIdentityKey, designPreview } = useOrren();
   const [source, setSource] = useState<{
     uri: string;
     headers?: Record<string, string>;
   } | null>(localUri ? { uri: localUri } : null);
   const retriedRef = useRef(false);
   const reqSeqRef = useRef(0);
+  const designPreviewRef = useRef(designPreview);
+  designPreviewRef.current = designPreview;
 
   useEffect(() => {
     const seq = ++reqSeqRef.current;
@@ -50,19 +61,21 @@ function AuthenticatedImage({
       };
     }
     setSource(null);
-    if (!sessionId || client.isAuthInvalidated()) {
+    if (designPreview || !sessionId || isClientAuthInvalidated(client)) {
       return () => {
         cancelled = true;
         reqSeqRef.current += 1;
       };
     }
-    client
+    const capturedClient = client;
+    capturedClient
       .getAuthenticatedImageSource(sessionId, fileId)
       .then((src) => {
         if (
           !cancelled &&
           reqSeqRef.current === seq &&
-          !client.isAuthInvalidated()
+          !designPreviewRef.current &&
+          !isClientAuthInvalidated(capturedClient)
         ) {
           setSource(src);
         }
@@ -74,23 +87,29 @@ function AuthenticatedImage({
       cancelled = true;
       reqSeqRef.current += 1;
     };
-  }, [authIdentityKey, client, fileId, localUri, sessionId]);
+  }, [authIdentityKey, client, designPreview, fileId, localUri, sessionId]);
 
   const handleImageError = () => {
     if (
       retriedRef.current ||
       localUri ||
+      designPreview ||
       !sessionId ||
-      client.isAuthInvalidated()
+      isClientAuthInvalidated(client)
     ) {
       return;
     }
     retriedRef.current = true;
     const seq = ++reqSeqRef.current;
-    client
+    const capturedClient = client;
+    capturedClient
       .getAuthenticatedImageSource(sessionId, fileId)
       .then((freshSrc) => {
-        if (reqSeqRef.current === seq && !client.isAuthInvalidated()) {
+        if (
+          reqSeqRef.current === seq &&
+          !designPreviewRef.current &&
+          !isClientAuthInvalidated(capturedClient)
+        ) {
           setSource(freshSrc);
         }
       })
@@ -237,8 +256,30 @@ export function OrrenMessageAttachments({
 }
 
 export function OrrenImageGallery() {
-  const { gallery, closeGallery, client, adapters, theme } = useOrren();
+  const {
+    gallery,
+    closeGallery,
+    client,
+    adapters,
+    theme,
+    designPreview,
+    authIdentityKey,
+  } = useOrren();
   const [index, setIndex] = useState(0);
+  const authIdentityKeyRef = useRef(authIdentityKey);
+  authIdentityKeyRef.current = authIdentityKey;
+  const designPreviewRef = useRef(designPreview);
+  designPreviewRef.current = designPreview;
+  const clientRef = useRef(client);
+  clientRef.current = client;
+  const isMountedRef = useRef(true);
+
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+    };
+  }, []);
 
   useEffect(() => {
     if (gallery) setIndex(gallery.initialIndex);
@@ -248,20 +289,40 @@ export function OrrenImageGallery() {
   const current = gallery.images[index] ?? gallery.images[0];
 
   const handleDownload = async () => {
-    if (!current.sessionId || !adapters.onDownloadFile) return;
+    const onDownloadFile = adapters.onDownloadFile;
+    if (
+      designPreviewRef.current ||
+      !current.sessionId ||
+      !onDownloadFile ||
+      isClientAuthInvalidated(client)
+    ) {
+      return;
+    }
+    const capturedClient = client;
+    const capturedIdentity = authIdentityKeyRef.current;
+    const capturedSessionId = current.sessionId;
+    const capturedFileId = current.fileId;
+    const capturedFilename = current.filename;
+    const isStale = () =>
+      !isMountedRef.current ||
+      designPreviewRef.current ||
+      clientRef.current !== capturedClient ||
+      authIdentityKeyRef.current !== capturedIdentity ||
+      isClientAuthInvalidated(capturedClient);
     try {
-      const src = await client.getAuthenticatedImageSource(
-        current.sessionId,
-        current.fileId
+      const src = await capturedClient.getAuthenticatedImageSource(
+        capturedSessionId,
+        capturedFileId
       );
-      await adapters.onDownloadFile({
-        fileId: current.fileId,
-        filename: current.filename,
+      if (isStale()) return;
+      await onDownloadFile({
+        fileId: capturedFileId,
+        filename: capturedFilename,
         url: src.uri,
         headers: src.headers,
       });
     } catch {
-      // Prevent unhandled promise rejection on failed download/PoP signing
+      // Prevent unhandled promise rejection on failed, aborted, or stale downloads
     }
   };
 

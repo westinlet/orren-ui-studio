@@ -1,4 +1,4 @@
-import React, { useEffect } from "react";
+import React, { useEffect, useRef } from "react";
 import {
   FlatList,
   Modal,
@@ -15,6 +15,15 @@ function formatBytes(bytes: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
+function isClientAuthInvalidated(client: {
+  isAuthInvalidated?: () => boolean;
+}): boolean {
+  return (
+    typeof client.isAuthInvalidated === "function" &&
+    client.isAuthInvalidated()
+  );
+}
+
 export function OrrenSessionFiles() {
   const {
     filesModalOpen,
@@ -23,17 +32,78 @@ export function OrrenSessionFiles() {
     refreshSessionFiles,
     deleteSessionFile,
     activeSessionId,
+    authIdentityKey,
+    designPreview,
     client,
     adapters,
     readOnly,
     theme,
   } = useOrren();
 
+  const authIdentityKeyRef = useRef(authIdentityKey);
+  authIdentityKeyRef.current = authIdentityKey;
+  const activeSessionIdRef = useRef(activeSessionId);
+  activeSessionIdRef.current = activeSessionId;
+  const designPreviewRef = useRef(designPreview);
+  designPreviewRef.current = designPreview;
+  const clientRef = useRef(client);
+  clientRef.current = client;
+  const isMountedRef = useRef(true);
+
   useEffect(() => {
-    if (filesModalOpen && activeSessionId) {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (
+      filesModalOpen &&
+      activeSessionId &&
+      !designPreview &&
+      !isClientAuthInvalidated(client)
+    ) {
       void refreshSessionFiles();
     }
-  }, [activeSessionId, filesModalOpen, refreshSessionFiles]);
+  }, [activeSessionId, client, designPreview, filesModalOpen, refreshSessionFiles]);
+
+  const handleOpenFile = async (fileId: string, filename: string) => {
+    const capturedSessionId = activeSessionIdRef.current;
+    const capturedClient = clientRef.current;
+    const onDownloadFile = adapters.onDownloadFile;
+    if (
+      designPreviewRef.current ||
+      !capturedSessionId ||
+      !onDownloadFile ||
+      isClientAuthInvalidated(capturedClient)
+    ) {
+      return;
+    }
+    const capturedIdentity = authIdentityKeyRef.current;
+    const isStale = () =>
+      !isMountedRef.current ||
+      designPreviewRef.current ||
+      clientRef.current !== capturedClient ||
+      authIdentityKeyRef.current !== capturedIdentity ||
+      activeSessionIdRef.current !== capturedSessionId ||
+      isClientAuthInvalidated(capturedClient);
+    try {
+      const src = await capturedClient.getAuthenticatedImageSource(
+        capturedSessionId,
+        fileId
+      );
+      if (isStale()) return;
+      await onDownloadFile({
+        fileId,
+        filename,
+        url: src.uri,
+        headers: src.headers,
+      });
+    } catch {
+      // Prevent unhandled promise rejection on failed, aborted, or stale downloads
+    }
+  };
 
   return (
     <Modal
@@ -102,22 +172,7 @@ export function OrrenSessionFiles() {
                 {adapters.onDownloadFile && activeSessionId && (
                   <Pressable
                     onPress={() => {
-                      void (async () => {
-                        try {
-                          const src = await client.getAuthenticatedImageSource(
-                            activeSessionId,
-                            item._id
-                          );
-                          await adapters.onDownloadFile?.({
-                            fileId: item._id,
-                            filename: item.filename,
-                            url: src.uri,
-                            headers: src.headers,
-                          });
-                        } catch {
-                          // Prevent unhandled promise rejection on failed download
-                        }
-                      })();
+                      void handleOpenFile(item._id, item.filename);
                     }}
                   >
                     <Text style={{ fontSize: 12.5, fontWeight: "600", color: theme.colors.primary }}>

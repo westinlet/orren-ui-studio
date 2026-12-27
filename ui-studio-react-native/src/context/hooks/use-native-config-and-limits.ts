@@ -347,7 +347,11 @@ export function useNativeConfigAndLimits({
       openUrl: async (url: string) => {
         const trimmed = url.trim();
         if (!isSafeExternalUrl(trimmed)) return;
-        await Linking.openURL(trimmed);
+        try {
+          await Linking.openURL(trimmed);
+        } catch {
+          // Prevent unhandled promise rejection if the OS cannot open the URL
+        }
       },
       ...customAdapters,
     }),

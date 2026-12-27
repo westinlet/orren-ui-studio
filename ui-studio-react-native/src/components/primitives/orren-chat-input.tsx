@@ -548,6 +548,32 @@ function ComposerBox({
   );
 }
 
+async function safePickFiles(
+  pickFiles: (() => Promise<OrrenPickedFile[]>) | undefined
+): Promise<OrrenPickedFile[]> {
+  if (!pickFiles) return [];
+  try {
+    const picked = await pickFiles();
+    return Array.isArray(picked) ? picked : [];
+  } catch {
+    // Prevent unhandled promise rejection on canceled or failed file picks
+    return [];
+  }
+}
+
+function shouldShowAgentPicker(
+  behavior: { allowAgentSelection?: boolean; agentSelectionMode?: string },
+  agentCount: number
+): boolean {
+  return (
+    Boolean(behavior.allowAgentSelection) &&
+    agentCount > 1 &&
+    (behavior.agentSelectionMode === "input" ||
+      behavior.agentSelectionMode === "both" ||
+      !behavior.agentSelectionMode)
+  );
+}
+
 export function OrrenChatInput({ style }: OrrenChatInputProps) {
   const {
     authIdentityKey,
@@ -586,6 +612,14 @@ export function OrrenChatInput({ style }: OrrenChatInputProps) {
   const authIdentityKeyRef = useRef(authIdentityKey);
   authIdentityKeyRef.current = authIdentityKey;
   const prevAuthIdentityKeyRef = useRef(authIdentityKey);
+  const isMountedRef = useRef(true);
+
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+    };
+  }, []);
 
   useEffect(() => {
     if (prevAuthIdentityKeyRef.current === authIdentityKey) return;
@@ -601,19 +635,13 @@ export function OrrenChatInput({ style }: OrrenChatInputProps) {
   }, [editingQueuedItem]);
 
   const isArchived = Boolean(activeSession?.archivedAt);
-  const showAgentPicker =
-    Boolean(config.behavior.allowAgentSelection) &&
-    agents.length > 1 &&
-    (config.behavior.agentSelectionMode === "input" ||
-      config.behavior.agentSelectionMode === "both" ||
-      !config.behavior.agentSelectionMode);
+  const showAgentPicker = shouldShowAgentPicker(config.behavior, agents.length);
   const selectedAgent = agents.find((a) => a._id === selectedAgentId);
 
   const handlePickFiles = async () => {
-    if (!adapters.pickFiles) return;
     const expectedIdentity = authIdentityKeyRef.current;
-    const picked = await adapters.pickFiles();
-    if (authIdentityKeyRef.current !== expectedIdentity) return;
+    const picked = await safePickFiles(adapters.pickFiles);
+    if (!isMountedRef.current || authIdentityKeyRef.current !== expectedIdentity) return;
     if (picked.length > 0) setPendingFiles((prev) => [...prev, ...picked]);
   };
 
