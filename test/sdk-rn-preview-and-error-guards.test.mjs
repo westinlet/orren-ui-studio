@@ -878,3 +878,363 @@ test("OrrenMarkdown and useNativeConfigAndLimits catch Linking.openURL and clipb
     delete globalThis.__rnGuardLinkingOpenUrl;
   }
 });
+
+test("OrrenLimitBanner and OrrenMcpConnectCard catch rejecting and synchronously throwing adapters.openUrl without unhandled rejections", async () => {
+  const bannerRt = createReconcilingRuntime();
+  globalThis.__rnBannerHooks = bannerRt.hooks;
+  let bannerCtx = null;
+  globalThis.__rnBannerCtx = () => bannerCtx;
+
+  const mcpRt = createReconcilingRuntime();
+  globalThis.__rnMcpHooks = mcpRt.hooks;
+  let mcpCtx = null;
+  globalThis.__rnMcpCtx = () => mcpCtx;
+
+  const [{ OrrenLimitBanner }, { OrrenMcpConnectCard }] = await Promise.all([
+    loadBundledTs(
+      ["ui-studio-react-native", "src", "components", "primitives", "orren-limit-banner.tsx"],
+      [
+        makeRnStubPlugin("__rnBannerHooks", {
+          "context/orren-context$": `export const useOrren = () => globalThis.__rnBannerCtx();`,
+        }),
+      ],
+      { jsx: "automatic" }
+    ),
+    loadBundledTs(
+      ["ui-studio-react-native", "src", "components", "primitives", "orren-mcp-connect-card.tsx"],
+      [
+        makeRnStubPlugin("__rnMcpHooks", {
+          "context/orren-provider$": `export const useOrren = () => globalThis.__rnMcpCtx();`,
+        }),
+      ],
+      { jsx: "automatic" }
+    ),
+  ]);
+
+  try {
+    await assertNoUnhandledRejections(async () => {
+      const bannerCalls = [];
+      const ctaEvents = [];
+      let bannerOpenImpl = async (url) => {
+        bannerCalls.push(url);
+        throw new Error("Async openUrl failure");
+      };
+      const renderBanner = (ctaUrl = "https://billing.example/upgrade") => {
+        bannerCtx = {
+          theme: TEST_THEME,
+          adapters: { openUrl: (url) => bannerOpenImpl(url) },
+        };
+        return bannerRt.render(
+          bannerRt.hooks.jsx(OrrenLimitBanner, {
+            status: {
+              code: "end_user_quota_exceeded",
+              status: "quota_exceeded",
+              message: "Quota reached",
+            },
+            limitUi: {
+              quotaExceededCtaLabel: "Upgrade",
+              quotaExceededCtaUrl: ctaUrl,
+            },
+            onCtaClick: (info) => ctaEvents.push(info.code),
+          })
+        );
+      };
+
+      let bRoot = renderBanner();
+      const getBannerBtn = (root) =>
+        collectFibers(root, (f) => f.type === "Pressable" && collectText(f).includes("Upgrade"))[0];
+      getBannerBtn(bRoot).lastElement.props.onPress();
+      await flushAsync();
+
+      bannerOpenImpl = (url) => {
+        bannerCalls.push(url);
+        throw new Error("Sync openUrl failure");
+      };
+      bRoot = renderBanner();
+      getBannerBtn(bRoot).lastElement.props.onPress();
+      await flushAsync();
+
+      bRoot = renderBanner("javascript:alert(1)");
+      getBannerBtn(bRoot).lastElement.props.onPress();
+      await flushAsync();
+
+      assert.deepEqual(bannerCalls, [
+        "https://billing.example/upgrade",
+        "https://billing.example/upgrade",
+      ]);
+      assert.equal(ctaEvents.length, 3);
+
+      const mcpCalls = [];
+      let mcpOpenImpl = async (url) => {
+        mcpCalls.push(url);
+        throw new Error("Async MCP openUrl failure");
+      };
+      const renderMcp = (connectUrl = "https://oauth.example/api/mcp-oauth/start") => {
+        mcpCtx = {
+          theme: TEST_THEME,
+          trustedOAuthOrigins: ["https://oauth.example"],
+          client: { getTrustedOrigins: () => ["https://oauth.example"] },
+          adapters: { openUrl: (url) => mcpOpenImpl(url) },
+        };
+        return mcpRt.render(
+          mcpRt.hooks.jsx(OrrenMcpConnectCard, {
+            payload: {
+              serverName: "Drive",
+              connectUrl,
+              reason: "Read documents",
+            },
+          })
+        );
+      };
+
+      let mRoot = renderMcp();
+      const getMcpBtn = (root) =>
+        collectFibers(
+          root,
+          (f) => f.type === "Pressable" && f.lastElement?.props?.accessibilityLabel === "Connect Drive"
+        )[0];
+      getMcpBtn(mRoot).lastElement.props.onPress();
+      await flushAsync();
+
+      mcpOpenImpl = (url) => {
+        mcpCalls.push(url);
+        throw new Error("Sync MCP openUrl failure");
+      };
+      mRoot = renderMcp();
+      getMcpBtn(mRoot).lastElement.props.onPress();
+      await flushAsync();
+
+      mRoot = renderMcp("https://untrusted.example/api/mcp-oauth/start");
+      getMcpBtn(mRoot).lastElement.props.onPress();
+      await flushAsync();
+
+      assert.deepEqual(mcpCalls, [
+        "https://oauth.example/api/mcp-oauth/start",
+        "https://oauth.example/api/mcp-oauth/start",
+      ]);
+    });
+  } finally {
+    bannerRt.unmount();
+    mcpRt.unmount();
+    delete globalThis.__rnBannerHooks;
+    delete globalThis.__rnBannerCtx;
+    delete globalThis.__rnMcpHooks;
+    delete globalThis.__rnMcpCtx;
+  }
+});
+
+async function loadWebDatabasePrimitives(hooksGlobalName, ctxGetterName) {
+  return loadBundledTs(
+    ["ui-studio", "src", "components", "primitives", "orren-databases.tsx"],
+    [
+      makeRnStubPlugin(hooksGlobalName, {
+        "^lucide-react$": `
+          const h = globalThis.${hooksGlobalName};
+          const icon = (name) => (props) => h.jsx(name, props);
+          export const Database = icon("Database");
+          export const Plus = icon("Plus");
+          export const RefreshCw = icon("RefreshCw");
+          export const RotateCcw = icon("RotateCcw");
+          export const Table2 = icon("Table2");
+          export const Trash2 = icon("Trash2");
+          export const X = icon("X");
+        `,
+        "context/orren-provider$": `export const useOptionalOrren = () => globalThis.${ctxGetterName}();`,
+      }),
+    ],
+    { jsx: "automatic" }
+  );
+}
+
+const SAMPLE_DB_TABLE = {
+  _id: "tbl_1",
+  name: "items",
+  columns: [{ columnId: "c1", name: "title", displayName: "Title", type: "string" }],
+  permissions: { insert: true, delete: true },
+};
+
+test("Web OrrenDatabaseCollection, OrrenDatabasePanel, and OrrenDatabaseTableGrid issue zero live calls in preview mode or when auth is invalidated", async () => {
+  const rt = createReconcilingRuntime();
+  globalThis.__webDbGuardHooks = rt.hooks;
+  let currentCtx = null;
+  globalThis.__webDbGuardCtx = () => currentCtx;
+
+  const {
+    OrrenDatabaseCollection,
+    OrrenDatabasePanel,
+    OrrenDatabaseTableGrid,
+  } = await loadWebDatabasePrimitives("__webDbGuardHooks", "__webDbGuardCtx");
+
+  try {
+    await assertNoUnhandledRejections(async () => {
+      const calls = [];
+      let invalidated = false;
+      const client = {
+        isAuthInvalidated: () => invalidated,
+        listDatabases: async () => { calls.push("listDatabases"); return { databases: [] }; },
+        getDatabase: async () => { calls.push("getDatabase"); return { database: { _id: "db_1", name: "App" }, tables: [SAMPLE_DB_TABLE] }; },
+        subscribeDatabaseStream: async () => { calls.push("subscribeDatabaseStream"); },
+        listDatabaseSnapshots: async () => { calls.push("listDatabaseSnapshots"); return { snapshots: [] }; },
+        restoreDatabaseSnapshot: async () => { calls.push("restoreDatabaseSnapshot"); },
+        queryDatabaseTable: async () => { calls.push("queryDatabaseTable"); return { rows: [], rowsReturned: 0, hasMore: false }; },
+        insertDatabaseRow: async () => { calls.push("insertDatabaseRow"); },
+        deleteDatabaseRow: async () => { calls.push("deleteDatabaseRow"); },
+      };
+
+      const exerciseAll = async (ctxOverride, isInvalidated) => {
+        invalidated = isInvalidated;
+        currentCtx = { authIdentityKey: "user_1", mode: "live", ...ctxOverride };
+
+        rt.render(rt.hooks.jsx(OrrenDatabaseCollection, { client }));
+        await flushAsync();
+
+        let pRoot = rt.render(rt.hooks.jsx(OrrenDatabasePanel, { client, databaseId: "db_1" }));
+        const snapTab = collectFibers(pRoot, (f) => f.type === "button" && collectText(f) === "snapshots")[0];
+        snapTab.lastElement.props.onClick();
+        rt.render(rt.hooks.jsx(OrrenDatabasePanel, { client, databaseId: "db_1" }));
+        await flushAsync();
+
+        let gRoot = rt.render(
+          rt.hooks.jsx(OrrenDatabaseTableGrid, { client, databaseId: "db_1", table: SAMPLE_DB_TABLE })
+        );
+        const addBtn = collectFibers(gRoot, (f) => f.type === "button" && collectText(f).includes("Row"))[0];
+        addBtn.lastElement.props.onClick();
+        gRoot = rt.render(
+          rt.hooks.jsx(OrrenDatabaseTableGrid, { client, databaseId: "db_1", table: SAMPLE_DB_TABLE })
+        );
+        const form = collectFibers(gRoot, (f) => f.type === "form")[0];
+        form.lastElement.props.onSubmit({ preventDefault: () => {} });
+        await flushAsync();
+      };
+
+      await exerciseAll({ mode: "preview" }, false);
+      await exerciseAll({ designPreview: true }, false);
+      await exerciseAll({ mode: "live", designPreview: false }, true);
+
+      assert.deepEqual(
+        calls,
+        [],
+        "preview mode and invalidated auth must issue zero database queries, streams, or mutations"
+      );
+    });
+  } finally {
+    rt.unmount();
+    delete globalThis.__webDbGuardHooks;
+    delete globalThis.__webDbGuardCtx;
+  }
+});
+
+test("Web database primitives suppress AbortError and mid-flight auth invalidation without flashing error banners", async () => {
+  const rt = createReconcilingRuntime();
+  globalThis.__webDbAbortHooks = rt.hooks;
+  let currentCtx = { authIdentityKey: "user_live", mode: "live", designPreview: false };
+  globalThis.__webDbAbortCtx = () => currentCtx;
+
+  const {
+    OrrenDatabaseCollection,
+    OrrenDatabasePanel,
+    OrrenDatabaseTableGrid,
+  } = await loadWebDatabasePrimitives("__webDbAbortHooks", "__webDbAbortCtx");
+
+  const makeAbortError = () => {
+    const err = new Error("Request aborted during auth teardown");
+    err.name = "AbortError";
+    return err;
+  };
+
+  try {
+    await assertNoUnhandledRejections(async () => {
+      // 1. AbortError rejections across collection, panel, and table grid never flash error banners
+      const abortClient = {
+        isAuthInvalidated: () => false,
+        listDatabases: () => Promise.reject(makeAbortError()),
+        getDatabase: () => Promise.reject(makeAbortError()),
+        subscribeDatabaseStream: () => Promise.reject(makeAbortError()),
+        listDatabaseSnapshots: () => Promise.reject(makeAbortError()),
+        restoreDatabaseSnapshot: () => Promise.reject(makeAbortError()),
+        queryDatabaseTable: () => Promise.reject(makeAbortError()),
+        insertDatabaseRow: () => Promise.reject(makeAbortError()),
+        deleteDatabaseRow: () => Promise.reject(makeAbortError()),
+      };
+
+      rt.render(rt.hooks.jsx(OrrenDatabaseCollection, { client: abortClient }));
+      await flushAsync();
+      let cRoot = rt.render(rt.hooks.jsx(OrrenDatabaseCollection, { client: abortClient }));
+      assert.ok(!collectText(cRoot).includes("Request aborted"), "Collection must suppress AbortError");
+
+      rt.render(rt.hooks.jsx(OrrenDatabasePanel, { client: abortClient, databaseId: "db_1" }));
+      await flushAsync();
+      let pRoot = rt.render(rt.hooks.jsx(OrrenDatabasePanel, { client: abortClient, databaseId: "db_1" }));
+      assert.ok(!collectText(pRoot).includes("Request aborted"), "Panel getDatabase must suppress AbortError");
+      const snapBtn = collectFibers(pRoot, (f) => f.type === "button" && collectText(f) === "snapshots")[0];
+      snapBtn.lastElement.props.onClick();
+      rt.render(rt.hooks.jsx(OrrenDatabasePanel, { client: abortClient, databaseId: "db_1" }));
+      await flushAsync();
+      pRoot = rt.render(rt.hooks.jsx(OrrenDatabasePanel, { client: abortClient, databaseId: "db_1" }));
+      assert.ok(!collectText(pRoot).includes("Request aborted"), "Panel snapshots must suppress AbortError");
+
+      rt.render(
+        rt.hooks.jsx(OrrenDatabaseTableGrid, { client: abortClient, databaseId: "db_1", table: SAMPLE_DB_TABLE })
+      );
+      await flushAsync();
+      let gRoot = rt.render(
+        rt.hooks.jsx(OrrenDatabaseTableGrid, { client: abortClient, databaseId: "db_1", table: SAMPLE_DB_TABLE })
+      );
+      assert.ok(!collectText(gRoot).includes("Request aborted"), "Table grid query must suppress AbortError");
+
+      // 2. Mid-flight auth invalidation suppresses non-abort errors & stale data across all three components
+      let invalidated = false;
+      const listDef = createDeferred();
+      const getDbDef = createDeferred();
+      const queryDef = createDeferred();
+      const streamEvents = [];
+      const midFlightClient = {
+        isAuthInvalidated: () => invalidated,
+        listDatabases: () => listDef.promise,
+        getDatabase: () => getDbDef.promise,
+        subscribeDatabaseStream: (_dbId, onEvent) => {
+          streamEvents.push(onEvent);
+          return new Promise(() => {});
+        },
+        listDatabaseSnapshots: () => Promise.resolve({ snapshots: [] }),
+        restoreDatabaseSnapshot: () => Promise.resolve(),
+        queryDatabaseTable: () => queryDef.promise,
+        insertDatabaseRow: () => Promise.resolve(),
+        deleteDatabaseRow: () => Promise.resolve(),
+      };
+
+      rt.render(rt.hooks.jsx(OrrenDatabaseCollection, { client: midFlightClient }));
+      invalidated = true;
+      listDef.reject(new Error("Unauthorized after logout"));
+      await flushAsync();
+      cRoot = rt.render(rt.hooks.jsx(OrrenDatabaseCollection, { client: midFlightClient }));
+      assert.ok(!collectText(cRoot).includes("Unauthorized after logout"), "Collection must suppress post-invalidation error");
+
+      invalidated = false;
+      rt.render(rt.hooks.jsx(OrrenDatabasePanel, { client: midFlightClient, databaseId: "db_2" }));
+      assert.equal(streamEvents.length, 1);
+      invalidated = true;
+      streamEvents[0]();
+      getDbDef.reject(new Error("Token revoked"));
+      await flushAsync();
+      pRoot = rt.render(rt.hooks.jsx(OrrenDatabasePanel, { client: midFlightClient, databaseId: "db_2" }));
+      assert.ok(!collectText(pRoot).includes("Token revoked"), "Panel must suppress post-invalidation error");
+
+      invalidated = false;
+      rt.render(
+        rt.hooks.jsx(OrrenDatabaseTableGrid, { client: midFlightClient, databaseId: "db_2", table: SAMPLE_DB_TABLE })
+      );
+      invalidated = true;
+      queryDef.reject(new Error("Session expired"));
+      await flushAsync();
+      gRoot = rt.render(
+        rt.hooks.jsx(OrrenDatabaseTableGrid, { client: midFlightClient, databaseId: "db_2", table: SAMPLE_DB_TABLE })
+      );
+      assert.ok(!collectText(gRoot).includes("Session expired"), "Table grid must suppress post-invalidation error");
+    });
+  } finally {
+    rt.unmount();
+    delete globalThis.__webDbAbortHooks;
+    delete globalThis.__webDbAbortCtx;
+  }
+});

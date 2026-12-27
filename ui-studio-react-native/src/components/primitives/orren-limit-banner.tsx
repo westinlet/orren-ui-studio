@@ -8,6 +8,18 @@ import type {
   OrrenLimitUiConfig,
 } from "../../types";
 
+async function safeOpenUrl(
+  openUrl: ((url: string) => Promise<void> | void) | undefined,
+  url: string
+): Promise<void> {
+  if (!openUrl) return;
+  try {
+    await Promise.resolve(openUrl(url));
+  } catch {
+    // Ignore URL open failures to prevent unhandled promise rejections
+  }
+}
+
 export interface OrrenLimitBannerProps {
   status: OrrenEndUserStatus | null;
   limitError?: OrrenLimitEventInfo | null;
@@ -99,7 +111,7 @@ export function OrrenLimitBanner({
   const handlePress = () => {
     onCtaClick?.(info);
     if (ctaUrl && isSafeExternalUrl(ctaUrl)) {
-      void adapters.openUrl?.(ctaUrl);
+      void safeOpenUrl(adapters?.openUrl, ctaUrl);
     }
   };
 

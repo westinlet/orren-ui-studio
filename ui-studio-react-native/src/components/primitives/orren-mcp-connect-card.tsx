@@ -7,6 +7,18 @@ import {
   type OrrenMcpConnectPayload,
 } from "../../types";
 
+async function safeOpenUrl(
+  openUrl: ((url: string) => Promise<void> | void) | undefined,
+  url: string
+): Promise<void> {
+  if (!openUrl) return;
+  try {
+    await Promise.resolve(openUrl(url));
+  } catch {
+    // Ignore URL open failures to prevent unhandled promise rejections
+  }
+}
+
 export interface OrrenMcpConnectCardProps {
   payload: OrrenMcpConnectPayload;
 }
@@ -56,7 +68,7 @@ export function OrrenMcpConnectCard({ payload }: OrrenMcpConnectCardProps) {
           ) {
             return;
           }
-          void adapters.openUrl?.(payload.connectUrl);
+          void safeOpenUrl(adapters?.openUrl, payload.connectUrl);
         }}
         accessibilityRole="button"
         accessibilityLabel={`Connect ${payload.serverName}`}

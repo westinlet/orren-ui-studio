@@ -300,6 +300,34 @@ const EMPTY_SNAPSHOTS: OrrenDatabaseSnapshot[] = [];
 const EMPTY_DRAFT_ROW: Record<string, string> = {};
 const EMPTY_DATABASES: OrrenDatabaseSummary[] = [];
 
+function isClientAuthInvalidated(
+  client: OrrenRestClient | null | undefined
+): boolean {
+  return (
+    Boolean(client) &&
+    typeof client?.isAuthInvalidated === "function" &&
+    client.isAuthInvalidated()
+  );
+}
+
+function isAbortError(err: unknown): boolean {
+  return (
+    (err instanceof Error && err.name === "AbortError") ||
+    (typeof err === "object" &&
+      err !== null &&
+      "name" in err &&
+      (err as { name?: unknown }).name === "AbortError")
+  );
+}
+
+function isPreviewContext(
+  orrenCtx: ReturnType<typeof useOptionalOrren>
+): boolean {
+  if (!orrenCtx) return false;
+  if (orrenCtx.mode === "preview") return true;
+  return Boolean((orrenCtx as { designPreview?: boolean }).designPreview);
+}
+
 function useScopedState<T>(
   scopeKey: string,
   initialValue: T | (() => T)
@@ -344,8 +372,9 @@ function useDatabaseTableGridState(params: {
   table: OrrenDatabaseTable;
   refreshSignal: number;
   authIdentityKey: string;
+  designPreview: boolean;
 }) {
-  const { client, databaseId, table, refreshSignal, authIdentityKey } = params;
+  const { client, databaseId, table, refreshSignal, authIdentityKey, designPreview } = params;
   const gridScopeKey = `${authIdentityKey}\0${databaseId}\0${table._id}`;
   const [result, setResult] = useScopedState<OrrenDatabaseQueryResult | null>(gridScopeKey, null);
   const [loading, setLoading] = useScopedState<boolean>(gridScopeKey, false);
@@ -360,6 +389,8 @@ function useDatabaseTableGridState(params: {
   const mountedRef = useRef(true);
   const authIdentityKeyRef = useRef(authIdentityKey);
   authIdentityKeyRef.current = authIdentityKey;
+  const designPreviewRef = useRef(designPreview);
+  designPreviewRef.current = designPreview;
   const tableScopeRef = useRef({ databaseId, tableId: table._id });
   tableScopeRef.current = { databaseId, tableId: table._id };
 
@@ -383,7 +414,7 @@ function useDatabaseTableGridState(params: {
   useEffect(() => {
     scopeSeqRef.current += 1;
     loadSeqRef.current += 1;
-  }, [authIdentityKey, databaseId, table._id]);
+  }, [authIdentityKey, databaseId, table._id, designPreview]);
 
   useEffect(() => {
     const trimmed = searchText.trim();
@@ -394,6 +425,11 @@ function useDatabaseTableGridState(params: {
 
   const load = useCallback(
     async (cursor?: string) => {
+      const capturedClient = client;
+      if (!capturedClient || designPreviewRef.current || isClientAuthInvalidated(capturedClient)) {
+        setLoading(false);
+        return;
+      }
       const seq = ++loadSeqRef.current;
       const expectedIdentity = authIdentityKeyRef.current;
       const capturedScopeSeq = scopeSeqRef.current;
@@ -405,20 +441,22 @@ function useDatabaseTableGridState(params: {
         scopeSeqRef.current !== capturedScopeSeq ||
         expectedIdentity !== authIdentityKeyRef.current ||
         tableScopeRef.current.databaseId !== capturedDbId ||
-        tableScopeRef.current.tableId !== capturedTableId;
+        tableScopeRef.current.tableId !== capturedTableId ||
+        designPreviewRef.current ||
+        isClientAuthInvalidated(capturedClient);
       setLoading(true);
       setError(null);
       try {
         const where = debouncedSearchText.length > 0
           ? { column: effectiveSearchCol, op: "icontains", value: debouncedSearchText }
           : undefined;
-        const res = await client.queryDatabaseTable(capturedDbId, capturedTableId, {
+        const res = await capturedClient.queryDatabaseTable(capturedDbId, capturedTableId, {
           where, limit: 50, cursor, includeTotalCount: true,
         });
         if (isStale()) return;
         setResult(res);
       } catch (err) {
-        if (isStale()) return;
+        if (isStale() || isAbortError(err)) return;
         setError(err instanceof Error ? err.message : "Failed to load rows.");
       } finally {
         if (!isStale()) setLoading(false);
@@ -428,11 +466,16 @@ function useDatabaseTableGridState(params: {
   );
 
   useEffect(() => {
+    if (!client || designPreview || isClientAuthInvalidated(client)) {
+      setLoading(false);
+      return;
+    }
     void load(undefined);
     return () => { loadSeqRef.current += 1; };
-  }, [authIdentityKey, load, refreshSignal]);
+  }, [authIdentityKey, client, designPreview, load, refreshSignal, setLoading]);
 
   const isMutationStale = (
+    capturedClient: OrrenRestClient,
     expectedIdentity: string,
     capturedScopeSeq: number,
     capturedDbId: string,
@@ -442,10 +485,14 @@ function useDatabaseTableGridState(params: {
     authIdentityKeyRef.current !== expectedIdentity ||
     scopeSeqRef.current !== capturedScopeSeq ||
     tableScopeRef.current.databaseId !== capturedDbId ||
-    tableScopeRef.current.tableId !== capturedTableId;
+    tableScopeRef.current.tableId !== capturedTableId ||
+    designPreviewRef.current ||
+    isClientAuthInvalidated(capturedClient);
 
   const handleInsert = async (e: React.FormEvent) => {
     e.preventDefault();
+    const capturedClient = client;
+    if (!capturedClient || designPreviewRef.current || isClientAuthInvalidated(capturedClient)) return;
     const expectedIdentity = authIdentityKeyRef.current;
     const capturedScopeSeq = scopeSeqRef.current;
     const capturedDbId = databaseId;
@@ -455,30 +502,32 @@ function useDatabaseTableGridState(params: {
       for (const col of table.columns) {
         if (draftRow[col.name]) data[col.name] = draftRow[col.name];
       }
-      await client.insertDatabaseRow(capturedDbId, capturedTableId, data);
-      if (isMutationStale(expectedIdentity, capturedScopeSeq, capturedDbId, capturedTableId)) return;
+      await capturedClient.insertDatabaseRow(capturedDbId, capturedTableId, data);
+      if (isMutationStale(capturedClient, expectedIdentity, capturedScopeSeq, capturedDbId, capturedTableId)) return;
       setAddingRow(false);
       setDraftRow(EMPTY_DRAFT_ROW);
       await load(undefined);
     } catch (err) {
-      if (isMutationStale(expectedIdentity, capturedScopeSeq, capturedDbId, capturedTableId)) return;
+      if (isMutationStale(capturedClient, expectedIdentity, capturedScopeSeq, capturedDbId, capturedTableId) || isAbortError(err)) return;
       setError(err instanceof Error ? err.message : "Failed to insert row.");
     }
   };
 
   const handleDeleteRow = (id: string) => {
+    const capturedClient = client;
+    if (!capturedClient || designPreviewRef.current || isClientAuthInvalidated(capturedClient)) return;
     const expectedIdentity = authIdentityKeyRef.current;
     const capturedScopeSeq = scopeSeqRef.current;
     const capturedDbId = databaseId;
     const capturedTableId = table._id;
-    void client
+    void capturedClient
       .deleteDatabaseRow(capturedDbId, capturedTableId, id)
       .then(() => {
-        if (isMutationStale(expectedIdentity, capturedScopeSeq, capturedDbId, capturedTableId)) return;
+        if (isMutationStale(capturedClient, expectedIdentity, capturedScopeSeq, capturedDbId, capturedTableId)) return;
         return load(undefined);
       })
       .catch((err) => {
-        if (isMutationStale(expectedIdentity, capturedScopeSeq, capturedDbId, capturedTableId)) return;
+        if (isMutationStale(capturedClient, expectedIdentity, capturedScopeSeq, capturedDbId, capturedTableId) || isAbortError(err)) return;
         setError(err instanceof Error ? err.message : "Failed to delete row.");
       });
   };
@@ -498,6 +547,7 @@ export function OrrenDatabaseTableGrid({
 }: OrrenDatabaseTableGridProps) {
   const orrenCtx = useOptionalOrren();
   const authIdentityKey = propAuthIdentityKey ?? orrenCtx?.authIdentityKey ?? "";
+  const designPreview = isPreviewContext(orrenCtx);
   const {
     result,
     loading,
@@ -519,6 +569,7 @@ export function OrrenDatabaseTableGrid({
     table,
     refreshSignal,
     authIdentityKey,
+    designPreview,
   });
 
   return (
@@ -635,8 +686,9 @@ function useDatabasePanelState(params: {
   initialTableId?: string | null;
   refreshSignal: number;
   authIdentityKey: string;
+  designPreview: boolean;
 }) {
-  const { client, databaseId, initialTableId, refreshSignal, authIdentityKey } = params;
+  const { client, databaseId, initialTableId, refreshSignal, authIdentityKey, designPreview } = params;
   const panelScopeKey = `${authIdentityKey}\0${databaseId}`;
   const [database, setDatabase] = useScopedState<OrrenDatabaseSummary | null>(panelScopeKey, null);
   const [tables, setTables] = useScopedState<OrrenDatabaseTable[]>(panelScopeKey, EMPTY_TABLES);
@@ -651,10 +703,28 @@ function useDatabasePanelState(params: {
   const mountedRef = useRef(true);
   const authIdentityKeyRef = useRef(authIdentityKey);
   authIdentityKeyRef.current = authIdentityKey;
+  const designPreviewRef = useRef(designPreview);
+  designPreviewRef.current = designPreview;
   const databaseIdRef = useRef(databaseId);
   databaseIdRef.current = databaseId;
   const initialTableIdRef = useRef(initialTableId);
   initialTableIdRef.current = initialTableId;
+
+  const isPanelStale = useCallback(
+    (
+      capturedClient: OrrenRestClient,
+      expectedIdentity: string,
+      capturedDatabaseId: string,
+      capturedScopeSeq: number
+    ) =>
+      !mountedRef.current ||
+      authIdentityKeyRef.current !== expectedIdentity ||
+      databaseIdRef.current !== capturedDatabaseId ||
+      panelScopeSeqRef.current !== capturedScopeSeq ||
+      designPreviewRef.current ||
+      isClientAuthInvalidated(capturedClient),
+    []
+  );
 
   useEffect(() => {
     mountedRef.current = true;
@@ -679,46 +749,52 @@ function useDatabasePanelState(params: {
   }, [authIdentityKey, databaseId, setDatabase, setError, setLiveTick, setSelectedTableId, setSnapshots, setTables]);
 
   const loadDb = useCallback(async () => {
+    const capturedClient = client;
+    if (!capturedClient || designPreviewRef.current || isClientAuthInvalidated(capturedClient)) return;
     const seq = ++dbReqSeqRef.current;
     const expectedIdentity = authIdentityKeyRef.current;
+    const capturedDbId = databaseId;
+    const capturedScopeSeq = panelScopeSeqRef.current;
+    const isStale = () =>
+      dbReqSeqRef.current !== seq ||
+      isPanelStale(capturedClient, expectedIdentity, capturedDbId, capturedScopeSeq);
     setError(null);
     try {
-      const res = await client.getDatabase(databaseId);
-      if (dbReqSeqRef.current !== seq || expectedIdentity !== authIdentityKeyRef.current) return;
+      const res = await capturedClient.getDatabase(capturedDbId);
+      if (isStale()) return;
       setDatabase(res.database);
       setTables(res.tables);
       setSelectedTableId((curr) =>
         curr && res.tables.some((t) => t._id === curr) ? curr : (res.tables[0]?._id ?? null)
       );
     } catch (err) {
-      if (dbReqSeqRef.current !== seq || expectedIdentity !== authIdentityKeyRef.current) return;
+      if (isStale() || isAbortError(err)) return;
       setError(err instanceof Error ? err.message : "Failed to load database.");
     }
-  }, [client, databaseId, setDatabase, setError, setSelectedTableId, setTables]);
+  }, [client, databaseId, isPanelStale, setDatabase, setError, setSelectedTableId, setTables]);
 
   useEffect(() => {
+    if (!client || designPreview || isClientAuthInvalidated(client)) return;
     void loadDb();
     return () => { dbReqSeqRef.current += 1; };
-  }, [authIdentityKey, loadDb, refreshSignal, liveTick]);
+  }, [authIdentityKey, client, designPreview, loadDb, refreshSignal, liveTick]);
 
   useEffect(() => {
     if (initialTableId) setSelectedTableId(initialTableId);
   }, [initialTableId, setSelectedTableId]);
 
   useEffect(() => {
+    const capturedClient = client;
+    if (!capturedClient || designPreview || isClientAuthInvalidated(capturedClient)) return;
     const ac = new AbortController();
     const expectedIdentity = authIdentityKeyRef.current;
     const capturedDatabaseId = databaseId;
-    void client
+    const capturedScopeSeq = panelScopeSeqRef.current;
+    void capturedClient
       .subscribeDatabaseStream(
         capturedDatabaseId,
         () => {
-          if (
-            ac.signal.aborted ||
-            !mountedRef.current ||
-            authIdentityKeyRef.current !== expectedIdentity ||
-            databaseIdRef.current !== capturedDatabaseId
-          ) {
+          if (ac.signal.aborted || isPanelStale(capturedClient, expectedIdentity, capturedDatabaseId, capturedScopeSeq)) {
             return;
           }
           setLiveTick((n) => n + 1);
@@ -727,47 +803,52 @@ function useDatabasePanelState(params: {
       )
       .catch(() => {});
     return () => ac.abort();
-  }, [authIdentityKey, client, databaseId, setLiveTick]);
+  }, [authIdentityKey, client, databaseId, designPreview, isPanelStale, setLiveTick]);
 
   useEffect(() => {
-    if (tab !== "snapshots") return;
+    const capturedClient = client;
+    if (tab !== "snapshots" || !capturedClient || designPreview || isClientAuthInvalidated(capturedClient)) return;
     const seq = ++snapshotReqSeqRef.current;
     const expectedIdentity = authIdentityKeyRef.current;
-    void client
-      .listDatabaseSnapshots(databaseId, selectedTableId ?? undefined)
+    const capturedDatabaseId = databaseId;
+    const capturedScopeSeq = panelScopeSeqRef.current;
+    const isStale = () =>
+      snapshotReqSeqRef.current !== seq ||
+      isPanelStale(capturedClient, expectedIdentity, capturedDatabaseId, capturedScopeSeq);
+    void capturedClient
+      .listDatabaseSnapshots(capturedDatabaseId, selectedTableId ?? undefined)
       .then((res) => {
-        if (snapshotReqSeqRef.current !== seq || expectedIdentity !== authIdentityKeyRef.current) return;
+        if (isStale()) return;
         setSnapshots(res.snapshots);
       })
       .catch((err) => {
-        if (snapshotReqSeqRef.current !== seq || expectedIdentity !== authIdentityKeyRef.current) return;
+        if (isStale() || isAbortError(err)) return;
         setError(err instanceof Error ? err.message : "Failed to load snapshots.");
       });
     return () => { snapshotReqSeqRef.current += 1; };
-  }, [authIdentityKey, client, databaseId, selectedTableId, tab, liveTick, setError, setSnapshots]);
+  }, [authIdentityKey, client, databaseId, designPreview, isPanelStale, selectedTableId, tab, liveTick, setError, setSnapshots]);
 
   const restoreSnapshot = useCallback(
     (snapshotId: string) => {
+      const capturedClient = client;
+      if (!capturedClient || designPreviewRef.current || isClientAuthInvalidated(capturedClient)) return;
       const expectedIdentity = authIdentityKeyRef.current;
       const capturedDatabaseId = databaseId;
       const capturedScopeSeq = panelScopeSeqRef.current;
       const isRestoreStale = () =>
-        !mountedRef.current ||
-        authIdentityKeyRef.current !== expectedIdentity ||
-        databaseIdRef.current !== capturedDatabaseId ||
-        panelScopeSeqRef.current !== capturedScopeSeq;
-      void client
+        isPanelStale(capturedClient, expectedIdentity, capturedDatabaseId, capturedScopeSeq);
+      void capturedClient
         .restoreDatabaseSnapshot(capturedDatabaseId, snapshotId)
         .then(() => {
           if (isRestoreStale()) return;
           setLiveTick((n) => n + 1);
         })
         .catch((err) => {
-          if (isRestoreStale()) return;
+          if (isRestoreStale() || isAbortError(err)) return;
           setError(err instanceof Error ? err.message : "Failed to restore snapshot.");
         });
     },
-    [client, databaseId, setError, setLiveTick]
+    [client, databaseId, isPanelStale, setError, setLiveTick]
   );
 
   return {
@@ -787,6 +868,7 @@ export function OrrenDatabasePanel({
 }: OrrenDatabasePanelProps) {
   const orrenCtx = useOptionalOrren();
   const authIdentityKey = propAuthIdentityKey ?? orrenCtx?.authIdentityKey ?? "";
+  const designPreview = isPreviewContext(orrenCtx);
   const {
     database,
     tables,
@@ -804,6 +886,7 @@ export function OrrenDatabasePanel({
     initialTableId,
     refreshSignal,
     authIdentityKey,
+    designPreview,
   });
 
   const activeTable =
@@ -942,6 +1025,7 @@ export function OrrenDatabaseCollection({
 }: OrrenDatabaseCollectionProps) {
   const orrenCtx = useOptionalOrren();
   const authIdentityKey = propAuthIdentityKey ?? orrenCtx?.authIdentityKey ?? "";
+  const designPreview = isPreviewContext(orrenCtx);
   const [databases, setDatabases] = useScopedState<OrrenDatabaseSummary[]>(
     authIdentityKey,
     EMPTY_DATABASES
@@ -955,8 +1039,19 @@ export function OrrenDatabaseCollection({
     null
   );
   const listReqSeqRef = useRef(0);
+  const mountedRef = useRef(true);
   const authIdentityKeyRef = useRef(authIdentityKey);
   authIdentityKeyRef.current = authIdentityKey;
+  const designPreviewRef = useRef(designPreview);
+  designPreviewRef.current = designPreview;
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      listReqSeqRef.current += 1;
+    };
+  }, []);
 
   const selectedId =
     selectedState.authIdentityKey === authIdentityKey
@@ -978,18 +1073,25 @@ export function OrrenDatabaseCollection({
   useEffect(() => {
     const seq = ++listReqSeqRef.current;
     const expectedIdentity = authIdentityKeyRef.current;
-    setDatabases([]);
+    const capturedClient = client;
+    setDatabases(EMPTY_DATABASES);
     setSelectedId(null);
     setError(null);
-    void client
+    if (!capturedClient || designPreview || isClientAuthInvalidated(capturedClient)) {
+      return () => {
+        listReqSeqRef.current += 1;
+      };
+    }
+    const isStale = () =>
+      !mountedRef.current ||
+      listReqSeqRef.current !== seq ||
+      expectedIdentity !== authIdentityKeyRef.current ||
+      designPreviewRef.current ||
+      isClientAuthInvalidated(capturedClient);
+    void capturedClient
       .listDatabases({ scope })
       .then((res) => {
-        if (
-          listReqSeqRef.current !== seq ||
-          expectedIdentity !== authIdentityKeyRef.current
-        ) {
-          return;
-        }
+        if (isStale()) return;
         setDatabases(res.databases);
         setSelectedId((prev) =>
           prev && res.databases.some((db) => db._id === prev)
@@ -998,12 +1100,7 @@ export function OrrenDatabaseCollection({
         );
       })
       .catch((err) => {
-        if (
-          listReqSeqRef.current !== seq ||
-          expectedIdentity !== authIdentityKeyRef.current
-        ) {
-          return;
-        }
+        if (isStale() || isAbortError(err)) return;
         setError(
           err instanceof Error ? err.message : "Failed to load databases."
         );
@@ -1011,7 +1108,7 @@ export function OrrenDatabaseCollection({
     return () => {
       listReqSeqRef.current += 1;
     };
-  }, [authIdentityKey, client, scope, setDatabases, setError, setSelectedId]);
+  }, [authIdentityKey, client, designPreview, scope, setDatabases, setError, setSelectedId]);
 
   return (
     <div
