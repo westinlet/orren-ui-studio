@@ -468,29 +468,49 @@ export class OrrenRestClient {
     }
   }
 
+  private createAuthEpochAbortError(): Error {
+    const err = new Error(
+      "Authentication identity changed while request was in flight."
+    );
+    err.name = "AbortError";
+    return err;
+  }
+
   private async buildHeaders(
     extra?: Record<string, string>,
-    forceRefresh = false
+    forceRefresh = false,
+    expectedEpoch?: number
   ): Promise<Record<string, string>> {
+    const requestEpoch = expectedEpoch ?? this.authEpoch;
+    const orgId = this.opts.organizationId;
+    const traceparent = this.opts.traceparent;
+    const tracestate = this.opts.tracestate;
+    const getTraceHeaders = this.opts.getTraceHeaders;
     const headers: Record<string, string> = {
       ...extra,
     };
     const token = await this.resolveBearerToken(forceRefresh);
+    if (this.authEpoch !== requestEpoch) {
+      throw this.createAuthEpochAbortError();
+    }
     if (token) {
       headers["Authorization"] = `Bearer ${token}`;
     }
-    if (this.opts.organizationId) {
-      headers["X-Organization-Id"] = this.opts.organizationId;
+    if (orgId) {
+      headers["X-Organization-Id"] = orgId;
     }
-    if (this.opts.traceparent) {
-      headers["traceparent"] = this.opts.traceparent;
+    if (traceparent) {
+      headers["traceparent"] = traceparent;
     }
-    if (this.opts.tracestate) {
-      headers["tracestate"] = this.opts.tracestate;
+    if (tracestate) {
+      headers["tracestate"] = tracestate;
     }
-    if (this.opts.getTraceHeaders) {
+    if (getTraceHeaders) {
       try {
-        const dynamicHeaders = await this.opts.getTraceHeaders();
+        const dynamicHeaders = await getTraceHeaders();
+        if (this.authEpoch !== requestEpoch) {
+          throw this.createAuthEpochAbortError();
+        }
         if (dynamicHeaders && typeof dynamicHeaders === "object") {
           for (const [key, val] of Object.entries(dynamicHeaders)) {
             const lower = key.toLowerCase();
@@ -503,11 +523,40 @@ export class OrrenRestClient {
             }
           }
         }
-      } catch {
+      } catch (err) {
+        if (err instanceof Error && err.name === "AbortError") {
+          throw err;
+        }
         // Ignore dynamic trace header errors so requests are never blocked
       }
     }
     return headers;
+  }
+
+  private async fetchWithAuthSnapshot(
+    path: string,
+    init: RequestInit,
+    extraHeaders?: Record<string, string>,
+    forceRefresh = false,
+    expectedEpoch?: number
+  ): Promise<Response> {
+    const requestEpoch = expectedEpoch ?? this.authEpoch;
+    const baseUrl = this.getBaseUrl();
+    const headers = await this.buildHeaders(
+      extraHeaders,
+      forceRefresh,
+      requestEpoch
+    );
+    if (this.authEpoch !== requestEpoch) {
+      throw this.createAuthEpochAbortError();
+    }
+    return fetch(`${baseUrl}${path}`, {
+      ...init,
+      headers: {
+        ...headers,
+        ...(init.headers as Record<string, string> | undefined),
+      },
+    });
   }
 
   private async requestJson<T>(
@@ -515,21 +564,25 @@ export class OrrenRestClient {
     init: RequestInit = {},
     allowRetry = true
   ): Promise<T> {
-    const headers = await this.buildHeaders(
+    const requestEpoch = this.authEpoch;
+    const res = await this.fetchWithAuthSnapshot(
+      path,
+      init,
       init.body && !(init.body instanceof FormData)
         ? { "Content-Type": "application/json" }
-        : undefined
+        : undefined,
+      false,
+      requestEpoch
     );
-    const res = await fetch(`${this.getBaseUrl()}${path}`, {
-      ...init,
-      headers: {
-        ...headers,
-        ...(init.headers as Record<string, string> | undefined),
-      },
-    });
 
     if (res.status === 401 && allowRetry && !this.opts.proxyUrl && !this.opts.authToken) {
+      if (this.authEpoch !== requestEpoch) {
+        throw this.createAuthEpochAbortError();
+      }
       await this.resolveBearerToken(true);
+      if (this.authEpoch !== requestEpoch) {
+        throw this.createAuthEpochAbortError();
+      }
       return this.requestJson<T>(path, init, false);
     }
 
@@ -691,27 +744,26 @@ export class OrrenRestClient {
     onEvent: (event: OrrenStreamEvent) => void,
     signal?: AbortSignal
   ): Promise<void> {
-    const doFetch = async (forceRefresh: boolean) => {
-      const headers = await this.buildHeaders(
-        {
-          "Content-Type": "application/json",
-          Accept: "text/event-stream",
-        },
-        forceRefresh
-      );
-      return fetch(
-        `${this.getBaseUrl()}/sessions/${encodeURIComponent(sessionId)}/approvals/${encodeURIComponent(approvalId)}`,
+    const requestEpoch = this.authEpoch;
+    const path = `/sessions/${encodeURIComponent(sessionId)}/approvals/${encodeURIComponent(approvalId)}`;
+    const doFetch = (forceRefresh: boolean) =>
+      this.fetchWithAuthSnapshot(
+        path,
         {
           method: "POST",
-          headers,
           body: JSON.stringify({
             ...payload,
             stream: true,
           }),
           signal,
-        }
+        },
+        {
+          "Content-Type": "application/json",
+          Accept: "text/event-stream",
+        },
+        forceRefresh,
+        requestEpoch
       );
-    };
 
     let res = await doFetch(false);
     if (res.status === 401 && !this.opts.proxyUrl) {
@@ -785,16 +837,16 @@ export class OrrenRestClient {
     onEvent: (event: OrrenStreamEvent) => void,
     signal?: AbortSignal
   ): Promise<void> {
-    const doFetch = async (forceRefresh: boolean) => {
-      const headers = await this.buildHeaders(
+    const requestEpoch = this.authEpoch;
+    const path = `/sessions/${encodeURIComponent(sessionId)}/runs/${encodeURIComponent(runId)}/events`;
+    const doFetch = (forceRefresh: boolean) =>
+      this.fetchWithAuthSnapshot(
+        path,
+        { method: "GET", signal },
         { Accept: "text/event-stream" },
-        forceRefresh
+        forceRefresh,
+        requestEpoch
       );
-      return fetch(
-        `${this.getBaseUrl()}/sessions/${encodeURIComponent(sessionId)}/runs/${encodeURIComponent(runId)}/events`,
-        { method: "GET", headers, signal }
-      );
-    };
     let res = await doFetch(false);
     if (res.status === 401 && !this.opts.proxyUrl) {
       res = await doFetch(true);
@@ -837,19 +889,13 @@ export class OrrenRestClient {
     onEvent: (event: OrrenStreamEvent) => void,
     signal?: AbortSignal
   ): Promise<void> {
-    const doFetch = async (forceRefresh: boolean) => {
-      const headers = await this.buildHeaders(
-        {
-          "Content-Type": "application/json",
-          Accept: "text/event-stream",
-        },
-        forceRefresh
-      );
-      return fetch(
-        `${this.getBaseUrl()}/sessions/${encodeURIComponent(sessionId)}/messages`,
+    const requestEpoch = this.authEpoch;
+    const path = `/sessions/${encodeURIComponent(sessionId)}/messages`;
+    const doFetch = (forceRefresh: boolean) =>
+      this.fetchWithAuthSnapshot(
+        path,
         {
           method: "POST",
-          headers,
           body: JSON.stringify({
             content: payload.content,
             ...(payload.agentId ? { agentId: payload.agentId } : {}),
@@ -881,9 +927,14 @@ export class OrrenRestClient {
             stream: true,
           }),
           signal,
-        }
+        },
+        {
+          "Content-Type": "application/json",
+          Accept: "text/event-stream",
+        },
+        forceRefresh,
+        requestEpoch
       );
-    };
 
     let res = await doFetch(false);
     if (res.status === 401 && !this.opts.proxyUrl) {
@@ -1198,13 +1249,16 @@ export class OrrenRestClient {
   }
 
   async downloadFileBlob(sessionId: string, fileId: string): Promise<Blob> {
-    const doFetch = async (forceRefresh: boolean) => {
-      const headers = await this.buildHeaders(undefined, forceRefresh);
-      return fetch(
-        `${this.getBaseUrl()}/sessions/${encodeURIComponent(sessionId)}/files/${encodeURIComponent(fileId)}/download`,
-        { method: "GET", headers }
+    const requestEpoch = this.authEpoch;
+    const path = `/sessions/${encodeURIComponent(sessionId)}/files/${encodeURIComponent(fileId)}/download`;
+    const doFetch = (forceRefresh: boolean) =>
+      this.fetchWithAuthSnapshot(
+        path,
+        { method: "GET" },
+        undefined,
+        forceRefresh,
+        requestEpoch
       );
-    };
     let res = await doFetch(false);
     if (res.status === 401 && !this.opts.proxyUrl) {
       res = await doFetch(true);
@@ -1342,27 +1396,26 @@ export class OrrenRestClient {
     onEvent: (event: OrrenStreamEvent) => void,
     signal?: AbortSignal
   ): Promise<void> {
-    const doFetch = async (forceRefresh: boolean) => {
-      const headers = await this.buildHeaders(
-        {
-          "Content-Type": "application/json",
-          Accept: "text/event-stream",
-        },
-        forceRefresh
-      );
-      return fetch(
-        `${this.getBaseUrl()}/sessions/${encodeURIComponent(sessionId)}/questions/${encodeURIComponent(questionId)}`,
+    const requestEpoch = this.authEpoch;
+    const path = `/sessions/${encodeURIComponent(sessionId)}/questions/${encodeURIComponent(questionId)}`;
+    const doFetch = (forceRefresh: boolean) =>
+      this.fetchWithAuthSnapshot(
+        path,
         {
           method: "POST",
-          headers,
           body: JSON.stringify({
             ...payload,
             stream: true,
           }),
           signal,
-        }
+        },
+        {
+          "Content-Type": "application/json",
+          Accept: "text/event-stream",
+        },
+        forceRefresh,
+        requestEpoch
       );
-    };
 
     let res = await doFetch(false);
     if (res.status === 401 && !this.opts.proxyUrl) {
@@ -1430,27 +1483,26 @@ export class OrrenRestClient {
     onEvent: (event: OrrenStreamEvent) => void,
     signal?: AbortSignal
   ): Promise<void> {
-    const doFetch = async (forceRefresh: boolean) => {
-      const headers = await this.buildHeaders(
-        {
-          "Content-Type": "application/json",
-          Accept: "text/event-stream",
-        },
-        forceRefresh
-      );
-      return fetch(
-        `${this.getBaseUrl()}/sessions/${encodeURIComponent(sessionId)}/feedback`,
+    const requestEpoch = this.authEpoch;
+    const path = `/sessions/${encodeURIComponent(sessionId)}/feedback`;
+    const doFetch = (forceRefresh: boolean) =>
+      this.fetchWithAuthSnapshot(
+        path,
         {
           method: "POST",
-          headers,
           body: JSON.stringify({
             ...payload,
             stream: true,
           }),
           signal,
-        }
+        },
+        {
+          "Content-Type": "application/json",
+          Accept: "text/event-stream",
+        },
+        forceRefresh,
+        requestEpoch
       );
-    };
 
     let res = await doFetch(false);
     if (res.status === 401 && !this.opts.proxyUrl) {
@@ -1833,23 +1885,23 @@ export class OrrenRestClient {
       forceOverwrite?: boolean;
     }
   ): Promise<OrrenArtifactEditResult> {
-    const doFetch = async (forceRefresh: boolean) => {
-      const headers = await this.buildHeaders(
-        { "Content-Type": "application/json" },
-        forceRefresh
-      );
-      return fetch(
-        `${this.getBaseUrl()}/artifacts/${encodeURIComponent(artifactId)}${this.artifactUserQuery()}`,
+    const requestEpoch = this.authEpoch;
+    const path = `/artifacts/${encodeURIComponent(artifactId)}${this.artifactUserQuery()}`;
+    const body = JSON.stringify({
+      ...payload,
+      ...(this.opts.userId ? { userId: this.opts.userId } : {}),
+    });
+    const doFetch = (forceRefresh: boolean) =>
+      this.fetchWithAuthSnapshot(
+        path,
         {
           method: "PATCH",
-          headers,
-          body: JSON.stringify({
-            ...payload,
-            ...(this.opts.userId ? { userId: this.opts.userId } : {}),
-          }),
-        }
+          body,
+        },
+        { "Content-Type": "application/json" },
+        forceRefresh,
+        requestEpoch
       );
-    };
     let res = await doFetch(false);
     if (res.status === 401 && !this.opts.proxyUrl) {
       res = await doFetch(true);
@@ -2149,15 +2201,18 @@ export class OrrenRestClient {
     artifactId: string,
     preview = false
   ): Promise<Blob> {
-    const doFetch = async (forceRefresh: boolean) => {
-      const headers = await this.buildHeaders(undefined, forceRefresh);
-      return fetch(
-        `${this.getBaseUrl()}/artifacts/${encodeURIComponent(artifactId)}/image${this.artifactUserQuery({
-          preview: preview ? "1" : undefined,
-        })}`,
-        { method: "GET", headers }
+    const requestEpoch = this.authEpoch;
+    const path = `/artifacts/${encodeURIComponent(artifactId)}/image${this.artifactUserQuery({
+      preview: preview ? "1" : undefined,
+    })}`;
+    const doFetch = (forceRefresh: boolean) =>
+      this.fetchWithAuthSnapshot(
+        path,
+        { method: "GET" },
+        undefined,
+        forceRefresh,
+        requestEpoch
       );
-    };
     let res = await doFetch(false);
     if (res.status === 401 && !this.opts.proxyUrl) {
       res = await doFetch(true);
@@ -2173,18 +2228,20 @@ export class OrrenRestClient {
    * `comment_updated`, `presence_updated`, `share_updated`).
    */
   private async readSseJsonStream(
-    url: string,
+    path: string,
     onParsed: (parsed: Record<string, unknown>) => void,
     signal?: AbortSignal
   ): Promise<void> {
     if (signal?.aborted) return;
-    const doFetch = async (forceRefresh: boolean) => {
-      const headers = await this.buildHeaders(
+    const requestEpoch = this.authEpoch;
+    const doFetch = (forceRefresh: boolean) =>
+      this.fetchWithAuthSnapshot(
+        path,
+        { method: "GET", signal },
         { Accept: "text/event-stream" },
-        forceRefresh
+        forceRefresh,
+        requestEpoch
       );
-      return fetch(url, { method: "GET", headers, signal });
-    };
     let res: Response;
     try {
       res = await doFetch(false);
@@ -2232,7 +2289,7 @@ export class OrrenRestClient {
     signal?: AbortSignal
   ): Promise<void> {
     await this.readSseJsonStream(
-      `${this.getBaseUrl()}/artifacts/${encodeURIComponent(artifactId)}/stream${this.artifactUserQuery()}`,
+      `/artifacts/${encodeURIComponent(artifactId)}/stream${this.artifactUserQuery()}`,
       onEvent,
       signal
     );
@@ -2399,7 +2456,7 @@ export class OrrenRestClient {
     signal?: AbortSignal
   ): Promise<void> {
     await this.readSseJsonStream(
-      `${this.getBaseUrl()}/databases/${encodeURIComponent(databaseId)}/stream`,
+      `/databases/${encodeURIComponent(databaseId)}/stream`,
       (parsed) => {
         if (parsed && typeof parsed.type === "string") {
           onEvent(parsed as unknown as import("../types").OrrenDatabaseEvent);

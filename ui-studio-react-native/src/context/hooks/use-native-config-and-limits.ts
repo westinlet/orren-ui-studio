@@ -35,7 +35,10 @@ export interface UseNativeConfigAndLimitsParams {
   onUserDisabled?: (info: OrrenLimitEventInfo) => void;
 }
 
-function useNativeClientSync(clientOpts: OrrenNativeClientOptions): OrrenNativeClient {
+function useNativeClientSync(
+  clientOpts: OrrenNativeClientOptions,
+  authIdentityKey: string
+): OrrenNativeClient {
   const getClientTokenRef = useRef(clientOpts.getClientToken);
   getClientTokenRef.current = clientOpts.getClientToken;
   const hasGetClientToken = Boolean(clientOpts.getClientToken);
@@ -111,14 +114,44 @@ function useNativeClientSync(clientOpts: OrrenNativeClientOptions): OrrenNativeC
     ]
   );
 
-  const clientRef = useRef<OrrenNativeClient | null>(null);
-  if (!clientRef.current) {
-    clientRef.current = new OrrenNativeClient(normalizedClientOpts);
+  const clientInstanceKey = JSON.stringify([
+    authIdentityKey,
+    clientOpts.gatewayUrl ?? "",
+    clientOpts.proxyUrl ?? "",
+    clientOpts.embedId ?? "",
+    clientOpts.mobileEmbedId ?? "",
+    clientOpts.userId ?? "",
+    Boolean(clientOpts.useMobileAttestation),
+  ]);
+  const clientEntryRef = useRef<{
+    key: string;
+    client: OrrenNativeClient;
+    appliedOpts: OrrenNativeClientOptions;
+  } | null>(null);
+  if (
+    !clientEntryRef.current ||
+    clientEntryRef.current.key !== clientInstanceKey
+  ) {
+    clientEntryRef.current = {
+      key: clientInstanceKey,
+      client: new OrrenNativeClient(normalizedClientOpts),
+      appliedOpts: normalizedClientOpts,
+    };
   }
+  const client = clientEntryRef.current.client;
   useEffect(() => {
-    clientRef.current?.updateOptions(normalizedClientOpts);
-  }, [normalizedClientOpts]);
-  return clientRef.current;
+    if (
+      clientEntryRef.current?.client === client &&
+      clientEntryRef.current.appliedOpts === normalizedClientOpts
+    ) {
+      return;
+    }
+    client.updateOptions(normalizedClientOpts);
+    if (clientEntryRef.current?.client === client) {
+      clientEntryRef.current.appliedOpts = normalizedClientOpts;
+    }
+  }, [client, normalizedClientOpts]);
+  return client;
 }
 
 function resolveHardLockoutInfo(
@@ -242,7 +275,7 @@ export function useNativeConfigAndLimits({
   const activeIdentityRef = useRef(authIdentityKey);
   activeIdentityRef.current = authIdentityKey;
 
-  const client = useNativeClientSync(clientOpts);
+  const client = useNativeClientSync(clientOpts, authIdentityKey);
 
   const allowedOAuthOriginsKey = clientOpts.allowedOAuthOrigins?.join("|") ?? "";
   const trustedOAuthOrigins = useMemo(

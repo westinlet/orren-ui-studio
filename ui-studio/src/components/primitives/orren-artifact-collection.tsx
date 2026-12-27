@@ -29,6 +29,7 @@ export interface OrrenArtifactCollectionProps {
 
 function useArtifactCollectionActions(params: {
   client: OrrenRestClient;
+  authIdentityKeyRef: React.MutableRefObject<string>;
   selectedFolderId: string | null;
   selectedArtifactId: string | null;
   newFolderName: string;
@@ -42,6 +43,7 @@ function useArtifactCollectionActions(params: {
 }) {
   const {
     client,
+    authIdentityKeyRef,
     selectedFolderId,
     selectedArtifactId,
     newFolderName,
@@ -55,6 +57,7 @@ function useArtifactCollectionActions(params: {
   } = params;
 
   const handleCreatePage = async () => {
+    const expectedIdentity = authIdentityKeyRef.current;
     setCreatingPage(true);
     setError(null);
     try {
@@ -63,39 +66,50 @@ function useArtifactCollectionActions(params: {
         content: "# Untitled Page\n\n",
         folderId: selectedFolderId ?? undefined,
       });
+      if (authIdentityKeyRef.current !== expectedIdentity) return;
       await loadWorkspace();
+      if (authIdentityKeyRef.current !== expectedIdentity) return;
       setSelectedArtifactId(res.artifact._id);
       setView("mine");
     } catch (err) {
+      if (authIdentityKeyRef.current !== expectedIdentity) return;
       setError(err instanceof Error ? err.message : "Failed to create page.");
     } finally {
-      setCreatingPage(false);
+      if (authIdentityKeyRef.current === expectedIdentity) {
+        setCreatingPage(false);
+      }
     }
   };
 
   const handleCreateFolder = async () => {
     const name = newFolderName.trim();
     if (!name) return;
+    const expectedIdentity = authIdentityKeyRef.current;
     setError(null);
     try {
       await client.createArtifactFolder({
         name,
         parentFolderId: selectedFolderId ?? undefined,
       });
+      if (authIdentityKeyRef.current !== expectedIdentity) return;
       setNewFolderName("");
       setCreatingFolder(false);
       await loadWorkspace();
     } catch (err) {
+      if (authIdentityKeyRef.current !== expectedIdentity) return;
       setError(err instanceof Error ? err.message : "Failed to create folder.");
     }
   };
 
   const handleRestore = async (artifactId: string) => {
+    const expectedIdentity = authIdentityKeyRef.current;
     setError(null);
     try {
       await client.restoreArtifact(artifactId);
+      if (authIdentityKeyRef.current !== expectedIdentity) return;
       await loadWorkspace();
     } catch (err) {
+      if (authIdentityKeyRef.current !== expectedIdentity) return;
       setError(
         err instanceof Error ? err.message : "Failed to restore artifact."
       );
@@ -103,12 +117,15 @@ function useArtifactCollectionActions(params: {
   };
 
   const handlePurge = async (artifactId: string) => {
+    const expectedIdentity = authIdentityKeyRef.current;
     setError(null);
     try {
       await client.trashArtifact(artifactId, true);
+      if (authIdentityKeyRef.current !== expectedIdentity) return;
       if (selectedArtifactId === artifactId) setSelectedArtifactId(null);
       await loadWorkspace();
     } catch (err) {
+      if (authIdentityKeyRef.current !== expectedIdentity) return;
       setError(
         err instanceof Error ? err.message : "Failed to delete artifact."
       );
@@ -116,11 +133,14 @@ function useArtifactCollectionActions(params: {
   };
 
   const handleEmptyTrash = async () => {
+    const expectedIdentity = authIdentityKeyRef.current;
     setError(null);
     try {
       await client.emptyArtifactTrash();
+      if (authIdentityKeyRef.current !== expectedIdentity) return;
       await loadWorkspace();
     } catch (err) {
+      if (authIdentityKeyRef.current !== expectedIdentity) return;
       setError(err instanceof Error ? err.message : "Failed to empty trash.");
     }
   };
@@ -132,6 +152,85 @@ function useArtifactCollectionActions(params: {
     handlePurge,
     handleEmptyTrash,
   };
+}
+
+function useArtifactCollectionSearch(params: {
+  client: OrrenRestClient;
+  authIdentityKey: string;
+  authIdentityKeyRef: React.MutableRefObject<string>;
+  searchQuery: string;
+  typeFilter: "all" | OrrenArtifactType;
+  selectedTag: string | null;
+  searchReqSeqRef: React.MutableRefObject<number>;
+  setSearchResults: React.Dispatch<
+    React.SetStateAction<OrrenArtifactSummary[] | null>
+  >;
+  setError: React.Dispatch<React.SetStateAction<string | null>>;
+}) {
+  const {
+    client,
+    authIdentityKey,
+    authIdentityKeyRef,
+    searchQuery,
+    typeFilter,
+    selectedTag,
+    searchReqSeqRef,
+    setSearchResults,
+    setError,
+  } = params;
+
+  useEffect(() => {
+    const seq = ++searchReqSeqRef.current;
+    const expectedIdentity = authIdentityKeyRef.current;
+    const q = searchQuery.trim();
+    if (!q) {
+      setSearchResults(null);
+      return;
+    }
+    const timer = setTimeout(() => {
+      void client
+        .searchArtifacts({
+          query: q,
+          type: typeFilter === "all" ? undefined : typeFilter,
+          tag: selectedTag ?? undefined,
+          includeShared: true,
+        })
+        .then((res) => {
+          if (
+            searchReqSeqRef.current !== seq ||
+            expectedIdentity !== authIdentityKeyRef.current
+          ) {
+            return;
+          }
+          setSearchResults(res.results);
+        })
+        .catch((err) => {
+          if (
+            searchReqSeqRef.current !== seq ||
+            expectedIdentity !== authIdentityKeyRef.current
+          ) {
+            return;
+          }
+          setError(
+            err instanceof Error ? err.message : "Failed to search artifacts."
+          );
+        });
+    }, 220);
+    return () => {
+      clearTimeout(timer);
+      searchReqSeqRef.current += 1;
+    };
+  }, [
+    authIdentityKey,
+    authIdentityKeyRef,
+    client,
+    searchQuery,
+    searchReqSeqRef,
+    selectedTag,
+    setError,
+    setSearchResults,
+    typeFilter,
+  ]);
 }
 
 function useArtifactCollectionState(
@@ -163,6 +262,8 @@ function useArtifactCollectionState(
   const workspaceReqSeqRef = useRef(0);
   const searchReqSeqRef = useRef(0);
   const prevIdentityRef = useRef(authIdentityKey);
+  const authIdentityKeyRef = useRef(authIdentityKey);
+  authIdentityKeyRef.current = authIdentityKey;
 
   useEffect(() => {
     if (prevIdentityRef.current === authIdentityKey) return;
@@ -181,74 +282,64 @@ function useArtifactCollectionState(
     setSelectedArtifactId(null);
     setCreatingFolder(false);
     setNewFolderName("");
+    setCreatingPage(false);
   }, [authIdentityKey]);
 
   const loadWorkspace = useCallback(async () => {
     const seq = ++workspaceReqSeqRef.current;
-    const expectedIdentity = authIdentityKey;
+    const expectedIdentity = authIdentityKeyRef.current;
     setError(null);
     try {
       const ws = await client.listArtifactsWorkspace();
       if (
         workspaceReqSeqRef.current !== seq ||
-        expectedIdentity !== authIdentityKey
+        expectedIdentity !== authIdentityKeyRef.current
       ) {
         return;
       }
       setWorkspace(ws);
     } catch (err) {
-      if (workspaceReqSeqRef.current !== seq) return;
+      if (
+        workspaceReqSeqRef.current !== seq ||
+        expectedIdentity !== authIdentityKeyRef.current
+      ) {
+        return;
+      }
       setError(
         err instanceof Error ? err.message : "Failed to load artifacts."
       );
     } finally {
-      if (workspaceReqSeqRef.current === seq) {
+      if (
+        workspaceReqSeqRef.current === seq &&
+        expectedIdentity === authIdentityKeyRef.current
+      ) {
         setLoading(false);
       }
     }
-  }, [authIdentityKey, client]);
+  }, [client]);
 
   useEffect(() => {
     void loadWorkspace();
     return () => {
       workspaceReqSeqRef.current += 1;
     };
-  }, [loadWorkspace]);
+  }, [authIdentityKey, loadWorkspace]);
 
-  useEffect(() => {
-    const seq = ++searchReqSeqRef.current;
-    const q = searchQuery.trim();
-    if (!q) {
-      setSearchResults(null);
-      return;
-    }
-    const timer = setTimeout(() => {
-      void client
-        .searchArtifacts({
-          query: q,
-          type: typeFilter === "all" ? undefined : typeFilter,
-          tag: selectedTag ?? undefined,
-          includeShared: true,
-        })
-        .then((res) => {
-          if (searchReqSeqRef.current !== seq) return;
-          setSearchResults(res.results);
-        })
-        .catch((err) => {
-          if (searchReqSeqRef.current !== seq) return;
-          setError(
-            err instanceof Error ? err.message : "Failed to search artifacts."
-          );
-        });
-    }, 220);
-    return () => {
-      clearTimeout(timer);
-      searchReqSeqRef.current += 1;
-    };
-  }, [authIdentityKey, client, searchQuery, selectedTag, typeFilter]);
+  useArtifactCollectionSearch({
+    client,
+    authIdentityKey,
+    authIdentityKeyRef,
+    searchQuery,
+    typeFilter,
+    selectedTag,
+    searchReqSeqRef,
+    setSearchResults,
+    setError,
+  });
 
   const actions = useArtifactCollectionActions({
     client,
+    authIdentityKeyRef,
     selectedFolderId,
     selectedArtifactId,
     newFolderName,

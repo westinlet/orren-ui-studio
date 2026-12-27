@@ -102,6 +102,9 @@ function isGenImageDescriptor(t: OrrenToolCallDescriptor): boolean {
 function getMcpConnectAllowedOrigins(
   orrenCtx: OrrenContextValue | null
 ): string[] {
+  if (orrenCtx?.trustedOAuthOrigins) {
+    return orrenCtx.trustedOAuthOrigins;
+  }
   if (orrenCtx?.client) {
     return orrenCtx.client.getTrustedOrigins();
   }

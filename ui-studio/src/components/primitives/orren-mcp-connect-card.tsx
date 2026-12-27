@@ -94,7 +94,13 @@ export function OrrenMcpConnectCard({
   onConnected,
   className,
 }: OrrenMcpConnectCardProps) {
-  const { mode, client, refreshMcpConnectLink, refreshActiveSession } = useOrren();
+  const {
+    mode,
+    client,
+    trustedOAuthOrigins,
+    refreshMcpConnectLink,
+    refreshActiveSession,
+  } = useOrren();
   const [authorizing, setAuthorizing] = useState(false);
   const [justConnected, setJustConnected] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -182,11 +188,13 @@ export function OrrenMcpConnectCard({
       }
     }
 
-    const allowedOrigins = client
-      ? client.getTrustedOrigins()
-      : typeof window !== "undefined" && window.location?.origin
-        ? [window.location.origin]
-        : [];
+    const allowedOrigins =
+      trustedOAuthOrigins ??
+      (client
+        ? client.getTrustedOrigins()
+        : typeof window !== "undefined" && window.location?.origin
+          ? [window.location.origin]
+          : []);
     const validated = resolveValidatedOAuthUrl(targetUrl, allowedOrigins);
     if (!validated) {
       setAuthorizing(false);

@@ -256,6 +256,45 @@ function DatabaseGridTable({
   );
 }
 
+function DatabaseInsertRowForm({
+  columns,
+  draftRow,
+  onChangeField,
+  onSubmit,
+}: {
+  columns: OrrenDatabaseTable["columns"];
+  draftRow: Record<string, string>;
+  onChangeField: (columnName: string, value: string) => void;
+  onSubmit: (e: React.FormEvent) => void;
+}) {
+  return (
+    <form
+      onSubmit={onSubmit}
+      className="flex flex-wrap items-end gap-2 border-b p-2.5"
+      style={{ borderColor: "var(--orren-border)" }}
+    >
+      {columns.slice(0, 6).map((c) => (
+        <label key={c.columnId} className="flex flex-col gap-0.5">
+          <span className="font-mono text-[10px] opacity-70">{c.name}</span>
+          <input
+            className="h-7 w-28 rounded border bg-transparent px-1.5 text-xs"
+            style={{ borderColor: "var(--orren-border)" }}
+            value={draftRow[c.name] ?? ""}
+            onChange={(e) => onChangeField(c.name, e.target.value)}
+          />
+        </label>
+      ))}
+      <button
+        type="submit"
+        className="h-7 rounded px-2.5 font-medium text-white"
+        style={{ backgroundColor: "var(--orren-accent)" }}
+      >
+        Add
+      </button>
+    </form>
+  );
+}
+
 export function OrrenDatabaseTableGrid({
   client,
   databaseId,
@@ -276,6 +315,8 @@ export function OrrenDatabaseTableGrid({
   const [addingRow, setAddingRow] = useState(false);
   const [draftRow, setDraftRow] = useState<Record<string, string>>({});
   const loadSeqRef = useRef(0);
+  const authIdentityKeyRef = useRef(authIdentityKey);
+  authIdentityKeyRef.current = authIdentityKey;
 
   const validColumnNames = useMemo(
     () => new Set(["_id", ...table.columns.map((c) => c.name)]),
@@ -312,6 +353,7 @@ export function OrrenDatabaseTableGrid({
   const load = useCallback(
     async (cursor?: string) => {
       const seq = ++loadSeqRef.current;
+      const expectedIdentity = authIdentityKeyRef.current;
       setLoading(true);
       setError(null);
       try {
@@ -323,27 +365,37 @@ export function OrrenDatabaseTableGrid({
                 value: debouncedSearchText,
               }
             : undefined;
-        const expectedIdentity = authIdentityKey;
         const res = await client.queryDatabaseTable(databaseId, table._id, {
           where,
           limit: 50,
           cursor,
           includeTotalCount: true,
         });
-        if (loadSeqRef.current !== seq || expectedIdentity !== authIdentityKey) {
+        if (
+          loadSeqRef.current !== seq ||
+          expectedIdentity !== authIdentityKeyRef.current
+        ) {
           return;
         }
         setResult(res);
       } catch (err) {
-        if (loadSeqRef.current !== seq) return;
+        if (
+          loadSeqRef.current !== seq ||
+          expectedIdentity !== authIdentityKeyRef.current
+        ) {
+          return;
+        }
         setError(err instanceof Error ? err.message : "Failed to load rows.");
       } finally {
-        if (loadSeqRef.current === seq) {
+        if (
+          loadSeqRef.current === seq &&
+          expectedIdentity === authIdentityKeyRef.current
+        ) {
           setLoading(false);
         }
       }
     },
-    [authIdentityKey, client, databaseId, table._id, effectiveSearchCol, debouncedSearchText]
+    [client, databaseId, table._id, effectiveSearchCol, debouncedSearchText]
   );
 
   useEffect(() => {
@@ -351,20 +403,23 @@ export function OrrenDatabaseTableGrid({
     return () => {
       loadSeqRef.current += 1;
     };
-  }, [load, refreshSignal]);
+  }, [authIdentityKey, load, refreshSignal]);
 
   const handleInsert = async (e: React.FormEvent) => {
     e.preventDefault();
+    const expectedIdentity = authIdentityKeyRef.current;
     try {
       const data: Record<string, unknown> = {};
       for (const col of table.columns) {
         if (draftRow[col.name]) data[col.name] = draftRow[col.name];
       }
       await client.insertDatabaseRow(databaseId, table._id, data);
+      if (authIdentityKeyRef.current !== expectedIdentity) return;
       setAddingRow(false);
       setDraftRow({});
       await load(undefined);
     } catch (err) {
+      if (authIdentityKeyRef.current !== expectedIdentity) return;
       setError(err instanceof Error ? err.message : "Failed to insert row.");
     }
   };
@@ -383,32 +438,14 @@ export function OrrenDatabaseTableGrid({
       />
 
       {addingRow && (
-        <form
+        <DatabaseInsertRowForm
+          columns={table.columns}
+          draftRow={draftRow}
+          onChangeField={(name, value) =>
+            setDraftRow((prev) => ({ ...prev, [name]: value }))
+          }
           onSubmit={handleInsert}
-          className="flex flex-wrap items-end gap-2 border-b p-2.5"
-          style={{ borderColor: "var(--orren-border)" }}
-        >
-          {table.columns.slice(0, 6).map((c) => (
-            <label key={c.columnId} className="flex flex-col gap-0.5">
-              <span className="font-mono text-[10px] opacity-70">{c.name}</span>
-              <input
-                className="h-7 w-28 rounded border bg-transparent px-1.5 text-xs"
-                style={{ borderColor: "var(--orren-border)" }}
-                value={draftRow[c.name] ?? ""}
-                onChange={(e) =>
-                  setDraftRow((prev) => ({ ...prev, [c.name]: e.target.value }))
-                }
-              />
-            </label>
-          ))}
-          <button
-            type="submit"
-            className="h-7 rounded px-2.5 font-medium text-white"
-            style={{ backgroundColor: "var(--orren-accent)" }}
-          >
-            Add
-          </button>
-        </form>
+        />
       )}
 
       {error && (
@@ -420,10 +457,15 @@ export function OrrenDatabaseTableGrid({
         loading={loading}
         rows={result?.rows ?? []}
         onDeleteRow={(id) => {
+          const expectedIdentity = authIdentityKeyRef.current;
           void client
             .deleteDatabaseRow(databaseId, table._id, id)
-            .then(() => load(undefined))
+            .then(() => {
+              if (authIdentityKeyRef.current !== expectedIdentity) return;
+              return load(undefined);
+            })
             .catch((err) => {
+              if (authIdentityKeyRef.current !== expectedIdentity) return;
               setError(
                 err instanceof Error ? err.message : "Failed to delete row."
               );
@@ -524,6 +566,8 @@ function useDatabasePanelState(params: {
   const [liveTick, setLiveTick] = useState(0);
   const dbReqSeqRef = useRef(0);
   const snapshotReqSeqRef = useRef(0);
+  const authIdentityKeyRef = useRef(authIdentityKey);
+  authIdentityKeyRef.current = authIdentityKey;
 
   useEffect(() => {
     dbReqSeqRef.current += 1;
@@ -538,11 +582,14 @@ function useDatabasePanelState(params: {
 
   const loadDb = useCallback(async () => {
     const seq = ++dbReqSeqRef.current;
-    const expectedIdentity = authIdentityKey;
+    const expectedIdentity = authIdentityKeyRef.current;
     setError(null);
     try {
       const res = await client.getDatabase(databaseId);
-      if (dbReqSeqRef.current !== seq || expectedIdentity !== authIdentityKey) {
+      if (
+        dbReqSeqRef.current !== seq ||
+        expectedIdentity !== authIdentityKeyRef.current
+      ) {
         return;
       }
       setDatabase(res.database);
@@ -553,19 +600,24 @@ function useDatabasePanelState(params: {
           : (res.tables[0]?._id ?? null)
       );
     } catch (err) {
-      if (dbReqSeqRef.current !== seq) return;
+      if (
+        dbReqSeqRef.current !== seq ||
+        expectedIdentity !== authIdentityKeyRef.current
+      ) {
+        return;
+      }
       setError(
         err instanceof Error ? err.message : "Failed to load database."
       );
     }
-  }, [authIdentityKey, client, databaseId]);
+  }, [client, databaseId]);
 
   useEffect(() => {
     void loadDb();
     return () => {
       dbReqSeqRef.current += 1;
     };
-  }, [loadDb, refreshSignal, liveTick]);
+  }, [authIdentityKey, loadDb, refreshSignal, liveTick]);
 
   useEffect(() => {
     if (initialTableId) setSelectedTableId(initialTableId);
@@ -573,10 +625,14 @@ function useDatabasePanelState(params: {
 
   useEffect(() => {
     const ac = new AbortController();
+    const expectedIdentity = authIdentityKeyRef.current;
     void client
       .subscribeDatabaseStream(
         databaseId,
-        () => setLiveTick((n) => n + 1),
+        () => {
+          if (authIdentityKeyRef.current !== expectedIdentity) return;
+          setLiveTick((n) => n + 1);
+        },
         ac.signal
       )
       .catch(() => {});
@@ -586,14 +642,25 @@ function useDatabasePanelState(params: {
   useEffect(() => {
     if (tab !== "snapshots") return;
     const seq = ++snapshotReqSeqRef.current;
+    const expectedIdentity = authIdentityKeyRef.current;
     void client
       .listDatabaseSnapshots(databaseId, selectedTableId ?? undefined)
       .then((res) => {
-        if (snapshotReqSeqRef.current !== seq) return;
+        if (
+          snapshotReqSeqRef.current !== seq ||
+          expectedIdentity !== authIdentityKeyRef.current
+        ) {
+          return;
+        }
         setSnapshots(res.snapshots);
       })
       .catch((err) => {
-        if (snapshotReqSeqRef.current !== seq) return;
+        if (
+          snapshotReqSeqRef.current !== seq ||
+          expectedIdentity !== authIdentityKeyRef.current
+        ) {
+          return;
+        }
         setError(
           err instanceof Error ? err.message : "Failed to load snapshots."
         );
@@ -629,6 +696,8 @@ export function OrrenDatabasePanel({
 }: OrrenDatabasePanelProps) {
   const orrenCtx = useOptionalOrren();
   const authIdentityKey = propAuthIdentityKey ?? orrenCtx?.authIdentityKey ?? "";
+  const authIdentityKeyRef = useRef(authIdentityKey);
+  authIdentityKeyRef.current = authIdentityKey;
   const {
     database,
     tables,
@@ -762,10 +831,15 @@ export function OrrenDatabasePanel({
           <DatabaseSnapshotsTab
             snapshots={snapshots}
             onRestore={(snapshotId) => {
+              const expectedIdentity = authIdentityKeyRef.current;
               void client
                 .restoreDatabaseSnapshot(databaseId, snapshotId)
-                .then(() => setLiveTick((n) => n + 1))
+                .then(() => {
+                  if (authIdentityKeyRef.current !== expectedIdentity) return;
+                  setLiveTick((n) => n + 1);
+                })
                 .catch((err) => {
+                  if (authIdentityKeyRef.current !== expectedIdentity) return;
                   setError(
                     err instanceof Error
                       ? err.message
@@ -799,16 +873,24 @@ export function OrrenDatabaseCollection({
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const listReqSeqRef = useRef(0);
+  const authIdentityKeyRef = useRef(authIdentityKey);
+  authIdentityKeyRef.current = authIdentityKey;
 
   useEffect(() => {
     const seq = ++listReqSeqRef.current;
+    const expectedIdentity = authIdentityKeyRef.current;
     setDatabases([]);
     setSelectedId(null);
     setError(null);
     void client
       .listDatabases({ scope })
       .then((res) => {
-        if (listReqSeqRef.current !== seq) return;
+        if (
+          listReqSeqRef.current !== seq ||
+          expectedIdentity !== authIdentityKeyRef.current
+        ) {
+          return;
+        }
         setDatabases(res.databases);
         setSelectedId((prev) =>
           prev && res.databases.some((db) => db._id === prev)
@@ -817,7 +899,12 @@ export function OrrenDatabaseCollection({
         );
       })
       .catch((err) => {
-        if (listReqSeqRef.current !== seq) return;
+        if (
+          listReqSeqRef.current !== seq ||
+          expectedIdentity !== authIdentityKeyRef.current
+        ) {
+          return;
+        }
         setError(
           err instanceof Error ? err.message : "Failed to load databases."
         );

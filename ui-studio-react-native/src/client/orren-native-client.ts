@@ -618,14 +618,30 @@ export class OrrenNativeClient {
     }
   }
 
+  private createAuthEpochAbortError(): Error {
+    const err = new Error(
+      "Authentication identity changed while request was in flight."
+    );
+    err.name = "AbortError";
+    return err;
+  }
+
   public async buildRequestHeaders(
     method: string,
     pathWithQuery: string,
     extraHeaders?: Record<string, string>,
-    forceRefreshToken = false
+    forceRefreshToken = false,
+    expectedEpoch?: number
   ): Promise<Record<string, string>> {
+    const requestEpoch = expectedEpoch ?? this.authEpoch;
+    const traceparent = this.opts.traceparent;
+    const tracestate = this.opts.tracestate;
+    const getTraceHeaders = this.opts.getTraceHeaders;
     const headers: Record<string, string> = { ...(extraHeaders ?? {}) };
     const token = await this.resolveAccessToken(forceRefreshToken);
+    if (this.authEpoch !== requestEpoch) {
+      throw this.createAuthEpochAbortError();
+    }
     if (token) {
       headers.Authorization = `Bearer ${token}`;
       if (this.tokenRequiresPoP) {
@@ -647,17 +663,23 @@ export class OrrenNativeClient {
           pathname: gatewayPathname,
           accessToken: token,
         });
+        if (this.authEpoch !== requestEpoch) {
+          throw this.createAuthEpochAbortError();
+        }
       }
     }
-    if (this.opts.traceparent) {
-      headers.traceparent = this.opts.traceparent;
+    if (traceparent) {
+      headers.traceparent = traceparent;
     }
-    if (this.opts.tracestate) {
-      headers.tracestate = this.opts.tracestate;
+    if (tracestate) {
+      headers.tracestate = tracestate;
     }
-    if (this.opts.getTraceHeaders) {
+    if (getTraceHeaders) {
       try {
-        const dynamicHeaders = await this.opts.getTraceHeaders();
+        const dynamicHeaders = await getTraceHeaders();
+        if (this.authEpoch !== requestEpoch) {
+          throw this.createAuthEpochAbortError();
+        }
         if (dynamicHeaders && typeof dynamicHeaders === "object") {
           for (const [key, val] of Object.entries(dynamicHeaders)) {
             const lower = key.toLowerCase();
@@ -670,7 +692,10 @@ export class OrrenNativeClient {
             }
           }
         }
-      } catch {
+      } catch (err) {
+        if (err instanceof Error && err.name === "AbortError") {
+          throw err;
+        }
         // Ignore dynamic trace header errors so requests are never blocked
       }
     }
@@ -682,6 +707,7 @@ export class OrrenNativeClient {
     path: string,
     body?: unknown
   ): Promise<T> {
+    const requestEpoch = this.authEpoch;
     const apiBase = this.getApiBaseUrl();
     const url = `${apiBase}${path}`;
     const execute = async (forceRefresh: boolean) => {
@@ -689,8 +715,12 @@ export class OrrenNativeClient {
         method,
         path,
         body !== undefined ? { "Content-Type": "application/json" } : undefined,
-        forceRefresh
+        forceRefresh,
+        requestEpoch
       );
+      if (this.authEpoch !== requestEpoch) {
+        throw this.createAuthEpochAbortError();
+      }
       return fetch(url, {
         method,
         headers,
@@ -700,6 +730,9 @@ export class OrrenNativeClient {
 
     let res = await execute(false);
     if (res.status === 401 && !this.opts.authToken && !this.opts.proxyUrl) {
+      if (this.authEpoch !== requestEpoch) {
+        throw this.createAuthEpochAbortError();
+      }
       res = await execute(true);
     }
 
@@ -724,6 +757,27 @@ export class OrrenNativeClient {
     return this.requestJson<OrrenEndUserStatus>("GET", `/embed/me/status${suffix}`);
   }
 
+  private emitJsonStreamFallback(
+    parsedJson: Record<string, unknown>,
+    body: unknown | undefined,
+    onEvent: (event: OrrenStreamEvent) => void
+  ): void {
+    if (parsedJson.steered === true) {
+      const bodyObj =
+        body && typeof body === "object"
+          ? (body as { content?: unknown })
+          : null;
+      onEvent({
+        type: "steer_injected",
+        ...(typeof bodyObj?.content === "string"
+          ? { content: bodyObj.content }
+          : {}),
+      });
+    } else {
+      onEvent({ type: "turn_complete" });
+    }
+  }
+
   private async streamSseAttempt(
     method: string,
     path: string,
@@ -732,6 +786,7 @@ export class OrrenNativeClient {
     forceRefresh: boolean,
     signal?: AbortSignal
   ): Promise<void> {
+    const requestEpoch = this.authEpoch;
     const apiBase = this.getApiBaseUrl();
     const url = `${apiBase}${path}`;
     const headers = await this.buildRequestHeaders(
@@ -741,8 +796,12 @@ export class OrrenNativeClient {
         Accept: "text/event-stream",
         ...(body !== undefined ? { "Content-Type": "application/json" } : {}),
       },
-      forceRefresh
+      forceRefresh,
+      requestEpoch
     );
+    if (this.authEpoch !== requestEpoch) {
+      throw this.createAuthEpochAbortError();
+    }
 
     if (typeof XMLHttpRequest !== "undefined") {
       await new Promise<void>((resolve, reject) => {
@@ -812,20 +871,7 @@ export class OrrenNativeClient {
               } catch {
                 // ignore malformed JSON
               }
-              if (parsedJson.steered === true) {
-                const bodyObj =
-                  body && typeof body === "object"
-                    ? (body as { content?: unknown })
-                    : null;
-                onEvent({
-                  type: "steer_injected",
-                  ...(typeof bodyObj?.content === "string"
-                    ? { content: bodyObj.content }
-                    : {}),
-                });
-              } else {
-                onEvent({ type: "turn_complete" });
-              }
+              this.emitJsonStreamFallback(parsedJson, body, onEvent);
               resolve();
               return;
             }
@@ -892,20 +938,7 @@ export class OrrenNativeClient {
         string,
         unknown
       >;
-      if (parsedJson.steered === true) {
-        const bodyObj =
-          body && typeof body === "object"
-            ? (body as { content?: unknown })
-            : null;
-        onEvent({
-          type: "steer_injected",
-          ...(typeof bodyObj?.content === "string"
-            ? { content: bodyObj.content }
-            : {}),
-        });
-      } else {
-        onEvent({ type: "turn_complete" });
-      }
+      this.emitJsonStreamFallback(parsedJson, body, onEvent);
       return;
     }
     const reader = res.body.getReader();
@@ -1410,10 +1443,21 @@ export class OrrenNativeClient {
     sessionId: string,
     fileId: string
   ): Promise<{ uri: string; headers: Record<string, string> }> {
+    const requestEpoch = this.authEpoch;
+    const apiBase = this.getApiBaseUrl();
     const path = this.getFileDownloadPath(sessionId, fileId);
-    const headers = await this.buildRequestHeaders("GET", path);
+    const headers = await this.buildRequestHeaders(
+      "GET",
+      path,
+      undefined,
+      false,
+      requestEpoch
+    );
+    if (this.authEpoch !== requestEpoch) {
+      throw this.createAuthEpochAbortError();
+    }
     return {
-      uri: `${this.getApiBaseUrl()}${path}`,
+      uri: `${apiBase}${path}`,
       headers,
     };
   }
@@ -1547,6 +1591,7 @@ export class OrrenNativeClient {
     markdown?: string;
     error?: string;
   }> {
+    const requestEpoch = this.authEpoch;
     const apiBase = this.getApiBaseUrl();
     const path = `/artifacts/${encodeURIComponent(artifactId)}`;
     const url = `${apiBase}${path}`;
@@ -1555,8 +1600,12 @@ export class OrrenNativeClient {
         "PATCH",
         path,
         { "Content-Type": "application/json" },
-        forceRefresh
+        forceRefresh,
+        requestEpoch
       );
+      if (this.authEpoch !== requestEpoch) {
+        throw this.createAuthEpochAbortError();
+      }
       return fetch(url, {
         method: "PATCH",
         headers,
@@ -1566,6 +1615,9 @@ export class OrrenNativeClient {
 
     let res = await execute(false);
     if (res.status === 401 && !this.opts.authToken && !this.opts.proxyUrl) {
+      if (this.authEpoch !== requestEpoch) {
+        throw this.createAuthEpochAbortError();
+      }
       res = await execute(true);
     }
 

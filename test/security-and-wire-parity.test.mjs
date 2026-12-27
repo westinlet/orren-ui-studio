@@ -227,7 +227,7 @@ function createRnTestStubPlugin() {
       }));
       b.onLoad({ filter: /.*/, namespace: "stub-rn" }, () => ({
         contents: `
-          export const Platform = { OS: "ios" };
+          export const Platform = { OS: "ios", select: (o) => o.ios ?? o.default };
           export const NativeModules = {};
           export const Linking = { openURL: async () => {} };
           export const useColorScheme = () => "light";
@@ -764,9 +764,13 @@ test("Web SDK: authEpoch prevents token bleed & relative proxyUrl VNC WS resolve
       getClientToken: async () => "token_for_user_b",
     });
     releaseUserA("token_for_user_a");
-    await reqA;
+    await assert.rejects(
+      () => reqA,
+      (err) => err instanceof Error && err.name === "AbortError"
+    );
     await webClient.listAgents();
     assert.equal(capturedAuthHeaders.includes("Bearer token_for_user_a"), false);
+    assert.equal(capturedAuthHeaders.length, 1);
     assert.ok(capturedAuthHeaders.every((h) => h === "Bearer token_for_user_b"));
 
     // Relative proxyUrl resolves against window.location.origin
@@ -2091,4 +2095,452 @@ test("Web & RN providers expose reactive trustedOAuthOrigins, reset artifact pan
     "utf8"
   );
   assert.ok(rnMcpCardSrc.includes("trustedOAuthOrigins"));
+
+  const webMsgToolsSrc = fs.readFileSync(
+    path.join(
+      rootDir,
+      "ui-studio",
+      "src",
+      "components",
+      "primitives",
+      "parts",
+      "message-item-tools.tsx"
+    ),
+    "utf8"
+  );
+  assert.ok(webMsgToolsSrc.includes("orrenCtx?.trustedOAuthOrigins"));
+
+  const webMcpCardSrc = fs.readFileSync(
+    path.join(
+      rootDir,
+      "ui-studio",
+      "src",
+      "components",
+      "primitives",
+      "orren-mcp-connect-card.tsx"
+    ),
+    "utf8"
+  );
+  assert.ok(webMcpCardSrc.includes("trustedOAuthOrigins"));
+});
+
+function createSyncClientHookRuntime() {
+  const states = [];
+  const refs = [];
+  const memos = [];
+  const effects = [];
+  let sIdx = 0;
+  let rIdx = 0;
+  let mIdx = 0;
+  let eIdx = 0;
+  const depsChanged = (a, b) =>
+    !a || !b || a.length !== b.length || a.some((v, i) => !Object.is(v, b[i]));
+  return {
+    hooks: {
+      useState(init) {
+        const i = sIdx++;
+        if (!(i in states)) {
+          states[i] = typeof init === "function" ? init() : init;
+        }
+        return [
+          states[i],
+          (next) => {
+            states[i] = typeof next === "function" ? next(states[i]) : next;
+          },
+        ];
+      },
+      useRef(init) {
+        const i = rIdx++;
+        if (!(i in refs)) refs[i] = { current: init };
+        return refs[i];
+      },
+      useMemo(fn, deps) {
+        const i = mIdx++;
+        if (!(i in memos) || depsChanged(memos[i].deps, deps)) {
+          memos[i] = { deps, value: fn() };
+        }
+        return memos[i].value;
+      },
+      useCallback(fn, deps) {
+        return this.useMemo(() => fn, deps);
+      },
+      useEffect(fn, deps) {
+        const i = eIdx++;
+        const prev = effects[i];
+        if (!prev || depsChanged(prev.deps, deps)) {
+          effects[i] = { fn, deps, cleanup: prev?.cleanup, pending: true };
+        }
+      },
+    },
+    resetCursors() {
+      sIdx = 0;
+      rIdx = 0;
+      mIdx = 0;
+      eIdx = 0;
+    },
+    runEffects() {
+      for (const rec of effects) {
+        if (rec?.pending) {
+          rec.pending = false;
+          rec.cleanup?.();
+          const next = rec.fn();
+          rec.cleanup = typeof next === "function" ? next : undefined;
+        }
+      }
+    },
+  };
+}
+
+test("Web & RN config hooks recreate client synchronously on authIdentityKey switch before child useEffect runs", async () => {
+  const { build } = await import("esbuild");
+  const webRt = createSyncClientHookRuntime();
+  const rnRt = createSyncClientHookRuntime();
+  globalThis.__syncWebHooks = webRt.hooks;
+  globalThis.__syncRnHooks = rnRt.hooks;
+
+  const makeHookStubPlugin = (globalKey) => ({
+    name: `stub-${globalKey}`,
+    setup(b) {
+      b.onResolve({ filter: /^react$/ }, () => ({ path: "react", namespace: "rh" }));
+      b.onResolve({ filter: /^react-native$/ }, () => ({ path: "rn", namespace: "rnm" }));
+      b.onLoad({ filter: /.*/, namespace: "rh" }, () => ({
+        contents: `
+          const h = globalThis.${globalKey};
+          export const useState = (...a) => h.useState(...a);
+          export const useRef = (...a) => h.useRef(...a);
+          export const useMemo = (...a) => h.useMemo(...a);
+          export const useCallback = (...a) => h.useCallback(...a);
+          export const useEffect = (...a) => h.useEffect(...a);
+          export default {};
+        `,
+        loader: "js",
+      }));
+      b.onLoad({ filter: /.*/, namespace: "rnm" }, () => ({
+        contents: `
+          export const Platform = { OS: "ios", select: (o) => o.ios ?? o.default };
+          export const NativeModules = {};
+          export const Linking = { openURL: async () => {} };
+          export const useColorScheme = () => "light";
+          export default {};
+        `,
+        loader: "js",
+      }));
+    },
+  });
+
+  const [webBuilt, rnBuilt] = await Promise.all([
+    build({
+      entryPoints: [
+        path.join(rootDir, "ui-studio", "src", "context", "hooks", "use-embed-config.ts"),
+      ],
+      bundle: true,
+      write: false,
+      format: "esm",
+      platform: "node",
+      plugins: [makeHookStubPlugin("__syncWebHooks")],
+    }),
+    build({
+      entryPoints: [
+        path.join(
+          rootDir,
+          "ui-studio-react-native",
+          "src",
+          "context",
+          "hooks",
+          "use-native-config-and-limits.ts"
+        ),
+      ],
+      bundle: true,
+      write: false,
+      format: "esm",
+      platform: "node",
+      plugins: [makeHookStubPlugin("__syncRnHooks")],
+    }),
+  ]);
+
+  const { useEmbedConfig } = await import(
+    `data:text/javascript;base64,${Buffer.from(webBuilt.outputFiles[0].text).toString("base64")}`
+  );
+  const { useNativeConfigAndLimits } = await import(
+    `data:text/javascript;base64,${Buffer.from(rnBuilt.outputFiles[0].text).toString("base64")}`
+  );
+
+  const captured = [];
+  const origFetch = globalThis.fetch;
+  globalThis.fetch = async (url, init) => {
+    const hdrs = init?.headers ?? {};
+    captured.push({
+      url: String(url),
+      auth: hdrs.Authorization || hdrs.authorization || "",
+      org: hdrs["X-Organization-Id"] || "",
+    });
+    return new Response(JSON.stringify({ agents: [], allowed: true }), {
+      status: 200,
+      headers: { "content-type": "application/json" },
+    });
+  };
+
+  try {
+    // 1. Web: User A -> User B switch creates fresh client synchronously BEFORE parent useEffect
+    webRt.resetCursors();
+    const webA = useEmbedConfig(
+      {
+        mode: "live",
+        gatewayUrl: "https://gw-a.example",
+        organizationId: "org_a",
+        userId: "user_a",
+        authToken: "tok_user_a",
+        children: null,
+      },
+      "id_user_a"
+    );
+    const clientA = webA.clientRef.current;
+    webRt.runEffects();
+    await new Promise((r) => setTimeout(r, 0));
+    captured.length = 0;
+
+    webRt.resetCursors();
+    const webB = useEmbedConfig(
+      {
+        mode: "live",
+        gatewayUrl: "https://gw-b.example",
+        organizationId: "org_b",
+        userId: "user_b",
+        authToken: "tok_user_b",
+        children: null,
+      },
+      "id_user_b"
+    );
+    const clientB = webB.clientRef.current;
+    assert.notEqual(clientB, clientA, "Web client must be recreated synchronously on identity switch");
+    // Simulate child useEffect firing BEFORE parent useEffect!
+    await clientB.listAgents();
+    assert.equal(captured.length, 1);
+    assert.equal(captured[0].url, "https://gw-b.example/v1/agents");
+    assert.equal(captured[0].auth, "Bearer tok_user_b");
+    assert.equal(captured[0].org, "org_b");
+
+    // 2. RN: User A -> User B switch creates fresh client synchronously BEFORE parent useEffect
+    captured.length = 0;
+    rnRt.resetCursors();
+    const rnA = useNativeConfigAndLimits({
+      clientOpts: {
+        gatewayUrl: "https://gw-a.example",
+        userId: "user_a",
+        authToken: "rn_tok_a",
+      },
+      authIdentityKey: "rn_id_a",
+      designPreview: false,
+      selectedAgentId: null,
+      setAgents: () => {},
+      setSelectedAgentId: () => {},
+      setError: () => {},
+    });
+    rnRt.runEffects();
+    await new Promise((r) => setTimeout(r, 0));
+    captured.length = 0;
+
+    rnRt.resetCursors();
+    const rnB = useNativeConfigAndLimits({
+      clientOpts: {
+        gatewayUrl: "https://gw-b.example",
+        userId: "user_b",
+        authToken: "rn_tok_b",
+      },
+      authIdentityKey: "rn_id_b",
+      designPreview: false,
+      selectedAgentId: null,
+      setAgents: () => {},
+      setSelectedAgentId: () => {},
+      setError: () => {},
+    });
+    assert.notEqual(rnB.client, rnA.client, "RN client must be recreated synchronously on identity switch");
+    // Simulate child useEffect firing BEFORE parent useEffect!
+    await rnB.client.listAgents();
+    assert.equal(captured.length, 1);
+    assert.equal(captured[0].url, "https://gw-b.example/v1/agents");
+    assert.equal(captured[0].auth, "Bearer rn_tok_b");
+  } finally {
+    globalThis.fetch = origFetch;
+    delete globalThis.__syncWebHooks;
+    delete globalThis.__syncRnHooks;
+  }
+});
+
+test("Web & RN clients abort in-flight request if authEpoch changes while resolving token or baseUrl", async () => {
+  const { OrrenRestClient } = await import(pathToFileURL(webDistEsm).href);
+  const { build } = await import("esbuild");
+  const rnBuilt = await build({
+    entryPoints: [
+      path.join(
+        rootDir,
+        "ui-studio-react-native",
+        "src",
+        "client",
+        "orren-native-client.ts"
+      ),
+    ],
+    bundle: true,
+    write: false,
+    format: "esm",
+    platform: "node",
+    plugins: [createRnTestStubPlugin()],
+  });
+  const { OrrenNativeClient } = await import(
+    `data:text/javascript;base64,${Buffer.from(rnBuilt.outputFiles[0].text).toString("base64")}`
+  );
+
+  let releaseWeb;
+  const webTokPromise = new Promise((r) => {
+    releaseWeb = r;
+  });
+  let releaseRn;
+  const rnTokPromise = new Promise((r) => {
+    releaseRn = r;
+  });
+
+  const fetched = [];
+  const origFetch = globalThis.fetch;
+  globalThis.fetch = async (url, init) => {
+    fetched.push({ url: String(url), headers: init?.headers ?? {} });
+    return new Response(JSON.stringify({ agents: [] }), {
+      status: 200,
+      headers: { "content-type": "application/json" },
+    });
+  };
+  try {
+    const webClient = new OrrenRestClient({
+      gatewayUrl: "https://gw-a.example",
+      organizationId: "org_a",
+      getClientToken: async () => webTokPromise,
+    });
+    const pendingWeb = webClient.listAgents();
+    webClient.updateOptions({
+      gatewayUrl: "https://gw-b.example",
+      organizationId: "org_b",
+      authToken: "tok_b",
+    });
+    releaseWeb("tok_a");
+    await assert.rejects(() => pendingWeb, (e) => e instanceof Error && e.name === "AbortError");
+    assert.equal(fetched.length, 0, "Stale Web request must abort before fetch");
+
+    const rnClient = new OrrenNativeClient({
+      gatewayUrl: "https://gw-a.example",
+      getClientToken: async () => rnTokPromise,
+    });
+    const pendingRn = rnClient.listAgents();
+    rnClient.updateOptions({
+      gatewayUrl: "https://gw-b.example",
+      authToken: "rn_tok_b",
+    });
+    releaseRn("rn_tok_a");
+    await assert.rejects(() => pendingRn, (e) => e instanceof Error && e.name === "AbortError");
+    assert.equal(fetched.length, 0, "Stale RN request must abort before fetch");
+  } finally {
+    globalThis.fetch = origFetch;
+  }
+});
+
+test("Web message-item-tools prefers reactive trustedOAuthOrigins and secondary panels guard async work with authIdentityKeyRef", async () => {
+  const fs = await import("node:fs");
+  const { build } = await import("esbuild");
+
+  // 1. Runtime check: buildVisibleToolNodes prefers orrenCtx.trustedOAuthOrigins over client.getTrustedOrigins()
+  const msgToolsBuilt = await build({
+    entryPoints: [
+      path.join(
+        rootDir,
+        "ui-studio",
+        "src",
+        "components",
+        "primitives",
+        "parts",
+        "message-item-tools.tsx"
+      ),
+    ],
+    bundle: true,
+    write: false,
+    format: "esm",
+    platform: "node",
+    jsx: "automatic",
+    plugins: [
+      {
+        name: "stub-msg-tools",
+        setup(b) {
+          b.onResolve(
+            { filter: /^(react|react\/jsx-runtime|lucide-react|\.\.\/orren-.*|\.\/message-item-subagent|\.\.\/\.\.\/\.\.\/context\/orren-provider)$/ },
+            (args) => ({ path: args.path, namespace: "mt-stub" })
+          );
+          b.onLoad({ filter: /.*/, namespace: "mt-stub" }, () => ({
+            contents: `
+              export const Fragment = "Fragment";
+              export const jsx = (type, props) => ({ type, props });
+              export const jsxs = (type, props) => ({ type, props });
+              export const Waypoints = () => null;
+              export const OrrenToolCallCard = "OrrenToolCallCard";
+              export const OrrenToolCallGroup = "OrrenToolCallGroup";
+              export const OrrenMcpConnectCard = "OrrenMcpConnectCard";
+              export const OrrenToolApprovalCard = "OrrenToolApprovalCard";
+              export const OrrenUserQuestionCard = "OrrenUserQuestionCard";
+              export const OrrenFeedbackCard = "OrrenFeedbackCard";
+              export const OrrenGeneratedImageCard = "OrrenGeneratedImageCard";
+              export const OrrenArtifactCard = "OrrenArtifactCard";
+              export const OrrenDatabaseCard = "OrrenDatabaseCard";
+              export const OrrenSubagentTraceCard = "OrrenSubagentTraceCard";
+              export default { Fragment };
+            `,
+            loader: "js",
+          }));
+        },
+      },
+    ],
+  });
+  const { buildVisibleToolNodes } = await import(
+    `data:text/javascript;base64,${Buffer.from(msgToolsBuilt.outputFiles[0].text).toString("base64")}`
+  );
+  const makeConnectTool = (url) => ({
+    toolCallId: "tc_1",
+    toolName: "connect_mcp_server",
+    result: JSON.stringify({
+      type: "orren_mcp_oauth_connect",
+      mcpServerId: "srv_1",
+      serverName: "Linear",
+      connectUrl: url,
+    }),
+    done: true,
+  });
+  const baseParams = {
+    behavior: { toolCallsDisplay: "detailed" },
+    subagentDisplay: "hidden",
+    shouldGroupTools: false,
+    orrenCtx: {
+      trustedOAuthOrigins: ["https://reactive-oauth.example"],
+      client: { getTrustedOrigins: () => ["https://stale-client.example"] },
+    },
+  };
+  const reactiveNodes = buildVisibleToolNodes({
+    ...baseParams,
+    allTools: [makeConnectTool("https://reactive-oauth.example/api/mcp-oauth/start?t=1")],
+  });
+  assert.equal(reactiveNodes[0]?.type, "OrrenMcpConnectCard");
+  const staleNodes = buildVisibleToolNodes({
+    ...baseParams,
+    allTools: [makeConnectTool("https://stale-client.example/api/mcp-oauth/start?t=1")],
+  });
+  assert.notEqual(staleNodes[0]?.type, "OrrenMcpConnectCard");
+
+  // 2. Secondary panels guard async reads and mutations via authIdentityKeyRef.current (zero dead closure checks)
+  for (const rel of [
+    ["ui-studio", "src", "components", "primitives", "orren-artifact-collection.tsx"],
+    ["ui-studio", "src", "components", "primitives", "orren-databases.tsx"],
+    ["ui-studio-react-native", "src", "components", "primitives", "orren-artifacts.tsx"],
+  ]) {
+    const src = fs.readFileSync(path.join(rootDir, ...rel), "utf8");
+    assert.ok(src.includes("authIdentityKeyRef.current"), `Missing authIdentityKeyRef.current in ${rel.join("/")}`);
+    assert.equal(
+      /\bexpectedIdentity\s*!==\s*authIdentityKey\b(?!\s*\.\s*current)/.test(src),
+      false,
+      `Found dead closure identity comparison in ${rel.join("/")}`
+    );
+  }
 });

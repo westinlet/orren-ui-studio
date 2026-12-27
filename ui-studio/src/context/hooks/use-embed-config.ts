@@ -4,7 +4,7 @@ import {
   deriveAuthIdentityKey,
   deriveTrustedOAuthOrigins,
 } from "@westinlet/orren-core";
-import { OrrenRestClient } from "../../client/orren-client";
+import { OrrenRestClient, type OrrenRestClientOptions } from "../../client/orren-client";
 import { themeToCssVariables } from "../../lib/utils";
 import {
   DEFAULT_ORREN_EMBED_CONFIG,
@@ -188,7 +188,8 @@ function useEndUserLimitState(
 
 function useOrrenRestClientSync(
   props: OrrenProviderProps,
-  effectiveSelectedAgentId: string | null
+  effectiveSelectedAgentId: string | null,
+  authIdentityKey: string
 ) {
   const {
     gatewayUrl,
@@ -230,53 +231,92 @@ function useOrrenRestClientSync(
   }, [hasGetTraceHeaders]);
 
   const allowedOAuthOriginsKey = allowedOAuthOrigins?.join("|") ?? "";
-  const clientRef = useRef<OrrenRestClient | null>(null);
-  const clientOptions = {
-    gatewayUrl,
-    proxyUrl,
-    appOrigin,
-    allowedOAuthOrigins,
-    getClientToken: stableGetClientToken,
-    authToken,
-    publicEmbedId,
-    organizationId,
-    agentId: effectiveSelectedAgentId ?? undefined,
-    listSessionsAllAgents,
-    environment,
-    environmentId,
-    branchId,
-    versionId,
-    userId,
-    traceparent,
-    tracestate,
-    getTraceHeaders: stableGetTraceHeaders,
-  };
-  if (!clientRef.current) {
-    clientRef.current = new OrrenRestClient(clientOptions);
-  }
-  useEffect(() => {
-    clientRef.current?.updateOptions(clientOptions);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [
-    gatewayUrl,
-    proxyUrl,
-    appOrigin,
-    allowedOAuthOriginsKey,
-    stableGetClientToken,
-    authToken,
-    publicEmbedId,
-    organizationId,
-    effectiveSelectedAgentId,
-    listSessionsAllAgents,
-    environment,
-    environmentId,
-    branchId,
-    versionId,
-    userId,
-    traceparent,
-    tracestate,
-    stableGetTraceHeaders,
+  const normalizedAllowedOAuthOrigins = useMemo(
+    () => (allowedOAuthOriginsKey ? allowedOAuthOriginsKey.split("|") : undefined),
+    [allowedOAuthOriginsKey]
+  );
+  const normalizedClientOpts = useMemo<OrrenRestClientOptions>(
+    () => ({
+      gatewayUrl,
+      proxyUrl,
+      appOrigin,
+      allowedOAuthOrigins: normalizedAllowedOAuthOrigins,
+      getClientToken: stableGetClientToken,
+      authToken,
+      publicEmbedId,
+      organizationId,
+      agentId: effectiveSelectedAgentId ?? undefined,
+      listSessionsAllAgents,
+      environment,
+      environmentId,
+      branchId,
+      versionId,
+      userId,
+      traceparent,
+      tracestate,
+      getTraceHeaders: stableGetTraceHeaders,
+    }),
+    [
+      gatewayUrl,
+      proxyUrl,
+      appOrigin,
+      normalizedAllowedOAuthOrigins,
+      stableGetClientToken,
+      authToken,
+      publicEmbedId,
+      organizationId,
+      effectiveSelectedAgentId,
+      listSessionsAllAgents,
+      environment,
+      environmentId,
+      branchId,
+      versionId,
+      userId,
+      traceparent,
+      tracestate,
+      stableGetTraceHeaders,
+    ]
+  );
+
+  const clientInstanceKey = JSON.stringify([
+    authIdentityKey,
+    gatewayUrl ?? "",
+    proxyUrl ?? "",
+    organizationId ?? "",
+    publicEmbedId ?? "",
+    userId ?? "",
   ]);
+  const clientEntryRef = useRef<{
+    key: string;
+    client: OrrenRestClient;
+    appliedOpts: OrrenRestClientOptions;
+  } | null>(null);
+  const clientRef = useRef<OrrenRestClient | null>(null);
+  if (
+    !clientEntryRef.current ||
+    clientEntryRef.current.key !== clientInstanceKey
+  ) {
+    clientEntryRef.current = {
+      key: clientInstanceKey,
+      client: new OrrenRestClient(normalizedClientOpts),
+      appliedOpts: normalizedClientOpts,
+    };
+  }
+  const activeClient = clientEntryRef.current.client;
+  clientRef.current = activeClient;
+
+  useEffect(() => {
+    if (
+      clientEntryRef.current?.client === activeClient &&
+      clientEntryRef.current.appliedOpts === normalizedClientOpts
+    ) {
+      return;
+    }
+    activeClient.updateOptions(normalizedClientOpts);
+    if (clientEntryRef.current?.client === activeClient) {
+      clientEntryRef.current.appliedOpts = normalizedClientOpts;
+    }
+  }, [activeClient, normalizedClientOpts]);
 
   const hasLiveCredentials = Boolean(
     proxyUrl || hasGetClientToken || authToken || publicEmbedId
@@ -414,10 +454,6 @@ export function useEmbedConfig(
     [agents, effectiveSelectedAgentId]
   );
 
-  const { clientRef, hasLiveCredentials } = useOrrenRestClientSync(
-    props,
-    effectiveSelectedAgentId
-  );
   const computedAuthIdentityKey = useMemo(
     () =>
       deriveAuthIdentityKey({
@@ -431,6 +467,12 @@ export function useEmbedConfig(
     [authToken, userId, organizationId, publicEmbedId, proxyUrl, gatewayUrl]
   );
   const authIdentityKey = providedAuthIdentityKey ?? computedAuthIdentityKey;
+
+  const { clientRef, hasLiveCredentials } = useOrrenRestClientSync(
+    props,
+    effectiveSelectedAgentId,
+    authIdentityKey
+  );
 
   useEffect(() => {
     setFetchedAgents([]);
