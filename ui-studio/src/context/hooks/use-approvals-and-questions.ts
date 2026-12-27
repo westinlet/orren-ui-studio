@@ -48,39 +48,43 @@ export interface UseApprovalsAndQuestionsParams {
   refreshSessions: () => Promise<void>;
 }
 
+function isClientInvalidated(client: OrrenRestClient | null | undefined): boolean {
+  return Boolean(
+    client &&
+      typeof client.isAuthInvalidated === "function" &&
+      client.isAuthInvalidated()
+  );
+}
+
+function isAbortError(err: unknown): boolean {
+  return err instanceof Error && err.name === "AbortError";
+}
+
 async function runResumedStream(
   p: UseApprovalsAndQuestionsParams,
   sessionId: string,
+  isStale: () => boolean,
   streamFn: (
     onEvent: (ev: OrrenStreamEvent) => void,
     signal: AbortSignal
   ) => Promise<void>
 ): Promise<boolean> {
-  const epoch = p.sessionEpoch.current;
   p.abortRef.current?.abort();
   p.setIsRunning(true);
   const controller = new AbortController();
   p.abortRef.current = controller;
   try {
     await streamFn((ev) => {
-      if (
-        p.sessionEpoch.current !== epoch ||
-        p.abortRef.current !== controller ||
-        controller.signal.aborted
-      ) {
+      if (isStale() || p.abortRef.current !== controller || controller.signal.aborted) {
         return;
       }
       p.handleStreamEvent(ev);
     }, controller.signal);
-    if (
-      p.sessionEpoch.current !== epoch ||
-      p.abortRef.current !== controller ||
-      controller.signal.aborted
-    ) {
+    if (isStale() || p.abortRef.current !== controller || controller.signal.aborted) {
       return false;
     }
     await p.loadSessionSteps(sessionId, false);
-    if (p.sessionEpoch.current !== epoch) return false;
+    if (isStale()) return false;
     void p.refreshSessions();
     return true;
   } finally {
@@ -173,7 +177,8 @@ function applyPreviewToolApproval(
 }
 
 function useFeedbackActions(
-  paramsRef: React.MutableRefObject<UseApprovalsAndQuestionsParams>
+  paramsRef: React.MutableRefObject<UseApprovalsAndQuestionsParams>,
+  authIdentityKeyRef: React.MutableRefObject<string | undefined>
 ) {
   const [submittingFeedbackKey, setSubmittingFeedbackKey] = useState<string | null>(
     null
@@ -198,6 +203,24 @@ function useFeedbackActions(
           : payload.questionId
             ? `q:${payload.questionId}`
             : "session";
+      const capturedClient = p.clientRef.current;
+      const capturedSessionId = p.activeSessionId;
+      const capturedEpoch = p.sessionEpoch.current;
+      const capturedIdentity = authIdentityKeyRef.current;
+      const isStale = () =>
+        paramsRef.current.sessionEpoch.current !== capturedEpoch ||
+        authIdentityKeyRef.current !== capturedIdentity ||
+        isClientInvalidated(capturedClient);
+      if (p.mode !== "preview") {
+        if (
+          !capturedClient ||
+          !p.hasLiveCredentials ||
+          !capturedSessionId ||
+          isClientInvalidated(capturedClient)
+        ) {
+          return null;
+        }
+      }
       setSubmittingFeedbackKey(key);
       p.setError(null);
       try {
@@ -232,8 +255,6 @@ function useFeedbackActions(
           });
           return fakeRecord;
         }
-        const client = p.clientRef.current;
-        if (!client || !p.hasLiveCredentials || !p.activeSessionId) return null;
 
         const isPendingBlocking = Boolean(
           payload.questionId &&
@@ -246,9 +267,9 @@ function useFeedbackActions(
           p.setPendingQuestions((prev) =>
             prev.filter((q) => q.questionId !== payload.questionId)
           );
-          await runResumedStream(p, p.activeSessionId, (onEvent, signal) =>
-            client.submitBlockingFeedbackStream(
-              p.activeSessionId!,
+          await runResumedStream(p, capturedSessionId!, isStale, (onEvent, signal) =>
+            capturedClient!.submitBlockingFeedbackStream(
+              capturedSessionId!,
               {
                 scope: payload.scope,
                 rating: payload.rating,
@@ -265,7 +286,11 @@ function useFeedbackActions(
           return null;
         }
 
-        const res = await client.submitSessionFeedback(p.activeSessionId, payload);
+        const res = await capturedClient!.submitSessionFeedback(
+          capturedSessionId!,
+          payload
+        );
+        if (isStale()) return null;
         const saved = res.feedback;
         p.setSessionFeedbackList((prev) =>
           prev.some((i) => i.feedbackId === saved.feedbackId)
@@ -279,19 +304,39 @@ function useFeedbackActions(
         }
         return saved;
       } catch (err) {
-        p.setError(err instanceof Error ? err.message : "Failed to submit feedback.");
+        if (!isStale() && !isAbortError(err)) {
+          p.setError(err instanceof Error ? err.message : "Failed to submit feedback.");
+        }
         return null;
       } finally {
-        setSubmittingFeedbackKey(null);
+        if (!isStale()) setSubmittingFeedbackKey(null);
       }
     },
-    [paramsRef]
+    [authIdentityKeyRef, paramsRef]
   );
 
   const deleteFeedback = useCallback(
     async (feedbackId: string) => {
       const p = paramsRef.current;
       if (p.readOnly || !feedbackId) return;
+      const capturedClient = p.clientRef.current;
+      const capturedSessionId = p.activeSessionId;
+      const capturedEpoch = p.sessionEpoch.current;
+      const capturedIdentity = authIdentityKeyRef.current;
+      const isStale = () =>
+        paramsRef.current.sessionEpoch.current !== capturedEpoch ||
+        authIdentityKeyRef.current !== capturedIdentity ||
+        isClientInvalidated(capturedClient);
+      if (p.mode !== "preview") {
+        if (
+          !capturedClient ||
+          !p.hasLiveCredentials ||
+          !capturedSessionId ||
+          isClientInvalidated(capturedClient)
+        ) {
+          return;
+        }
+      }
       setSubmittingFeedbackKey(`del:${feedbackId}`);
       p.setError(null);
       try {
@@ -301,20 +346,20 @@ function useFeedbackActions(
           );
           return;
         }
-        if (!p.clientRef.current || !p.hasLiveCredentials || !p.activeSessionId) {
-          return;
-        }
-        await p.clientRef.current.deleteSessionFeedback(p.activeSessionId, feedbackId);
+        await capturedClient!.deleteSessionFeedback(capturedSessionId!, feedbackId);
+        if (isStale()) return;
         p.setSessionFeedbackList((prev) =>
           prev.filter((i) => i.feedbackId !== feedbackId)
         );
       } catch (err) {
-        p.setError(err instanceof Error ? err.message : "Failed to remove feedback.");
+        if (!isStale() && !isAbortError(err)) {
+          p.setError(err instanceof Error ? err.message : "Failed to remove feedback.");
+        }
       } finally {
-        setSubmittingFeedbackKey(null);
+        if (!isStale()) setSubmittingFeedbackKey(null);
       }
     },
-    [paramsRef]
+    [authIdentityKeyRef, paramsRef]
   );
 
   return { submittingFeedbackKey, submitFeedback, deleteFeedback };
@@ -339,7 +384,13 @@ function useApprovalPreferences(
   const refreshToolApprovalPreferences = useCallback(async () => {
     const p = paramsRef.current;
     if (p.mode === "preview") return;
-    if (!p.clientRef.current || !p.hasLiveCredentials || p.isAnonymousUser) {
+    const capturedClient = p.clientRef.current;
+    if (
+      !capturedClient ||
+      !p.hasLiveCredentials ||
+      p.isAnonymousUser ||
+      isClientInvalidated(capturedClient)
+    ) {
       setToolApprovalPreferences([]);
       setToolApprovalPreferencesLoading(false);
       return;
@@ -350,11 +401,11 @@ function useApprovalPreferences(
     try {
       const targetAgentId =
         p.activeSessionDoc?.agentId ?? p.effectiveSelectedAgentId ?? undefined;
-      const res =
-        await p.clientRef.current.listToolApprovalPreferences(targetAgentId);
+      const res = await capturedClient.listToolApprovalPreferences(targetAgentId);
       if (
         authIdentityKeyRef.current !== capturedAuthKey ||
         paramsRef.current.sessionEpoch.current !== capturedEpoch ||
+        isClientInvalidated(capturedClient) ||
         !paramsRef.current.hasLiveCredentials ||
         paramsRef.current.isAnonymousUser
       ) {
@@ -399,6 +450,12 @@ function useApprovalPreferences(
       const p = paramsRef.current;
       if (p.readOnly || !preferenceId) return;
       const capturedAuthKey = authIdentityKeyRef.current;
+      const capturedClient = p.clientRef.current;
+      if (p.mode !== "preview") {
+        if (!capturedClient || !p.hasLiveCredentials || isClientInvalidated(capturedClient)) {
+          return;
+        }
+      }
       setRevokingPreferenceId(preferenceId);
       p.setError(null);
       try {
@@ -408,14 +465,24 @@ function useApprovalPreferences(
           );
           return;
         }
-        if (!p.clientRef.current || !p.hasLiveCredentials) return;
-        await p.clientRef.current.revokeToolApprovalPreference(preferenceId);
-        if (authIdentityKeyRef.current !== capturedAuthKey) return;
+        await capturedClient!.revokeToolApprovalPreference(preferenceId);
+        if (
+          authIdentityKeyRef.current !== capturedAuthKey ||
+          isClientInvalidated(capturedClient)
+        ) {
+          return;
+        }
         setToolApprovalPreferences((prev) =>
           prev.filter((pref) => pref.preferenceId !== preferenceId)
         );
       } catch (err) {
-        if (authIdentityKeyRef.current !== capturedAuthKey) return;
+        if (
+          authIdentityKeyRef.current !== capturedAuthKey ||
+          isClientInvalidated(capturedClient) ||
+          isAbortError(err)
+        ) {
+          return;
+        }
         p.setError(
           err instanceof Error
             ? err.message
@@ -470,19 +537,33 @@ function applyPreviewUserQuestion(
   );
 }
 
-export function useApprovalsAndQuestions(params: UseApprovalsAndQuestionsParams) {
-  const paramsRef = useRef(params);
-  paramsRef.current = params;
+function captureApprovalGuard(
+  paramsRef: React.MutableRefObject<UseApprovalsAndQuestionsParams>,
+  authIdentityKeyRef: React.MutableRefObject<string | undefined>
+) {
+  const p = paramsRef.current;
+  const capturedClient = p.clientRef.current;
+  const capturedSessionId = p.activeSessionId;
+  const capturedEpoch = p.sessionEpoch.current;
+  const capturedIdentity = authIdentityKeyRef.current;
+  return {
+    client: capturedClient,
+    sessionId: capturedSessionId,
+    isStale: () =>
+      paramsRef.current.sessionEpoch.current !== capturedEpoch ||
+      authIdentityKeyRef.current !== capturedIdentity ||
+      isClientInvalidated(capturedClient),
+  };
+}
 
-  const {
-    toolApprovalPreferences,
-    setToolApprovalPreferences,
-    toolApprovalPreferencesLoading,
-    revokingPreferenceId,
-    refreshToolApprovalPreferences,
-    revokeToolApprovalPreference,
-  } = useApprovalPreferences(params, paramsRef);
-
+function useApprovalAndQuestionResolvers(
+  paramsRef: React.MutableRefObject<UseApprovalsAndQuestionsParams>,
+  authIdentityKeyRef: React.MutableRefObject<string | undefined>,
+  refreshToolApprovalPreferences: () => Promise<void>,
+  setToolApprovalPreferences: React.Dispatch<
+    React.SetStateAction<OrrenToolApprovalPreference[]>
+  >
+) {
   const resolveToolApproval = useCallback(
     async (
       approvalId: string,
@@ -494,6 +575,17 @@ export function useApprovalsAndQuestions(params: UseApprovalsAndQuestionsParams)
     ) => {
       const p = paramsRef.current;
       if (p.readOnly || !approvalId) return;
+      const guard = captureApprovalGuard(paramsRef, authIdentityKeyRef);
+      if (p.mode !== "preview") {
+        if (
+          !guard.client ||
+          !p.hasLiveCredentials ||
+          !guard.sessionId ||
+          isClientInvalidated(guard.client)
+        ) {
+          return;
+        }
+      }
       p.setError(null);
       p.setResolvingApprovalId(approvalId);
       const scope = payload.scope ?? "once";
@@ -507,8 +599,6 @@ export function useApprovalsAndQuestions(params: UseApprovalsAndQuestionsParams)
           );
           return;
         }
-        const client = p.clientRef.current;
-        if (!client || !p.hasLiveCredentials || !p.activeSessionId) return;
 
         const optimisticStatus =
           payload.decision === "approve" ? "approved" : "denied";
@@ -534,39 +624,46 @@ export function useApprovalsAndQuestions(params: UseApprovalsAndQuestionsParams)
           p.abortRef.current && !p.abortRef.current.signal.aborted
         );
         if (hasOpenStream) {
-          await client.resolveApproval(p.activeSessionId, approvalId, {
+          await guard.client!.resolveApproval(guard.sessionId!, approvalId, {
             decision: payload.decision,
             scope,
             reason: payload.reason,
             async: true,
           });
+          if (guard.isStale()) return;
           if (payload.decision === "approve" && scope === "always") {
             void refreshToolApprovalPreferences();
           }
           return;
         }
 
-        const finished = await runResumedStream(p, p.activeSessionId, (onEvent, signal) =>
-          client.resolveApprovalStream(
-            p.activeSessionId!,
-            approvalId,
-            { decision: payload.decision, scope, reason: payload.reason },
-            onEvent,
-            signal
-          )
+        const finished = await runResumedStream(
+          p,
+          guard.sessionId!,
+          guard.isStale,
+          (onEvent, signal) =>
+            guard.client!.resolveApprovalStream(
+              guard.sessionId!,
+              approvalId,
+              { decision: payload.decision, scope, reason: payload.reason },
+              onEvent,
+              signal
+            )
         );
-        if (finished && payload.decision === "approve" && scope === "always") {
+        if (!guard.isStale() && finished && payload.decision === "approve" && scope === "always") {
           void refreshToolApprovalPreferences();
         }
       } catch (err) {
-        p.setError(
-          err instanceof Error ? err.message : "Failed to resolve tool approval."
-        );
+        if (!guard.isStale() && !isAbortError(err)) {
+          p.setError(
+            err instanceof Error ? err.message : "Failed to resolve tool approval."
+          );
+        }
       } finally {
-        p.setResolvingApprovalId(null);
+        if (!guard.isStale()) p.setResolvingApprovalId(null);
       }
     },
-    [refreshToolApprovalPreferences, setToolApprovalPreferences]
+    [authIdentityKeyRef, paramsRef, refreshToolApprovalPreferences, setToolApprovalPreferences]
   );
 
   const resolveUserQuestion = useCallback(
@@ -580,6 +677,17 @@ export function useApprovalsAndQuestions(params: UseApprovalsAndQuestionsParams)
     ) => {
       const p = paramsRef.current;
       if (p.readOnly || !questionId) return;
+      const guard = captureApprovalGuard(paramsRef, authIdentityKeyRef);
+      if (p.mode !== "preview") {
+        if (
+          !guard.client ||
+          !p.hasLiveCredentials ||
+          !guard.sessionId ||
+          isClientInvalidated(guard.client)
+        ) {
+          return;
+        }
+      }
       p.setError(null);
       p.setResolvingQuestionId(questionId);
       const nextStatus = payload.action === "dismiss" ? "dismissed" : "answered";
@@ -588,8 +696,6 @@ export function useApprovalsAndQuestions(params: UseApprovalsAndQuestionsParams)
           applyPreviewUserQuestion(p, questionId, payload, nextStatus);
           return;
         }
-        const client = p.clientRef.current;
-        if (!client || !p.hasLiveCredentials || !p.activeSessionId) return;
 
         p.setPendingQuestions((prev) =>
           prev.filter((q) => q.questionId !== questionId)
@@ -609,15 +715,15 @@ export function useApprovalsAndQuestions(params: UseApprovalsAndQuestionsParams)
           p.abortRef.current && !p.abortRef.current.signal.aborted
         );
         if (hasOpenStream) {
-          await client.resolveQuestion(p.activeSessionId, questionId, {
+          await guard.client!.resolveQuestion(guard.sessionId!, questionId, {
             ...payload,
             async: true,
           });
           return;
         }
-        await runResumedStream(p, p.activeSessionId, (onEvent, signal) =>
-          client.resolveQuestionStream(
-            p.activeSessionId!,
+        await runResumedStream(p, guard.sessionId!, guard.isStale, (onEvent, signal) =>
+          guard.client!.resolveQuestionStream(
+            guard.sessionId!,
             questionId,
             payload,
             onEvent,
@@ -625,15 +731,43 @@ export function useApprovalsAndQuestions(params: UseApprovalsAndQuestionsParams)
           )
         );
       } catch (err) {
-        p.setError(err instanceof Error ? err.message : "Failed to submit response.");
+        if (!guard.isStale() && !isAbortError(err)) {
+          p.setError(err instanceof Error ? err.message : "Failed to submit response.");
+        }
       } finally {
-        p.setResolvingQuestionId(null);
+        if (!guard.isStale()) p.setResolvingQuestionId(null);
       }
     },
-    []
+    [authIdentityKeyRef, paramsRef]
   );
 
-  const feedback = useFeedbackActions(paramsRef);
+  return { resolveToolApproval, resolveUserQuestion };
+}
+
+export function useApprovalsAndQuestions(params: UseApprovalsAndQuestionsParams) {
+  const paramsRef = useRef(params);
+  paramsRef.current = params;
+  const authIdentityKeyRef = useRef(params.authIdentityKey);
+  authIdentityKeyRef.current = params.authIdentityKey;
+
+  const {
+    toolApprovalPreferences,
+    setToolApprovalPreferences,
+    toolApprovalPreferencesLoading,
+    revokingPreferenceId,
+    refreshToolApprovalPreferences,
+    revokeToolApprovalPreference,
+  } = useApprovalPreferences(params, paramsRef);
+
+  const { resolveToolApproval, resolveUserQuestion } =
+    useApprovalAndQuestionResolvers(
+      paramsRef,
+      authIdentityKeyRef,
+      refreshToolApprovalPreferences,
+      setToolApprovalPreferences
+    );
+
+  const feedback = useFeedbackActions(paramsRef, authIdentityKeyRef);
 
   const sessionFeedback = useMemo(() => {
     const candidates = params.sessionFeedbackList.filter(

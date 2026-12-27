@@ -151,7 +151,7 @@ export function OrrenProvider(props: OrrenProviderProps) {
   });
 
   const stream = useNativeStream({
-    client: env.client, config: env.config, readOnly, designPreview, agents,
+    client: env.client, authIdentityKey, config: env.config, readOnly, designPreview, agents,
     selectedAgentId, activeSessionId, stepsLength: steps.length, streamAbortRef,
     sessionEpochRef,
     clientContext, getTurnContext, setActiveSessionId, setSessions: sess.setSessions,

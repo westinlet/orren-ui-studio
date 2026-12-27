@@ -41,8 +41,97 @@ export interface UseNativeSessionsParams {
   onSessionChange?: (session: OrrenSession | null) => void;
 }
 
+function isNativeClientInvalidated(client: OrrenNativeClient): boolean {
+  return (
+    typeof client.isAuthInvalidated === "function" &&
+    client.isAuthInvalidated()
+  );
+}
+
+function isAbortError(err: unknown): boolean {
+  return err instanceof Error && err.name === "AbortError";
+}
+
+function useNativeArchiveActions(
+  params: UseNativeSessionsParams,
+  authIdentityKeyRef: React.MutableRefObject<string>,
+  refreshSessions: () => Promise<void>,
+  loadSessionDetail: (sessionId: string) => Promise<void>
+) {
+  const { client, activeSessionId, sessionEpochRef, reportError } = params;
+
+  const archiveSession = useCallback(
+    async (sessionId: string) => {
+      const capturedClient = client;
+      const capturedEpoch = sessionEpochRef.current;
+      const capturedIdentity = authIdentityKeyRef.current;
+      if (isNativeClientInvalidated(capturedClient)) return;
+      const isStale = () =>
+        sessionEpochRef.current !== capturedEpoch ||
+        authIdentityKeyRef.current !== capturedIdentity ||
+        isNativeClientInvalidated(capturedClient);
+      try {
+        await capturedClient.archiveSession(sessionId);
+        if (isStale()) return;
+        await refreshSessions();
+        if (isStale()) return;
+        if (sessionId === activeSessionId) await loadSessionDetail(sessionId);
+      } catch (err) {
+        if (!isStale() && !isAbortError(err)) {
+          reportError(err);
+        }
+      }
+    },
+    [
+      activeSessionId,
+      authIdentityKeyRef,
+      client,
+      loadSessionDetail,
+      refreshSessions,
+      reportError,
+      sessionEpochRef,
+    ]
+  );
+
+  const unarchiveSession = useCallback(
+    async (sessionId: string) => {
+      const capturedClient = client;
+      const capturedEpoch = sessionEpochRef.current;
+      const capturedIdentity = authIdentityKeyRef.current;
+      if (isNativeClientInvalidated(capturedClient)) return;
+      const isStale = () =>
+        sessionEpochRef.current !== capturedEpoch ||
+        authIdentityKeyRef.current !== capturedIdentity ||
+        isNativeClientInvalidated(capturedClient);
+      try {
+        await capturedClient.unarchiveSession(sessionId);
+        if (isStale()) return;
+        await refreshSessions();
+        if (isStale()) return;
+        if (sessionId === activeSessionId) await loadSessionDetail(sessionId);
+      } catch (err) {
+        if (!isStale() && !isAbortError(err)) {
+          reportError(err);
+        }
+      }
+    },
+    [
+      activeSessionId,
+      authIdentityKeyRef,
+      client,
+      loadSessionDetail,
+      refreshSessions,
+      reportError,
+      sessionEpochRef,
+    ]
+  );
+
+  return { archiveSession, unarchiveSession };
+}
+
 function useSessionLifecycleActions(
   params: UseNativeSessionsParams,
+  authIdentityKeyRef: React.MutableRefObject<string>,
   setSessions: React.Dispatch<React.SetStateAction<OrrenSession[]>>,
   refreshSessions: () => Promise<void>,
   loadSessionDetail: (sessionId: string) => Promise<void>
@@ -97,7 +186,13 @@ function useSessionLifecycleActions(
   );
 
   const startNewSession = useCallback(async () => {
+    const capturedClient = client;
+    const capturedIdentity = authIdentityKeyRef.current;
     const epoch = ++sessionEpochRef.current;
+    const isStale = () =>
+      sessionEpochRef.current !== epoch ||
+      authIdentityKeyRef.current !== capturedIdentity ||
+      isNativeClientInvalidated(capturedClient);
     streamAbortRef.current?.abort();
     setError(null);
     setPendingApprovals([]);
@@ -110,20 +205,22 @@ function useSessionLifecycleActions(
       onSessionChange?.(null);
       return;
     }
+    if (isNativeClientInvalidated(capturedClient)) return;
     try {
-      const created = await client.createSession({
+      const created = await capturedClient.createSession({
         agentId: selectedAgentId ?? undefined,
       });
-      if (sessionEpochRef.current !== epoch) return;
+      if (isStale()) return;
       setSessions((prev) => [created, ...prev]);
       setActiveSessionId(created._id);
       setSteps([]);
       onSessionChange?.(created);
     } catch (err) {
-      if (sessionEpochRef.current !== epoch) return;
+      if (isStale() || isAbortError(err)) return;
       reportError(err);
     }
   }, [
+    authIdentityKeyRef,
     client,
     config.layout.centeredStart,
     designPreview,
@@ -146,50 +243,55 @@ function useSessionLifecycleActions(
     async (agentId: string) => {
       setSelectedAgentId(agentId);
       if (designPreview || !activeSessionId || isStreaming) return;
+      const capturedClient = client;
+      const capturedSessionId = activeSessionId;
+      const capturedEpoch = sessionEpochRef.current;
+      const capturedIdentity = authIdentityKeyRef.current;
+      if (isNativeClientInvalidated(capturedClient)) return;
+      const isStale = () =>
+        sessionEpochRef.current !== capturedEpoch ||
+        authIdentityKeyRef.current !== capturedIdentity ||
+        isNativeClientInvalidated(capturedClient);
       try {
-        const res = await client.switchSessionAgent(activeSessionId, agentId);
+        const res = await capturedClient.switchSessionAgent(
+          capturedSessionId,
+          agentId
+        );
+        if (isStale()) return;
         setSessions((prev) =>
           prev.map((s) => (s._id === res.session._id ? res.session : s))
         );
       } catch (err) {
-        reportError(err);
+        if (!isStale() && !isAbortError(err)) {
+          reportError(err);
+        }
       }
     },
-    [activeSessionId, client, designPreview, isStreaming, reportError, setSelectedAgentId, setSessions]
+    [
+      activeSessionId,
+      authIdentityKeyRef,
+      client,
+      designPreview,
+      isStreaming,
+      reportError,
+      sessionEpochRef,
+      setSelectedAgentId,
+      setSessions,
+    ]
   );
 
-  const archiveSession = useCallback(
-    async (sessionId: string) => {
-      try {
-        await client.archiveSession(sessionId);
-        await refreshSessions();
-        if (sessionId === activeSessionId) await loadSessionDetail(sessionId);
-      } catch (err) {
-        reportError(err);
-      }
-    },
-    [activeSessionId, client, loadSessionDetail, refreshSessions, reportError]
-  );
-
-  const unarchiveSession = useCallback(
-    async (sessionId: string) => {
-      try {
-        await client.unarchiveSession(sessionId);
-        await refreshSessions();
-        if (sessionId === activeSessionId) await loadSessionDetail(sessionId);
-      } catch (err) {
-        reportError(err);
-      }
-    },
-    [activeSessionId, client, loadSessionDetail, refreshSessions, reportError]
+  const archiveActions = useNativeArchiveActions(
+    params,
+    authIdentityKeyRef,
+    refreshSessions,
+    loadSessionDetail
   );
 
   return {
     selectSession,
     startNewSession,
     selectAgent,
-    archiveSession,
-    unarchiveSession,
+    ...archiveActions,
   };
 }
 
@@ -289,6 +391,8 @@ export function useNativeSessions(params: UseNativeSessionsParams) {
     OrrenPersistentAgentSummary[]
   >([]);
 
+  const authIdentityKeyRef = useRef(authIdentityKey);
+  authIdentityKeyRef.current = authIdentityKey;
   const reportErrorRef = useRef(reportError);
   reportErrorRef.current = reportError;
   const onSessionChangeRef = useRef(onSessionChange);
@@ -297,8 +401,13 @@ export function useNativeSessions(params: UseNativeSessionsParams) {
   useNativeIdentityReset(params, setSessions, setPersistentAgents);
 
   const refreshSessions = useCallback(async () => {
-    if (designPreview) return;
+    if (designPreview || isNativeClientInvalidated(client)) return;
     const epoch = sessionEpochRef.current;
+    const capturedIdentity = authIdentityKeyRef.current;
+    const isStale = () =>
+      sessionEpochRef.current !== epoch ||
+      authIdentityKeyRef.current !== capturedIdentity ||
+      isNativeClientInvalidated(client);
     setIsLoadingSessions(true);
     try {
       const list = await client.listSessions({
@@ -306,14 +415,14 @@ export function useNativeSessions(params: UseNativeSessionsParams) {
         search: sessionSearch.trim() || undefined,
         archiveFilter,
       });
-      if (sessionEpochRef.current !== epoch) return;
+      if (isStale()) return;
       setSessions(list);
     } catch (err) {
-      if (sessionEpochRef.current === epoch) {
+      if (!isStale() && !isAbortError(err)) {
         reportErrorRef.current(err);
       }
     } finally {
-      if (sessionEpochRef.current === epoch) {
+      if (!isStale()) {
         setIsLoadingSessions(false);
       }
     }
@@ -345,12 +454,17 @@ export function useNativeSessions(params: UseNativeSessionsParams) {
 
   const loadSessionDetail = useCallback(
     async (sessionId: string) => {
-      if (designPreview) return;
+      if (designPreview || isNativeClientInvalidated(client)) return;
       const epoch = sessionEpochRef.current;
+      const capturedIdentity = authIdentityKeyRef.current;
+      const isStale = () =>
+        sessionEpochRef.current !== epoch ||
+        authIdentityKeyRef.current !== capturedIdentity ||
+        isNativeClientInvalidated(client);
       setIsLoadingSteps(true);
       try {
         const data = await client.getSession(sessionId);
-        if (sessionEpochRef.current !== epoch) return;
+        if (isStale()) return;
         setSteps(normalizeGatewaySteps(data.steps ?? []));
         setPendingApprovals(data.pendingApprovals ?? []);
         setPendingQuestions(data.pendingQuestions ?? []);
@@ -363,10 +477,10 @@ export function useNativeSessions(params: UseNativeSessionsParams) {
         if (data.session.agentId) setSelectedAgentId(data.session.agentId);
         onSessionChangeRef.current?.(data.session);
       } catch (err) {
-        if (sessionEpochRef.current !== epoch) return;
+        if (isStale() || isAbortError(err)) return;
         reportErrorRef.current(err);
       } finally {
-        if (sessionEpochRef.current === epoch) {
+        if (!isStale()) {
           setIsLoadingSteps(false);
         }
       }
@@ -384,14 +498,19 @@ export function useNativeSessions(params: UseNativeSessionsParams) {
   );
 
   const refreshPersistentAgents = useCallback(async () => {
-    if (designPreview) return;
+    if (designPreview || isNativeClientInvalidated(client)) return;
     const epoch = sessionEpochRef.current;
+    const capturedIdentity = authIdentityKeyRef.current;
+    const isStale = () =>
+      sessionEpochRef.current !== epoch ||
+      authIdentityKeyRef.current !== capturedIdentity ||
+      isNativeClientInvalidated(client);
     try {
       const list = await client.listPersistentAgents();
-      if (sessionEpochRef.current !== epoch) return;
+      if (isStale()) return;
       setPersistentAgents(list);
     } catch (err) {
-      if (sessionEpochRef.current === epoch) {
+      if (!isStale() && !isAbortError(err)) {
         reportErrorRef.current(err);
       }
     }
@@ -399,6 +518,7 @@ export function useNativeSessions(params: UseNativeSessionsParams) {
 
   const lifecycle = useSessionLifecycleActions(
     params,
+    authIdentityKeyRef,
     setSessions,
     refreshSessions,
     loadSessionDetail

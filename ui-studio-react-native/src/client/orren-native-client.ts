@@ -312,8 +312,11 @@ export class OrrenNativeClient {
   }
 
   public async fetchRemoteEmbedConfig(
-    force = false
+    force = false,
+    expectedEpoch?: number
   ): Promise<OrrenRemoteEmbedConfigResponse | null> {
+    const requestEpoch = expectedEpoch ?? this.authEpoch;
+    this.assertAuthEpoch(requestEpoch);
     const embedId = this.getEmbedId();
     const apiBase = this.getApiBaseUrl();
     if (!embedId || !apiBase) return null;
@@ -321,14 +324,17 @@ export class OrrenNativeClient {
     const res = await fetch(
       `${apiBase}/embed/configs/${encodeURIComponent(embedId)}`
     );
+    this.assertAuthEpoch(requestEpoch);
     if (!res.ok) {
       const body = await res.json().catch(() => ({}));
+      this.assertAuthEpoch(requestEpoch);
       throw new Error(
         (body as { error?: string }).error ||
           `Failed to load embed config (${res.status}).`
       );
     }
     const data = (await res.json()) as OrrenRemoteEmbedConfigResponse;
+    this.assertAuthEpoch(requestEpoch);
     this.remoteConfigCache = data;
     return data;
   }
@@ -339,11 +345,14 @@ export class OrrenNativeClient {
    */
   public async ensureAttestedDevice(options?: {
     forceRegenerate?: boolean;
+    expectedEpoch?: number;
   }): Promise<{
     keyId: string;
     token?: string;
     expiresAt?: number;
   }> {
+    const requestEpoch = options?.expectedEpoch ?? this.authEpoch;
+    this.assertAuthEpoch(requestEpoch);
     const embedId = this.getEmbedId();
     if (!embedId) {
       throw new Error("embedId or mobileEmbedId is required for Mobile App Attestation.");
@@ -353,32 +362,40 @@ export class OrrenNativeClient {
       throw new Error("gatewayUrl is required for Mobile App Attestation.");
     }
 
-    const epoch = this.authEpoch;
     const fetchEpoch = this.tokenFetchEpoch;
+    const storage = this.opts.storage;
+    const provider = this.attestationProvider;
+    const configuredCloudProjectNumber = this.opts.androidCloudProjectNumber;
     const storageAttestedFlag = `orren_attested_ok_${embedId}`;
     const forceRegenerate = Boolean(options?.forceRegenerate);
-    const keyInfo = await this.attestationProvider.ensureDeviceKey(embedId, {
+    const keyInfo = await provider.ensureDeviceKey(embedId, {
       forceRegenerate,
     });
-    if (this.authEpoch === epoch) {
-      this.attestedKeyId = keyInfo.keyId;
+    this.assertAuthEpoch(requestEpoch);
+    this.attestedKeyId = keyInfo.keyId;
+
+    let alreadyAttested = !forceRegenerate && this.attestedDone;
+    if (!forceRegenerate && !alreadyAttested && storage) {
+      const storedFlag = await storage.getItem(storageAttestedFlag);
+      this.assertAuthEpoch(requestEpoch);
+      alreadyAttested = storedFlag === keyInfo.keyId;
     }
 
-    const alreadyAttested =
-      !forceRegenerate &&
-      (this.attestedDone ||
-        (await this.opts.storage?.getItem(storageAttestedFlag)) === keyInfo.keyId);
-
     if (alreadyAttested) {
-      if (this.authEpoch === epoch) {
-        this.attestedDone = true;
-      }
+      this.assertAuthEpoch(requestEpoch);
+      this.attestedDone = true;
       return { keyId: keyInfo.keyId };
     }
 
-    const remoteCfg = await this.fetchRemoteEmbedConfig().catch(() => null);
+    const remoteCfg = await this.fetchRemoteEmbedConfig(false, requestEpoch).catch(
+      (err) => {
+        if (err instanceof Error && err.name === "AbortError") throw err;
+        return null;
+      }
+    );
+    this.assertAuthEpoch(requestEpoch);
     const cloudProjectNumber =
-      this.opts.androidCloudProjectNumber ||
+      configuredCloudProjectNumber ||
       remoteCfg?.mobile?.androidCloudProjectNumber;
 
     // 1. Request single-use challenge
@@ -388,29 +405,33 @@ export class OrrenNativeClient {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          platform: this.attestationProvider.platform,
+          platform: provider.platform,
           purpose: "attest",
           keyId: keyInfo.keyId,
         }),
       }
     );
+    this.assertAuthEpoch(requestEpoch);
     if (!chalRes.ok) {
       const errBody = await chalRes.json().catch(() => ({}));
+      this.assertAuthEpoch(requestEpoch);
       throw new Error(
         (errBody as { error?: string }).error ||
           `Mobile attestation challenge failed (${chalRes.status}).`
       );
     }
     const { challenge } = (await chalRes.json()) as { challenge: string };
+    this.assertAuthEpoch(requestEpoch);
 
     // 2. Run native Apple App Attest or Android Play Integrity + Keystore signing
-    const proof = await this.attestationProvider.attest({
+    const proof = await provider.attest({
       embedId,
       keyId: keyInfo.keyId,
       challenge,
       jkt: keyInfo.jkt,
       androidCloudProjectNumber: cloudProjectNumber,
     });
+    this.assertAuthEpoch(requestEpoch);
 
     // 3. Submit attestation to Gateway
     const attRes = await fetch(
@@ -419,15 +440,17 @@ export class OrrenNativeClient {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          platform: this.attestationProvider.platform,
+          platform: provider.platform,
           challenge,
           keyId: keyInfo.keyId,
           ...proof,
         }),
       }
     );
+    this.assertAuthEpoch(requestEpoch);
     if (!attRes.ok) {
       const errBody = await attRes.json().catch(() => ({}));
+      this.assertAuthEpoch(requestEpoch);
       throw new Error(
         (errBody as { error?: string }).error ||
           `Mobile attestation failed (${attRes.status}).`
@@ -439,19 +462,19 @@ export class OrrenNativeClient {
       keyId: string;
       requirePoP?: boolean;
     };
+    this.assertAuthEpoch(requestEpoch);
 
-    if (this.authEpoch === epoch) {
-      this.attestedDone = true;
-      await this.opts.storage?.setItem(storageAttestedFlag, keyInfo.keyId);
-      if (
-        this.tokenFetchEpoch === fetchEpoch &&
-        this.opts.mobileEmbedId &&
-        !this.opts.getClientToken
-      ) {
-        this.cachedToken = attData.token;
-        this.cachedTokenExpiresAt = attData.expiresAt;
-        this.tokenRequiresPoP = Boolean(attData.requirePoP ?? true);
-      }
+    this.attestedDone = true;
+    await storage?.setItem(storageAttestedFlag, keyInfo.keyId);
+    this.assertAuthEpoch(requestEpoch);
+    if (
+      this.tokenFetchEpoch === fetchEpoch &&
+      this.opts.mobileEmbedId &&
+      !this.opts.getClientToken
+    ) {
+      this.cachedToken = attData.token;
+      this.cachedTokenExpiresAt = attData.expiresAt;
+      this.tokenRequiresPoP = Boolean(attData.requirePoP ?? true);
     }
 
     return {
@@ -462,13 +485,20 @@ export class OrrenNativeClient {
   }
 
   private async refreshAttestedMobileToken(): Promise<string> {
+    const requestEpoch = this.authEpoch;
+    this.assertAuthEpoch(requestEpoch);
     const embedId = this.getEmbedId();
     const base = this.getBaseUrl();
     if (!embedId || !base) {
       throw new Error("mobileEmbedId and gatewayUrl are required.");
     }
+    const storage = this.opts.storage;
+    const provider = this.attestationProvider;
 
-    const ensured = await this.ensureAttestedDevice();
+    const ensured = await this.ensureAttestedDevice({
+      expectedEpoch: requestEpoch,
+    });
+    this.assertAuthEpoch(requestEpoch);
     if (ensured.token) {
       return ensured.token;
     }
@@ -480,26 +510,30 @@ export class OrrenNativeClient {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          platform: this.attestationProvider.platform,
+          platform: provider.platform,
           purpose: "assertion",
           keyId: ensured.keyId,
         }),
       }
     );
+    this.assertAuthEpoch(requestEpoch);
     if (!chalRes.ok) {
       const errBody = await chalRes.json().catch(() => ({}));
+      this.assertAuthEpoch(requestEpoch);
       throw new Error(
         (errBody as { error?: string }).error ||
           `Mobile token challenge failed (${chalRes.status}).`
       );
     }
     const { challenge } = (await chalRes.json()) as { challenge: string };
+    this.assertAuthEpoch(requestEpoch);
 
-    const assertion = await this.attestationProvider.signChallenge({
+    const assertion = await provider.signChallenge({
       embedId,
       keyId: ensured.keyId,
       challenge,
     });
+    this.assertAuthEpoch(requestEpoch);
 
     const tokRes = await fetch(
       `${base}/v1/embed/mobile/${encodeURIComponent(embedId)}/token`,
@@ -507,35 +541,44 @@ export class OrrenNativeClient {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          platform: this.attestationProvider.platform,
+          platform: provider.platform,
           challenge,
           keyId: ensured.keyId,
           assertion,
         }),
       }
     );
+    this.assertAuthEpoch(requestEpoch);
     if (tokRes.status === 401) {
       const errBody = (await tokRes.json().catch(() => ({}))) as {
         code?: string;
         error?: string;
       };
+      this.assertAuthEpoch(requestEpoch);
       if (errBody.code === "MOBILE_DEVICE_UNKNOWN") {
         // Server doesn't recognize key (e.g. rotated or fresh DB); delete cached hardware key
         // and re-attest once with a fresh key so iOS App Attest never fails with DCError.invalidKey.
+        this.assertAuthEpoch(requestEpoch);
         this.attestedDone = false;
         this.attestedKeyId = null;
-        await this.opts.storage?.removeItem?.(`orren_attested_ok_${embedId}`);
-        await this.opts.storage?.removeItem?.(`orren_ios_attest_key_${embedId}`);
-        await this.attestationProvider.resetDeviceKey?.(embedId);
+        await storage?.removeItem?.(`orren_attested_ok_${embedId}`);
+        this.assertAuthEpoch(requestEpoch);
+        await storage?.removeItem?.(`orren_ios_attest_key_${embedId}`);
+        this.assertAuthEpoch(requestEpoch);
+        await provider.resetDeviceKey?.(embedId);
+        this.assertAuthEpoch(requestEpoch);
         const reattested = await this.ensureAttestedDevice({
           forceRegenerate: true,
+          expectedEpoch: requestEpoch,
         });
+        this.assertAuthEpoch(requestEpoch);
         if (reattested.token) return reattested.token;
       }
       throw new Error(errBody.error || "Mobile device token refresh failed.");
     }
     if (!tokRes.ok) {
       const errBody = await tokRes.json().catch(() => ({}));
+      this.assertAuthEpoch(requestEpoch);
       throw new Error(
         (errBody as { error?: string }).error ||
           `Mobile token refresh failed (${tokRes.status}).`
@@ -546,6 +589,7 @@ export class OrrenNativeClient {
       expiresAt: number;
       requirePoP?: boolean;
     };
+    this.assertAuthEpoch(requestEpoch);
     return data.token;
   }
 
@@ -734,9 +778,10 @@ export class OrrenNativeClient {
   private async requestJson<T>(
     method: string,
     path: string,
-    body?: unknown
+    body?: unknown,
+    expectedEpoch?: number
   ): Promise<T> {
-    const requestEpoch = this.authEpoch;
+    const requestEpoch = expectedEpoch ?? this.authEpoch;
     this.assertAuthEpoch(requestEpoch);
     const apiBase = this.getApiBaseUrl();
     const url = `${apiBase}${path}`;
@@ -1430,31 +1475,43 @@ export class OrrenNativeClient {
     sessionId: string,
     file: OrrenPickedFile
   ): Promise<OrrenUploadedFile> {
+    const requestEpoch = this.authEpoch;
+    this.assertAuthEpoch(requestEpoch);
     const mimeType = file.type || "application/octet-stream";
     const fileRes = await fetch(file.uri);
+    this.assertAuthEpoch(requestEpoch);
     const blob = await fileRes.blob();
+    this.assertAuthEpoch(requestEpoch);
     const sizeBytes = file.size ?? blob.size;
 
     const init = await this.requestJson<{
       uploadUrl: string;
       uploadToken: string;
-    }>("POST", `/sessions/${encodeURIComponent(sessionId)}/files/upload-url`, {
-      filename: file.name,
-      mimeType,
-      sizeBytes,
-    });
+    }>(
+      "POST",
+      `/sessions/${encodeURIComponent(sessionId)}/files/upload-url`,
+      {
+        filename: file.name,
+        mimeType,
+        sizeBytes,
+      },
+      requestEpoch
+    );
+    this.assertAuthEpoch(requestEpoch);
 
     const uploadRes = await fetch(init.uploadUrl, {
       method: "POST",
       headers: { "Content-Type": mimeType },
       body: blob,
     });
+    this.assertAuthEpoch(requestEpoch);
     if (!uploadRes.ok) {
       throw new Error(`File upload failed (${uploadRes.status})`);
     }
     const uploadJson = (await uploadRes.json().catch(() => ({}))) as {
       storageId?: string;
     };
+    this.assertAuthEpoch(requestEpoch);
 
     const completed = await this.requestJson<{ file: OrrenUploadedFile }>(
       "POST",
@@ -1465,8 +1522,10 @@ export class OrrenNativeClient {
         filename: file.name,
         mimeType,
         sizeBytes,
-      }
+      },
+      requestEpoch
     );
+    this.assertAuthEpoch(requestEpoch);
     return completed.file;
   }
 

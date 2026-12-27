@@ -28,6 +28,7 @@ export interface UseSessionStreamParams extends StreamEventSetters {
   mode: "live" | "preview";
   readOnly: boolean;
   persistentMode: boolean;
+  authIdentityKey?: string;
   config: OrrenEmbedConfig;
   hasLiveCredentials: boolean;
   activeSessionId: string | null;
@@ -100,8 +101,51 @@ function resolveMidRunAction(
   return null;
 }
 
+function isClientInvalidated(client: OrrenRestClient | null | undefined): boolean {
+  return Boolean(
+    client &&
+      typeof client.isAuthInvalidated === "function" &&
+      client.isAuthInvalidated()
+  );
+}
+
+function isAbortError(err: unknown): boolean {
+  return err instanceof Error && err.name === "AbortError";
+}
+
+interface LiveStreamControlGuard {
+  client: OrrenRestClient;
+  sessionId: string;
+  isStale: () => boolean;
+}
+
+function captureStreamControlGuard(
+  paramsRef: React.MutableRefObject<UseSessionStreamParams>,
+  authIdentityKeyRef: React.MutableRefObject<string | undefined>
+): LiveStreamControlGuard | null {
+  const p = paramsRef.current;
+  const capturedClient = p.clientRef.current;
+  const capturedSessionId = p.activeSessionId;
+  if (!capturedClient || !capturedSessionId || isClientInvalidated(capturedClient)) {
+    return null;
+  }
+  const capturedEpoch = p.sessionEpoch.current;
+  const capturedIdentity = authIdentityKeyRef.current;
+  return {
+    client: capturedClient,
+    sessionId: capturedSessionId,
+    isStale: () =>
+      paramsRef.current.sessionEpoch.current !== capturedEpoch ||
+      authIdentityKeyRef.current !== capturedIdentity ||
+      isClientInvalidated(capturedClient),
+  };
+}
+
 async function resolveOrOpenLiveSessionId(
-  p: UseSessionStreamParams
+  p: UseSessionStreamParams,
+  capturedClient: OrrenRestClient,
+  authIdentityKeyRef: React.MutableRefObject<string | undefined>,
+  capturedIdentity: string | undefined
 ): Promise<string | null> {
   if (p.activeSessionId) return p.activeSessionId;
   if (p.persistentMode) {
@@ -112,8 +156,14 @@ async function resolveOrOpenLiveSessionId(
       p.setActiveSessionId(existingThread.sessionId);
       return existingThread.sessionId;
     }
-    if (targetAgent && p.clientRef.current) {
-      const opened = await p.clientRef.current.openPersistentAgent(targetAgent);
+    if (targetAgent) {
+      const opened = await capturedClient.openPersistentAgent(targetAgent);
+      if (
+        isClientInvalidated(capturedClient) ||
+        authIdentityKeyRef.current !== capturedIdentity
+      ) {
+        return null;
+      }
       p.setActiveSessionId(opened.session._id);
       return opened.session._id;
     }
@@ -196,7 +246,7 @@ async function handleMidRunLiveSend(
   client: OrrenRestClient,
   sessionId: string,
   content: string,
-  epoch: number,
+  isStale: () => boolean,
   isWaitingForInput: boolean,
   options?: { midRunAction?: OrrenDefaultMidRunBehavior }
 ): Promise<boolean> {
@@ -218,10 +268,10 @@ async function handleMidRunLiveSend(
     ]);
     try {
       const turnCtxs = await p.resolveOutgoingContexts();
-      if (p.sessionEpoch.current !== epoch) return true;
+      if (isStale()) return true;
       await client.sendMessageAsync(sessionId, content, undefined, turnCtxs);
     } catch (err) {
-      if (p.sessionEpoch.current === epoch) {
+      if (!isStale() && !isAbortError(err)) {
         p.setError(
           err instanceof Error ? err.message : "Failed to submit message."
         );
@@ -249,9 +299,9 @@ async function handleMidRunLiveSend(
     }
     try {
       const turnCtxs = await p.resolveOutgoingContexts();
-      if (p.sessionEpoch.current !== epoch) return true;
+      if (isStale()) return true;
       await client.steerSession(sessionId, content, turnCtxs);
-      if (p.sessionEpoch.current !== epoch) return true;
+      if (isStale()) return true;
       p.setSteps((prev) => [
         ...prev,
         {
@@ -263,7 +313,7 @@ async function handleMidRunLiveSend(
         },
       ]);
     } catch (err) {
-      if (p.sessionEpoch.current === epoch) {
+      if (!isStale() && !isAbortError(err)) {
         p.setError(err instanceof Error ? err.message : "Failed to steer agent.");
       }
     }
@@ -286,22 +336,56 @@ async function handleMidRunLiveSend(
 
 async function executeLiveSendMessage(
   p: UseSessionStreamParams,
+  authIdentityKeyRef: React.MutableRefObject<string | undefined>,
   content: string,
   handleStreamEvent: (ev: OrrenStreamEvent) => void,
   attachToRunStream: (sessionId: string, runId: string) => Promise<void>,
   options?: { midRunAction?: OrrenDefaultMidRunBehavior }
 ): Promise<void> {
-  const client = p.clientRef.current;
-  if (!client || !p.hasLiveCredentials) {
+  const capturedClient = p.clientRef.current;
+  if (!capturedClient || !p.hasLiveCredentials) {
     p.setError(
       "Not connected to Orren Gateway. Provide an auth token or embed config."
     );
     return;
   }
-  const epoch = p.sessionEpoch.current;
+  if (isClientInvalidated(capturedClient)) return;
+  const capturedIdentity = authIdentityKeyRef.current;
+  const hadActiveSession = Boolean(p.activeSessionId);
+  const initialEpoch = p.sessionEpoch.current;
   p.setError(null);
-  const sessionId = await resolveOrOpenLiveSessionId(p);
-  if (!sessionId || p.sessionEpoch.current !== epoch) return;
+  let sessionId: string | null = null;
+  try {
+    sessionId = await resolveOrOpenLiveSessionId(
+      p,
+      capturedClient,
+      authIdentityKeyRef,
+      capturedIdentity
+    );
+  } catch (err) {
+    if (
+      !isAbortError(err) &&
+      !isClientInvalidated(capturedClient) &&
+      authIdentityKeyRef.current === capturedIdentity &&
+      (!hadActiveSession || p.sessionEpoch.current === initialEpoch)
+    ) {
+      p.setError(err instanceof Error ? err.message : "Failed to open session.");
+    }
+    return;
+  }
+  if (
+    !sessionId ||
+    isClientInvalidated(capturedClient) ||
+    authIdentityKeyRef.current !== capturedIdentity ||
+    (hadActiveSession && p.sessionEpoch.current !== initialEpoch)
+  ) {
+    return;
+  }
+  const epoch = hadActiveSession ? initialEpoch : p.sessionEpoch.current;
+  const isStale = () =>
+    p.sessionEpoch.current !== epoch ||
+    authIdentityKeyRef.current !== capturedIdentity ||
+    isClientInvalidated(capturedClient);
 
   const isWaitingForInput =
     p.pendingQuestionsCount > 0 ||
@@ -309,10 +393,10 @@ async function executeLiveSendMessage(
   if (
     await handleMidRunLiveSend(
       p,
-      client,
+      capturedClient,
       sessionId,
       content,
-      epoch,
+      isStale,
       isWaitingForInput,
       options
     )
@@ -355,14 +439,10 @@ async function executeLiveSendMessage(
 
   try {
     const turnCtxs = await p.resolveOutgoingContexts();
-    if (
-      p.sessionEpoch.current !== epoch ||
-      p.abortRef.current !== controller ||
-      controller.signal.aborted
-    ) {
+    if (isStale() || p.abortRef.current !== controller || controller.signal.aborted) {
       return;
     }
-    await client.sendMessageStream(
+    await capturedClient.sendMessageStream(
       sessionId,
       {
         content,
@@ -373,28 +453,20 @@ async function executeLiveSendMessage(
         activeTableId: p.activeTableIdRef.current,
       },
       (ev) => {
-        if (
-          p.sessionEpoch.current !== epoch ||
-          p.abortRef.current !== controller ||
-          controller.signal.aborted
-        ) {
+        if (isStale() || p.abortRef.current !== controller || controller.signal.aborted) {
           return;
         }
         handleStreamEvent(ev);
       },
       controller.signal
     );
-    if (
-      p.sessionEpoch.current !== epoch ||
-      p.abortRef.current !== controller ||
-      controller.signal.aborted
-    ) {
+    if (isStale() || p.abortRef.current !== controller || controller.signal.aborted) {
       return;
     }
     handoffToQueuedRunId = p.pendingNextRunIdRef.current;
     p.pendingNextRunIdRef.current = null;
     await p.loadSessionStepsRef.current?.(sessionId, false);
-    if (p.sessionEpoch.current !== epoch) return;
+    if (isStale()) return;
     void p.refreshSessionsRef.current?.();
     void p.refreshEndUserStatus();
     if (handoffToQueuedRunId) {
@@ -403,7 +475,8 @@ async function executeLiveSendMessage(
     }
   } catch (err) {
     if (
-      p.sessionEpoch.current === epoch &&
+      !isStale() &&
+      !isAbortError(err) &&
       p.abortRef.current === controller &&
       !controller.signal.aborted
     ) {
@@ -426,12 +499,117 @@ async function executeLiveSendMessage(
   }
 }
 
+function useSessionSettingsControls(
+  paramsRef: React.MutableRefObject<UseSessionStreamParams>,
+  authIdentityKeyRef: React.MutableRefObject<string | undefined>
+) {
+  const updateMcpPlaceholders = useCallback(
+    async (
+      placeholders: Record<string, string>,
+      patchMode: "merge" | "replace" = "merge"
+    ) => {
+      const p = paramsRef.current;
+      if (p.readOnly || p.mode !== "live") return;
+      const guard = captureStreamControlGuard(paramsRef, authIdentityKeyRef);
+      if (!guard) return;
+      p.setError(null);
+      try {
+        await guard.client.updateMcpPlaceholders(
+          guard.sessionId,
+          placeholders,
+          patchMode
+        );
+        if (guard.isStale()) return;
+        await p.loadSessionStepsRef.current?.(guard.sessionId, false);
+      } catch (err) {
+        if (guard.isStale() || isAbortError(err)) return;
+        throw err;
+      }
+    },
+    [authIdentityKeyRef, paramsRef]
+  );
+
+  const updateCliPlaceholders = useCallback(
+    async (
+      placeholders: Record<string, string>,
+      patchMode: "merge" | "replace" = "merge"
+    ) => {
+      const p = paramsRef.current;
+      if (p.readOnly || p.mode !== "live") return;
+      const guard = captureStreamControlGuard(paramsRef, authIdentityKeyRef);
+      if (!guard) return;
+      p.setError(null);
+      try {
+        await guard.client.updateCliPlaceholders(
+          guard.sessionId,
+          placeholders,
+          patchMode
+        );
+        if (guard.isStale()) return;
+        await p.loadSessionStepsRef.current?.(guard.sessionId, false);
+      } catch (err) {
+        if (guard.isStale() || isAbortError(err)) return;
+        throw err;
+      }
+    },
+    [authIdentityKeyRef, paramsRef]
+  );
+
+  const updateSessionContext = useCallback(
+    async (context: OrrenCustomContext | null, options?: { merge?: boolean }) => {
+      const p = paramsRef.current;
+      if (p.readOnly || p.mode !== "live") return;
+      const guard = captureStreamControlGuard(paramsRef, authIdentityKeyRef);
+      if (!guard) return;
+      p.setError(null);
+      try {
+        const res = await guard.client.updateSessionContext(
+          guard.sessionId,
+          context,
+          options
+        );
+        if (guard.isStale()) return;
+        if (res.session) p.setActiveSessionDoc(res.session);
+        else await p.loadSessionStepsRef.current?.(guard.sessionId, false);
+      } catch (err) {
+        if (guard.isStale() || isAbortError(err)) return;
+        throw err;
+      }
+    },
+    [authIdentityKeyRef, paramsRef]
+  );
+
+  const refreshMcpConnectLink = useCallback(async (mcpServerId: string) => {
+    const p = paramsRef.current;
+    if (p.mode !== "live") return null;
+    const guard = captureStreamControlGuard(paramsRef, authIdentityKeyRef);
+    if (!guard) return null;
+    try {
+      const link = await guard.client.createMcpConnectLink(guard.sessionId, mcpServerId);
+      if (guard.isStale()) return null;
+      return link;
+    } catch (err) {
+      if (guard.isStale() || isAbortError(err)) return null;
+      throw err;
+    }
+  }, [authIdentityKeyRef, paramsRef]);
+
+  return {
+    updateMcpPlaceholders,
+    updateCliPlaceholders,
+    updateSessionContext,
+    refreshMcpConnectLink,
+  };
+}
+
 function useSessionControls(
-  paramsRef: React.MutableRefObject<UseSessionStreamParams>
+  paramsRef: React.MutableRefObject<UseSessionStreamParams>,
+  authIdentityKeyRef: React.MutableRefObject<string | undefined>
 ) {
   const steer = useCallback(async (content: string) => {
     const p = paramsRef.current;
-    if (p.readOnly || !p.activeSessionId || !content.trim()) return;
+    const trimmed = content.trim();
+    if (p.readOnly || !p.activeSessionId || !trimmed) return;
     if (p.mode === "preview") {
       p.setSteps((prev) => [
         ...prev,
@@ -439,24 +617,24 @@ function useSessionControls(
           _id: `sim_steer_${Date.now()}`,
           sequence: prev.length + 1,
           kind: "steer_message",
-          content: content.trim(),
+          content: trimmed,
           createdAt: Date.now(),
         },
       ]);
       return;
     }
-    if (!p.clientRef.current) return;
+    const guard = captureStreamControlGuard(paramsRef, authIdentityKeyRef);
+    if (!guard) return;
     try {
       const turnCtxs = await p.resolveOutgoingContexts();
-      await p.clientRef.current.steerSession(
-        p.activeSessionId,
-        content.trim(),
-        turnCtxs
-      );
+      if (guard.isStale()) return;
+      await guard.client.steerSession(guard.sessionId, trimmed, turnCtxs);
     } catch (err) {
-      p.setError(err instanceof Error ? err.message : "Failed to steer run.");
+      if (!guard.isStale() && !isAbortError(err)) {
+        p.setError(err instanceof Error ? err.message : "Failed to steer run.");
+      }
     }
-  }, [paramsRef]);
+  }, [authIdentityKeyRef, paramsRef]);
 
   const cancel = useCallback(async () => {
     const p = paramsRef.current;
@@ -472,131 +650,81 @@ function useSessionControls(
       p.resetStreamingState();
       return;
     }
-    const epoch = p.sessionEpoch.current;
+    const capturedEpoch = p.sessionEpoch.current;
+    const capturedIdentity = authIdentityKeyRef.current;
+    const capturedClient = p.clientRef.current;
+    const capturedSessionId = p.activeSessionId;
+    const isStale = () =>
+      paramsRef.current.sessionEpoch.current !== capturedEpoch ||
+      authIdentityKeyRef.current !== capturedIdentity ||
+      isClientInvalidated(capturedClient);
     p.abortRef.current?.abort();
-    if (p.activeSessionId && p.clientRef.current) {
+    if (capturedSessionId && capturedClient && !isClientInvalidated(capturedClient)) {
       try {
-        await p.clientRef.current.cancelSession(p.activeSessionId);
-        if (epoch !== p.sessionEpoch.current) return;
-        await p.loadSessionStepsRef.current?.(p.activeSessionId, false);
+        await capturedClient.cancelSession(capturedSessionId);
+        if (isStale()) return;
+        await p.loadSessionStepsRef.current?.(capturedSessionId, false);
       } catch (err) {
-        if (epoch !== p.sessionEpoch.current) return;
+        if (isStale() || isAbortError(err)) return;
         p.setError(err instanceof Error ? err.message : "Failed to cancel run.");
       }
     }
-    if (epoch === p.sessionEpoch.current) p.resetStreamingState();
-  }, [paramsRef]);
+    if (!isStale()) p.resetStreamingState();
+  }, [authIdentityKeyRef, paramsRef]);
 
   const compactSession = useCallback(async (customInstructions?: string) => {
     const p = paramsRef.current;
-    if (p.readOnly || !p.activeSessionId || p.mode !== "live" || !p.clientRef.current) {
-      return;
-    }
+    if (p.readOnly || p.mode !== "live") return;
+    const guard = captureStreamControlGuard(paramsRef, authIdentityKeyRef);
+    if (!guard) return;
     p.setIsCompacting(true);
     p.setError(null);
     try {
-      await p.clientRef.current.compactSession(p.activeSessionId, customInstructions);
-      await p.loadSessionStepsRef.current?.(p.activeSessionId, false);
+      await guard.client.compactSession(guard.sessionId, customInstructions);
+      if (guard.isStale()) return;
+      await p.loadSessionStepsRef.current?.(guard.sessionId, false);
     } catch (err) {
-      p.setError(err instanceof Error ? err.message : "Failed to compact context.");
+      if (!guard.isStale() && !isAbortError(err)) {
+        p.setError(err instanceof Error ? err.message : "Failed to compact context.");
+      }
     } finally {
-      p.setIsCompacting(false);
+      if (!guard.isStale()) p.setIsCompacting(false);
     }
-  }, [paramsRef]);
+  }, [authIdentityKeyRef, paramsRef]);
 
   const pauseSession = useCallback(async () => {
     const p = paramsRef.current;
-    if (p.readOnly || !p.activeSessionId || p.mode !== "live" || !p.clientRef.current) {
-      return;
-    }
+    if (p.readOnly || p.mode !== "live") return;
+    const guard = captureStreamControlGuard(paramsRef, authIdentityKeyRef);
+    if (!guard) return;
     p.setError(null);
     try {
-      await p.clientRef.current.pauseSession(p.activeSessionId);
-      await p.loadSessionStepsRef.current?.(p.activeSessionId, false);
+      await guard.client.pauseSession(guard.sessionId);
+      if (guard.isStale()) return;
+      await p.loadSessionStepsRef.current?.(guard.sessionId, false);
     } catch (err) {
-      p.setError(err instanceof Error ? err.message : "Failed to pause sandbox.");
+      if (!guard.isStale() && !isAbortError(err)) {
+        p.setError(err instanceof Error ? err.message : "Failed to pause sandbox.");
+      }
     }
-  }, [paramsRef]);
+  }, [authIdentityKeyRef, paramsRef]);
 
-  const updateMcpPlaceholders = useCallback(
-    async (
-      placeholders: Record<string, string>,
-      patchMode: "merge" | "replace" = "merge"
-    ) => {
-      const p = paramsRef.current;
-      if (p.readOnly || !p.activeSessionId || p.mode !== "live" || !p.clientRef.current) {
-        return;
-      }
-      p.setError(null);
-      await p.clientRef.current.updateMcpPlaceholders(
-        p.activeSessionId,
-        placeholders,
-        patchMode
-      );
-      await p.loadSessionStepsRef.current?.(p.activeSessionId, false);
-    },
-    [paramsRef]
-  );
-
-  const updateCliPlaceholders = useCallback(
-    async (
-      placeholders: Record<string, string>,
-      patchMode: "merge" | "replace" = "merge"
-    ) => {
-      const p = paramsRef.current;
-      if (p.readOnly || !p.activeSessionId || p.mode !== "live" || !p.clientRef.current) {
-        return;
-      }
-      p.setError(null);
-      await p.clientRef.current.updateCliPlaceholders(
-        p.activeSessionId,
-        placeholders,
-        patchMode
-      );
-      await p.loadSessionStepsRef.current?.(p.activeSessionId, false);
-    },
-    [paramsRef]
-  );
-
-  const updateSessionContext = useCallback(
-    async (context: OrrenCustomContext | null, options?: { merge?: boolean }) => {
-      const p = paramsRef.current;
-      if (p.readOnly || !p.activeSessionId || p.mode !== "live" || !p.clientRef.current) {
-        return;
-      }
-      p.setError(null);
-      const res = await p.clientRef.current.updateSessionContext(
-        p.activeSessionId,
-        context,
-        options
-      );
-      if (res.session) p.setActiveSessionDoc(res.session);
-      else await p.loadSessionStepsRef.current?.(p.activeSessionId, false);
-    },
-    [paramsRef]
-  );
-
-  const refreshMcpConnectLink = useCallback(async (mcpServerId: string) => {
-    const p = paramsRef.current;
-    if (!p.activeSessionId || p.mode !== "live" || !p.clientRef.current) return null;
-    return p.clientRef.current.createMcpConnectLink(p.activeSessionId, mcpServerId);
-  }, [paramsRef]);
+  const settingsControls = useSessionSettingsControls(paramsRef, authIdentityKeyRef);
 
   return {
     steer,
     cancel,
     compactSession,
     pauseSession,
-    updateMcpPlaceholders,
-    updateCliPlaceholders,
-    updateSessionContext,
-    refreshMcpConnectLink,
+    ...settingsControls,
   };
 }
 
 export function useSessionStream(params: UseSessionStreamParams) {
   const paramsRef = useRef(params);
   paramsRef.current = params;
+  const authIdentityKeyRef = useRef(params.authIdentityKey);
+  authIdentityKeyRef.current = params.authIdentityKey;
 
   const handleStreamEvent = useCallback((ev: OrrenStreamEvent) => {
     dispatchWebStreamEvent(ev, paramsRef.current);
@@ -605,12 +733,20 @@ export function useSessionStream(params: UseSessionStreamParams) {
   const attachToRunStream = useCallback(
     async (sessionId: string, initialRunId: string) => {
       const p = paramsRef.current;
-      if (!p.clientRef.current || !p.hasLiveCredentials) return;
+      const capturedClient = p.clientRef.current;
+      if (!capturedClient || !p.hasLiveCredentials || isClientInvalidated(capturedClient)) {
+        return;
+      }
       const epoch = p.sessionEpoch.current;
+      const capturedIdentity = authIdentityKeyRef.current;
+      const isStale = () =>
+        p.sessionEpoch.current !== epoch ||
+        authIdentityKeyRef.current !== capturedIdentity ||
+        isClientInvalidated(capturedClient);
       let currentRunId: string | null = initialRunId;
       let lastController: AbortController | null = null;
       try {
-        while (currentRunId && p.sessionEpoch.current === epoch) {
+        while (currentRunId && !isStale()) {
           p.abortRef.current?.abort();
           const controller = new AbortController();
           p.abortRef.current = controller;
@@ -621,13 +757,13 @@ export function useSessionStream(params: UseSessionStreamParams) {
           p.setStreamingThinking("");
           p.setStreamingText("");
           p.setLiveTools([]);
-          await p.clientRef.current
+          await capturedClient
             .attachRunEventsStream(
               sessionId,
               currentRunId,
               (ev) => {
                 if (
-                  p.sessionEpoch.current !== epoch ||
+                  isStale() ||
                   p.abortRef.current !== controller ||
                   controller.signal.aborted
                 ) {
@@ -641,14 +777,14 @@ export function useSessionStream(params: UseSessionStreamParams) {
           if (
             controller.signal.aborted ||
             p.abortRef.current !== controller ||
-            p.sessionEpoch.current !== epoch
+            isStale()
           ) {
             return;
           }
           const nextRunId = p.pendingNextRunIdRef.current;
           p.pendingNextRunIdRef.current = null;
           await p.loadSessionStepsRef.current?.(sessionId, false);
-          if (p.sessionEpoch.current !== epoch) return;
+          if (isStale()) return;
           void p.refreshSessionsRef.current?.();
           currentRunId = nextRunId && nextRunId !== currentRunId ? nextRunId : null;
         }
@@ -681,6 +817,7 @@ export function useSessionStream(params: UseSessionStreamParams) {
       }
       await executeLiveSendMessage(
         p,
+        authIdentityKeyRef,
         content,
         handleStreamEvent,
         attachToRunStream,
@@ -690,7 +827,7 @@ export function useSessionStream(params: UseSessionStreamParams) {
     [attachToRunStream, handleStreamEvent]
   );
 
-  const controls = useSessionControls(paramsRef);
+  const controls = useSessionControls(paramsRef, authIdentityKeyRef);
 
   return {
     handleStreamEvent,

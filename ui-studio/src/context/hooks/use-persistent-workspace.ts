@@ -21,6 +21,7 @@ export interface UsePersistentWorkspaceParams {
   gatewayUrl?: string;
   organizationId?: string;
   authIdentityKey?: string;
+  sessionEpoch?: React.MutableRefObject<number>;
   livePersistentPayload?: OrrenPersistentListPayload | null;
   persistentPayloadRef: React.MutableRefObject<OrrenPersistentListPayload | null>;
   clientRef: React.MutableRefObject<OrrenRestClient | null>;
@@ -45,10 +46,24 @@ const EMPTY_COMPUTER: OrrenUserComputerStatus = {
   displays: [],
 };
 
+function isClientInvalidated(client: OrrenRestClient | null | undefined): boolean {
+  return Boolean(
+    client &&
+      typeof client.isAuthInvalidated === "function" &&
+      client.isAuthInvalidated()
+  );
+}
+
+function isAbortError(err: unknown): boolean {
+  return err instanceof Error && err.name === "AbortError";
+}
+
 function useComputerControls(
   mode: "live" | "preview",
   hasLiveCredentials: boolean,
   clientRef: React.MutableRefObject<OrrenRestClient | null>,
+  authIdentityKeyRef: React.MutableRefObject<string>,
+  sessionEpoch: React.MutableRefObject<number> | undefined,
   livePersistentPayload: OrrenPersistentListPayload | null | undefined,
   effectiveSandboxStatus: OrrenUserComputerStatus["sandboxStatus"],
   setPreviewPersistentPayload: React.Dispatch<
@@ -58,6 +73,48 @@ function useComputerControls(
   refreshPersistentAgents: () => Promise<void>
 ) {
   const [computerActionBusy, setComputerActionBusy] = useState(false);
+
+  const runComputerAction = useCallback(
+    async (
+      action: (client: OrrenRestClient) => Promise<unknown>,
+      fallbackError: string
+    ) => {
+      const capturedClient = clientRef.current;
+      if (!capturedClient || !hasLiveCredentials || isClientInvalidated(capturedClient)) {
+        return;
+      }
+      const capturedIdentity = authIdentityKeyRef.current;
+      const capturedEpoch = sessionEpoch?.current;
+      const isAuthStale = () =>
+        authIdentityKeyRef.current !== capturedIdentity ||
+        isClientInvalidated(capturedClient);
+      const isStale = () =>
+        isAuthStale() ||
+        (sessionEpoch !== undefined && sessionEpoch.current !== capturedEpoch);
+      setComputerActionBusy(true);
+      setError(null);
+      try {
+        await action(capturedClient);
+        if (isStale()) return;
+        if (!livePersistentPayload) await refreshPersistentAgents();
+      } catch (err) {
+        if (!isStale() && !isAbortError(err)) {
+          setError(err instanceof Error ? err.message : fallbackError);
+        }
+      } finally {
+        if (!isAuthStale()) setComputerActionBusy(false);
+      }
+    },
+    [
+      authIdentityKeyRef,
+      clientRef,
+      hasLiveCredentials,
+      livePersistentPayload,
+      refreshPersistentAgents,
+      sessionEpoch,
+      setError,
+    ]
+  );
 
   const wakeComputer = useCallback(
     async (targetAgentId?: string) => {
@@ -73,20 +130,12 @@ function useComputerControls(
         }));
         return;
       }
-      const client = clientRef.current;
-      if (!client || !hasLiveCredentials) return;
-      setComputerActionBusy(true);
-      setError(null);
-      try {
-        await client.wakePersistentComputer(targetAgentId);
-        if (!livePersistentPayload) await refreshPersistentAgents();
-      } catch (err) {
-        setError(err instanceof Error ? err.message : "Failed to wake computer.");
-      } finally {
-        setComputerActionBusy(false);
-      }
+      await runComputerAction(
+        (client) => client.wakePersistentComputer(targetAgentId),
+        "Failed to wake computer."
+      );
     },
-    [clientRef, hasLiveCredentials, livePersistentPayload, mode, refreshPersistentAgents, setError, setPreviewPersistentPayload]
+    [mode, runComputerAction, setPreviewPersistentPayload]
   );
 
   const pauseComputer = useCallback(async () => {
@@ -97,19 +146,11 @@ function useComputerControls(
       }));
       return;
     }
-    const client = clientRef.current;
-    if (!client || !hasLiveCredentials) return;
-    setComputerActionBusy(true);
-    setError(null);
-    try {
-      await client.pausePersistentComputer();
-      if (!livePersistentPayload) await refreshPersistentAgents();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to pause computer.");
-    } finally {
-      setComputerActionBusy(false);
-    }
-  }, [clientRef, hasLiveCredentials, livePersistentPayload, mode, refreshPersistentAgents, setError, setPreviewPersistentPayload]);
+    await runComputerAction(
+      (client) => client.pausePersistentComputer(),
+      "Failed to pause computer."
+    );
+  }, [mode, runComputerAction, setPreviewPersistentPayload]);
 
   const resetComputer = useCallback(async () => {
     if (mode === "preview") {
@@ -124,19 +165,11 @@ function useComputerControls(
       }));
       return;
     }
-    const client = clientRef.current;
-    if (!client || !hasLiveCredentials) return;
-    setComputerActionBusy(true);
-    setError(null);
-    try {
-      await client.resetPersistentComputer();
-      if (!livePersistentPayload) await refreshPersistentAgents();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to reset computer.");
-    } finally {
-      setComputerActionBusy(false);
-    }
-  }, [clientRef, hasLiveCredentials, livePersistentPayload, mode, refreshPersistentAgents, setError, setPreviewPersistentPayload]);
+    await runComputerAction(
+      (client) => client.resetPersistentComputer(),
+      "Failed to reset computer."
+    );
+  }, [mode, runComputerAction, setPreviewPersistentPayload]);
 
   const createDisplayTicket = useCallback(
     async (
@@ -158,26 +191,38 @@ function useComputerControls(
           wsUrl: "",
         };
       }
-      const client = clientRef.current;
-      if (!client || !hasLiveCredentials) return null;
-      const ticket = await client.createDisplayStreamTicket(
+      const capturedClient = clientRef.current;
+      if (!capturedClient || !hasLiveCredentials || isClientInvalidated(capturedClient)) {
+        return null;
+      }
+      const capturedIdentity = authIdentityKeyRef.current;
+      const capturedEpoch = sessionEpoch?.current;
+      const ticket = await capturedClient.createDisplayStreamTicket(
         targetAgentId,
         ticketMode
       );
+      if (
+        authIdentityKeyRef.current !== capturedIdentity ||
+        isClientInvalidated(capturedClient) ||
+        (sessionEpoch !== undefined && sessionEpoch.current !== capturedEpoch)
+      ) {
+        return null;
+      }
       const wsUrl =
         ticket.wsPath && ticket.wsPath.includes("/persistent/computer/vnc")
-          ? client.getVncWsUrlFromPath(ticket.wsPath)
-          : client.getDisplayStreamWsUrl(
+          ? capturedClient.getVncWsUrlFromPath(ticket.wsPath)
+          : capturedClient.getDisplayStreamWsUrl(
               ticket.ticket,
               ticket.mode ?? ticketMode
             );
       return { ticket, wsUrl };
     },
-    [clientRef, effectiveSandboxStatus, hasLiveCredentials, mode]
+    [authIdentityKeyRef, clientRef, effectiveSandboxStatus, hasLiveCredentials, mode, sessionEpoch]
   );
 
   return {
     computerActionBusy,
+    setComputerActionBusy,
     wakeComputer,
     pauseComputer,
     resetComputer,
@@ -240,8 +285,126 @@ function hidePreviewPersistentThread(
   };
 }
 
+function capturePersistentGuard(
+  clientRef: React.MutableRefObject<OrrenRestClient | null>,
+  hasLiveCredentials: boolean,
+  authIdentityKeyRef: React.MutableRefObject<string>,
+  sessionEpoch: React.MutableRefObject<number> | undefined
+) {
+  const capturedClient = clientRef.current;
+  if (!capturedClient || !hasLiveCredentials || isClientInvalidated(capturedClient)) {
+    return null;
+  }
+  const capturedIdentity = authIdentityKeyRef.current;
+  const capturedEpoch = sessionEpoch?.current;
+  const isAuthStale = () =>
+    authIdentityKeyRef.current !== capturedIdentity ||
+    isClientInvalidated(capturedClient);
+  const isStale = () =>
+    isAuthStale() ||
+    (sessionEpoch !== undefined && sessionEpoch.current !== capturedEpoch);
+  return { client: capturedClient, isAuthStale, isStale };
+}
+
+function usePersistentEnvAndHide(
+  params: UsePersistentWorkspaceParams,
+  authIdentityKeyRef: React.MutableRefObject<string>,
+  setPreviewPersistentPayload: React.Dispatch<
+    React.SetStateAction<OrrenPersistentListPayload>
+  >,
+  refreshPersistentAgents: () => Promise<void>
+) {
+  const {
+    mode,
+    hasLiveCredentials,
+    livePersistentPayload,
+    clientRef,
+    sessionEpoch,
+    setError,
+    refreshActiveSession,
+  } = params;
+
+  const switchPersistentEnvironment = useCallback(
+    async (targetAgentId: string, targetEnvironment: string) => {
+      if (mode === "preview") {
+        setPreviewPersistentPayload((prev) => ({
+          ...prev,
+          started: prev.started.map((t) =>
+            t.agentId === targetAgentId
+              ? {
+                  ...t,
+                  trackedEnvironmentSlug: targetEnvironment,
+                  trackedEnvironmentName:
+                    targetEnvironment.charAt(0).toUpperCase() +
+                    targetEnvironment.slice(1),
+                }
+              : t
+          ),
+        }));
+        return;
+      }
+      const guard = capturePersistentGuard(
+        clientRef,
+        hasLiveCredentials,
+        authIdentityKeyRef,
+        sessionEpoch
+      );
+      if (!guard) return;
+      setError(null);
+      try {
+        await guard.client.switchPersistentEnvironment(targetAgentId, targetEnvironment);
+        if (guard.isStale()) return;
+        if (!livePersistentPayload) await refreshPersistentAgents();
+        if (guard.isStale()) return;
+        await refreshActiveSession();
+      } catch (err) {
+        if (!guard.isStale() && !isAbortError(err)) {
+          setError(
+            err instanceof Error ? err.message : "Failed to switch environment."
+          );
+        }
+      }
+    },
+    [authIdentityKeyRef, clientRef, hasLiveCredentials, livePersistentPayload, mode, refreshActiveSession, refreshPersistentAgents, sessionEpoch, setError, setPreviewPersistentPayload]
+  );
+
+  const hidePersistentAgent = useCallback(
+    async (targetAgentId: string) => {
+      if (mode === "preview") {
+        setPreviewPersistentPayload((prev) =>
+          hidePreviewPersistentThread(prev, targetAgentId)
+        );
+        return;
+      }
+      const guard = capturePersistentGuard(
+        clientRef,
+        hasLiveCredentials,
+        authIdentityKeyRef,
+        sessionEpoch
+      );
+      if (!guard) return;
+      setError(null);
+      try {
+        await guard.client.hidePersistentAgent(targetAgentId);
+        if (guard.isStale()) return;
+        if (!livePersistentPayload) await refreshPersistentAgents();
+      } catch (err) {
+        if (!guard.isStale() && !isAbortError(err)) {
+          setError(
+            err instanceof Error ? err.message : "Failed to hide persistent agent."
+          );
+        }
+      }
+    },
+    [authIdentityKeyRef, clientRef, hasLiveCredentials, livePersistentPayload, mode, refreshPersistentAgents, sessionEpoch, setError, setPreviewPersistentPayload]
+  );
+
+  return { switchPersistentEnvironment, hidePersistentAgent };
+}
+
 function usePersistentThreadMutations(
   params: UsePersistentWorkspaceParams,
+  authIdentityKeyRef: React.MutableRefObject<string>,
   previewPersistentPayload: OrrenPersistentListPayload,
   setPreviewPersistentPayload: React.Dispatch<
     React.SetStateAction<OrrenPersistentListPayload>
@@ -253,11 +416,11 @@ function usePersistentThreadMutations(
     hasLiveCredentials,
     livePersistentPayload,
     clientRef,
+    sessionEpoch,
     sessions,
     setSelectedAgentId,
     setError,
     selectSession,
-    refreshActiveSession,
     onSelectPersistentAgent,
   } = params;
   const [openingPersistentAgentId, setOpeningPersistentAgentId] = useState<
@@ -301,30 +464,40 @@ function usePersistentThreadMutations(
         return null;
       }
 
-      const client = clientRef.current;
-      if (!client || !hasLiveCredentials) return null;
+      const guard = capturePersistentGuard(
+        clientRef,
+        hasLiveCredentials,
+        authIdentityKeyRef,
+        sessionEpoch
+      );
+      if (!guard) return null;
       setOpeningPersistentAgentId(targetAgentId);
       setError(null);
       try {
-        const res = await client.openPersistentAgent(
+        const res = await guard.client.openPersistentAgent(
           targetAgentId,
           targetEnvironment
         );
+        if (guard.isStale()) return null;
         setSelectedAgentId(targetAgentId);
         await selectSession(res.session._id);
+        if (guard.isAuthStale()) return null;
         onSelectPersistentAgent?.(targetAgentId, res.session._id);
         if (!livePersistentPayload) void refreshPersistentAgents();
         return res.session;
       } catch (err) {
-        setError(
-          err instanceof Error ? err.message : "Failed to open persistent agent."
-        );
+        if (!guard.isAuthStale() && !isAbortError(err)) {
+          setError(
+            err instanceof Error ? err.message : "Failed to open persistent agent."
+          );
+        }
         return null;
       } finally {
-        setOpeningPersistentAgentId(null);
+        if (!guard.isAuthStale()) setOpeningPersistentAgentId(null);
       }
     },
     [
+      authIdentityKeyRef,
       clientRef,
       hasLiveCredentials,
       livePersistentPayload,
@@ -333,6 +506,7 @@ function usePersistentThreadMutations(
       previewPersistentPayload,
       refreshPersistentAgents,
       selectSession,
+      sessionEpoch,
       sessions,
       setError,
       setPreviewPersistentPayload,
@@ -340,95 +514,53 @@ function usePersistentThreadMutations(
     ]
   );
 
-  const switchPersistentEnvironment = useCallback(
-    async (targetAgentId: string, targetEnvironment: string) => {
-      if (mode === "preview") {
-        setPreviewPersistentPayload((prev) => ({
-          ...prev,
-          started: prev.started.map((t) =>
-            t.agentId === targetAgentId
-              ? {
-                  ...t,
-                  trackedEnvironmentSlug: targetEnvironment,
-                  trackedEnvironmentName:
-                    targetEnvironment.charAt(0).toUpperCase() +
-                    targetEnvironment.slice(1),
-                }
-              : t
-          ),
-        }));
-        return;
-      }
-      const client = clientRef.current;
-      if (!client || !hasLiveCredentials) return;
-      setError(null);
-      try {
-        await client.switchPersistentEnvironment(targetAgentId, targetEnvironment);
-        if (!livePersistentPayload) await refreshPersistentAgents();
-        await refreshActiveSession();
-      } catch (err) {
-        setError(
-          err instanceof Error ? err.message : "Failed to switch environment."
-        );
-      }
-    },
-    [clientRef, hasLiveCredentials, livePersistentPayload, mode, refreshActiveSession, refreshPersistentAgents, setError, setPreviewPersistentPayload]
-  );
-
-  const hidePersistentAgent = useCallback(
-    async (targetAgentId: string) => {
-      if (mode === "preview") {
-        setPreviewPersistentPayload((prev) =>
-          hidePreviewPersistentThread(prev, targetAgentId)
-        );
-        return;
-      }
-      const client = clientRef.current;
-      if (!client || !hasLiveCredentials) return;
-      setError(null);
-      try {
-        await client.hidePersistentAgent(targetAgentId);
-        if (!livePersistentPayload) await refreshPersistentAgents();
-      } catch (err) {
-        setError(
-          err instanceof Error ? err.message : "Failed to hide persistent agent."
-        );
-      }
-    },
-    [clientRef, hasLiveCredentials, livePersistentPayload, mode, refreshPersistentAgents, setError, setPreviewPersistentPayload]
-  );
-
   const resetPersistentAgent = useCallback(
     async (targetAgentId: string): Promise<OrrenSession | null> => {
       if (mode === "preview") return null;
-      const client = clientRef.current;
-      if (!client || !hasLiveCredentials) return null;
+      const guard = capturePersistentGuard(
+        clientRef,
+        hasLiveCredentials,
+        authIdentityKeyRef,
+        sessionEpoch
+      );
+      if (!guard) return null;
       setOpeningPersistentAgentId(targetAgentId);
       setError(null);
       try {
-        const res = await client.resetPersistentAgent(targetAgentId);
+        const res = await guard.client.resetPersistentAgent(targetAgentId);
+        if (guard.isStale()) return null;
         await selectSession(res.session._id);
+        if (guard.isAuthStale()) return null;
         onSelectPersistentAgent?.(targetAgentId, res.session._id);
         if (!livePersistentPayload) await refreshPersistentAgents();
         return res.session;
       } catch (err) {
-        setError(
-          err instanceof Error ? err.message : "Failed to reset persistent thread."
-        );
+        if (!guard.isAuthStale() && !isAbortError(err)) {
+          setError(
+            err instanceof Error ? err.message : "Failed to reset persistent thread."
+          );
+        }
         return null;
       } finally {
-        setOpeningPersistentAgentId(null);
+        if (!guard.isAuthStale()) setOpeningPersistentAgentId(null);
       }
     },
-    [clientRef, hasLiveCredentials, livePersistentPayload, mode, onSelectPersistentAgent, refreshPersistentAgents, selectSession, setError]
+    [authIdentityKeyRef, clientRef, hasLiveCredentials, livePersistentPayload, mode, onSelectPersistentAgent, refreshPersistentAgents, selectSession, sessionEpoch, setError]
+  );
+
+  const envAndHide = usePersistentEnvAndHide(
+    params,
+    authIdentityKeyRef,
+    setPreviewPersistentPayload,
+    refreshPersistentAgents
   );
 
   return {
     openingPersistentAgentId,
+    setOpeningPersistentAgentId,
     openPersistentAgent,
-    switchPersistentEnvironment,
-    hidePersistentAgent,
     resetPersistentAgent,
+    ...envAndHide,
   };
 }
 
@@ -494,16 +626,25 @@ export function usePersistentWorkspace(params: UsePersistentWorkspaceParams) {
 
   const refreshPersistentAgents = useCallback(async () => {
     if (mode === "preview" || !hasLiveCredentials) return;
-    const client = clientRef.current;
-    if (!client) return;
+    const capturedClient = clientRef.current;
+    if (!capturedClient || isClientInvalidated(capturedClient)) return;
     const identityAtStart = activeIdentityRef.current;
     setPersistentLoading(true);
     try {
-      const next = await client.listPersistentAgents();
-      if (activeIdentityRef.current !== identityAtStart) return;
+      const next = await capturedClient.listPersistentAgents();
+      if (
+        activeIdentityRef.current !== identityAtStart ||
+        isClientInvalidated(capturedClient)
+      ) {
+        return;
+      }
       setFetchedPersistentPayload(next);
     } catch (err) {
-      if (activeIdentityRef.current === identityAtStart) {
+      if (
+        activeIdentityRef.current === identityAtStart &&
+        !isClientInvalidated(capturedClient) &&
+        !isAbortError(err)
+      ) {
         setError(
           err instanceof Error ? err.message : "Failed to load persistent agents."
         );
@@ -515,9 +656,35 @@ export function usePersistentWorkspace(params: UsePersistentWorkspaceParams) {
     }
   }, [clientRef, hasLiveCredentials, mode, setError]);
 
+  const threadMutations = usePersistentThreadMutations(
+    params,
+    activeIdentityRef,
+    previewPersistentPayload,
+    setPreviewPersistentPayload,
+    refreshPersistentAgents
+  );
+
+  const computer = useComputerControls(
+    mode,
+    hasLiveCredentials,
+    clientRef,
+    activeIdentityRef,
+    params.sessionEpoch,
+    livePersistentPayload,
+    effectivePersistentPayload.computer.sandboxStatus,
+    setPreviewPersistentPayload,
+    setError,
+    refreshPersistentAgents
+  );
+
+  const { setOpeningPersistentAgentId, ...publicThreadMutations } = threadMutations;
+  const { setComputerActionBusy, ...publicComputer } = computer;
+
   useEffect(() => {
     setFetchedPersistentPayload(null);
     setComputerViewerOpen(false);
+    setOpeningPersistentAgentId(null);
+    setComputerActionBusy(false);
     if (
       !persistentMode ||
       mode === "preview" ||
@@ -534,25 +701,9 @@ export function usePersistentWorkspace(params: UsePersistentWorkspaceParams) {
     mode,
     persistentMode,
     refreshPersistentAgents,
+    setComputerActionBusy,
+    setOpeningPersistentAgentId,
   ]);
-
-  const threadMutations = usePersistentThreadMutations(
-    params,
-    previewPersistentPayload,
-    setPreviewPersistentPayload,
-    refreshPersistentAgents
-  );
-
-  const computer = useComputerControls(
-    mode,
-    hasLiveCredentials,
-    clientRef,
-    livePersistentPayload,
-    effectivePersistentPayload.computer.sandboxStatus,
-    setPreviewPersistentPayload,
-    setError,
-    refreshPersistentAgents
-  );
 
   const activePersistentThread = useMemo(() => {
     if (!persistentMode) return null;
@@ -584,7 +735,7 @@ export function usePersistentWorkspace(params: UsePersistentWorkspaceParams) {
     computerViewerOpen,
     setComputerViewerOpen,
     refreshPersistentAgents,
-    ...threadMutations,
-    ...computer,
+    ...publicThreadMutations,
+    ...publicComputer,
   };
 }

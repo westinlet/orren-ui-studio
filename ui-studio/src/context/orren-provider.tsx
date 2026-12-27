@@ -308,6 +308,7 @@ export function OrrenProvider(props: OrrenProviderProps) {
     ...artifacts,
     ...databases,
     ...refs,
+    authIdentityKey,
     mode,
     readOnly,
     persistentMode,

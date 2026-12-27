@@ -7,6 +7,27 @@ const rootDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..")
 const coreDistEsm = path.join(rootDir, "core", "dist", "index.mjs");
 const webDistEsm = path.join(rootDir, "ui-studio", "dist", "index.mjs");
 
+async function loadBundledTs(relParts, plugins, extra = {}) {
+  const { build } = await import("esbuild");
+  const built = await build({
+    entryPoints: [path.join(rootDir, ...relParts)],
+    bundle: true,
+    write: false,
+    format: "esm",
+    platform: "node",
+    plugins,
+    ...extra,
+  });
+  return import(`data:text/javascript;base64,${Buffer.from(built.outputFiles[0].text).toString("base64")}`);
+}
+
+function loadRnClientMod() {
+  return loadBundledTs(
+    ["ui-studio-react-native", "src", "client", "orren-native-client.ts"],
+    [createRnTestStubPlugin()]
+  );
+}
+
 test("sanitizeMarkdownHtml and artifactMarkdownToHtml neutralize XSS payloads while preserving safe Markdown", async () => {
   const { sanitizeMarkdownHtml, artifactMarkdownToHtml } = await import(
     pathToFileURL(webDistEsm).href
@@ -255,24 +276,7 @@ function createRnTestStubPlugin() {
 }
 
 test("RN OrrenNativeClient wire parity: PUT reorderQueue, listPersistentAgents.items, XHR OrrenApiError + 401 retry + EOF flush", async () => {
-  const rnClientSrcPath = path.join(
-    rootDir,
-    "ui-studio-react-native",
-    "src",
-    "client",
-    "orren-native-client.ts"
-  );
-  const { build } = await import("esbuild");
-  const built = await build({
-    entryPoints: [rnClientSrcPath],
-    bundle: true,
-    write: false,
-    format: "esm",
-    platform: "node",
-    plugins: [createRnTestStubPlugin()],
-  });
-  const modUrl = `data:text/javascript;base64,${Buffer.from(built.outputFiles[0].text).toString("base64")}`;
-  const { OrrenNativeClient, OrrenApiError, isOrrenLimitError } = await import(modUrl);
+  const { OrrenNativeClient, OrrenApiError, isOrrenLimitError } = await loadRnClientMod();
 
   const originalFetch = globalThis.fetch;
   const fetchCalls = [];
@@ -399,26 +403,11 @@ test("RN OrrenNativeClient wire parity: PUT reorderQueue, listPersistentAgents.i
 });
 
 test("RN OrrenUserQuestionCard parseNativeUserQuestions safely parses Gateway questionsJson and falls back cleanly", async () => {
-  const { build } = await import("esbuild");
-  const rnQuestionSrcPath = path.join(
-    rootDir,
-    "ui-studio-react-native",
-    "src",
-    "components",
-    "primitives",
-    "orren-user-question-card.tsx"
+  const { parseNativeUserQuestions } = await loadBundledTs(
+    ["ui-studio-react-native", "src", "components", "primitives", "orren-user-question-card.tsx"],
+    [createRnTestStubPlugin()],
+    { jsx: "automatic" }
   );
-  const builtQ = await build({
-    entryPoints: [rnQuestionSrcPath],
-    bundle: true,
-    write: false,
-    format: "esm",
-    platform: "node",
-    jsx: "automatic",
-    plugins: [createRnTestStubPlugin()],
-  });
-  const qModUrl = `data:text/javascript;base64,${Buffer.from(builtQ.outputFiles[0].text).toString("base64")}`;
-  const { parseNativeUserQuestions } = await import(qModUrl);
 
   const parsedFromJson = parseNativeUserQuestions({
     _id: "q_1",
@@ -554,24 +543,7 @@ test("SDK URL traversal & allowedOrigins, pure-JS JWT exp decode, web 401 retry,
   }
 
   // RN OrrenNativeClient handles HTTP 409 on editArtifactPage and JSON 200 { steered: true } on streamSse
-  const rnClientSrcPath = path.join(
-    rootDir,
-    "ui-studio-react-native",
-    "src",
-    "client",
-    "orren-native-client.ts"
-  );
-  const { build } = await import("esbuild");
-  const built = await build({
-    entryPoints: [rnClientSrcPath],
-    bundle: true,
-    write: false,
-    format: "esm",
-    platform: "node",
-    plugins: [createRnTestStubPlugin()],
-  });
-  const modUrl = `data:text/javascript;base64,${Buffer.from(built.outputFiles[0].text).toString("base64")}`;
-  const { OrrenNativeClient } = await import(modUrl);
+  const { OrrenNativeClient } = await loadRnClientMod();
 
   const origFetchRn = globalThis.fetch;
   globalThis.fetch = async (url, init) => {
@@ -794,24 +766,7 @@ test("Web SDK: authEpoch prevents token bleed & relative proxyUrl VNC WS resolve
 
 test("RN SDK: authEpoch, iOS MOBILE_DEVICE_UNKNOWN key reset, and persistent agents wire parity", async () => {
   // RN OrrenNativeClient authEpoch, iOS key reset on MOBILE_DEVICE_UNKNOWN, persistent agents
-  const rnClientSrcPath = path.join(
-    rootDir,
-    "ui-studio-react-native",
-    "src",
-    "client",
-    "orren-native-client.ts"
-  );
-  const { build } = await import("esbuild");
-  const built = await build({
-    entryPoints: [rnClientSrcPath],
-    bundle: true,
-    write: false,
-    format: "esm",
-    platform: "node",
-    plugins: [createRnTestStubPlugin()],
-  });
-  const modUrl = `data:text/javascript;base64,${Buffer.from(built.outputFiles[0].text).toString("base64")}`;
-  const { OrrenNativeClient } = await import(modUrl);
+  const { OrrenNativeClient } = await loadRnClientMod();
 
   let releaseRnA;
   const rnAPromise = new Promise((resolve) => {
@@ -983,24 +938,7 @@ test("RN SDK: authEpoch, iOS MOBILE_DEVICE_UNKNOWN key reset, and persistent age
 });
 
 test("RN OrrenNativeClient 401 with non-expired cached mobile token forces /challenge + /token refresh and retries", async () => {
-  const rnClientSrcPath = path.join(
-    rootDir,
-    "ui-studio-react-native",
-    "src",
-    "client",
-    "orren-native-client.ts"
-  );
-  const { build } = await import("esbuild");
-  const built = await build({
-    entryPoints: [rnClientSrcPath],
-    bundle: true,
-    write: false,
-    format: "esm",
-    platform: "node",
-    plugins: [createRnTestStubPlugin()],
-  });
-  const modUrl = `data:text/javascript;base64,${Buffer.from(built.outputFiles[0].text).toString("base64")}`;
-  const { OrrenNativeClient } = await import(modUrl);
+  const { OrrenNativeClient } = await loadRnClientMod();
 
   const storageMap = new Map([["orren_attested_ok_emb_mob", "dev_key_1"]]);
   const storage = {
@@ -1285,24 +1223,7 @@ test("SDK packages share lockstep version and release workflow verifies CORE_VER
 });
 
 test("RN OrrenNativeClient forceRefresh bypasses inflight non-forced promise and blocks stale cache overwrite", async () => {
-  const rnClientSrcPath = path.join(
-    rootDir,
-    "ui-studio-react-native",
-    "src",
-    "client",
-    "orren-native-client.ts"
-  );
-  const { build } = await import("esbuild");
-  const built = await build({
-    entryPoints: [rnClientSrcPath],
-    bundle: true,
-    write: false,
-    format: "esm",
-    platform: "node",
-    plugins: [createRnTestStubPlugin()],
-  });
-  const modUrl = `data:text/javascript;base64,${Buffer.from(built.outputFiles[0].text).toString("base64")}`;
-  const { OrrenNativeClient } = await import(modUrl);
+  const { OrrenNativeClient } = await loadRnClientMod();
 
   const futureExp = Date.now() + 10 * 60 * 1000;
   let releaseSlowFetch;
@@ -1644,24 +1565,7 @@ test("deriveTrustedOAuthOrigins derives gateway apex origin, blocks public TLD s
   }
 
   // 5. RN OrrenNativeClient derives apex origin without browser window and supports custom origins
-  const rnClientSrcPath = path.join(
-    rootDir,
-    "ui-studio-react-native",
-    "src",
-    "client",
-    "orren-native-client.ts"
-  );
-  const { build } = await import("esbuild");
-  const built = await build({
-    entryPoints: [rnClientSrcPath],
-    bundle: true,
-    write: false,
-    format: "esm",
-    platform: "node",
-    plugins: [createRnTestStubPlugin()],
-  });
-  const modUrl = `data:text/javascript;base64,${Buffer.from(built.outputFiles[0].text).toString("base64")}`;
-  const { OrrenNativeClient } = await import(modUrl);
+  const { OrrenNativeClient } = await loadRnClientMod();
 
   const rnClient = new OrrenNativeClient({
     gatewayUrl: "https://gateway.orren.so",
@@ -2198,72 +2102,17 @@ test("Web & RN config hooks recreate client synchronously on authIdentityKey swi
   globalThis.__syncWebHooks = webRt.hooks;
   globalThis.__syncRnHooks = rnRt.hooks;
 
-  const makeHookStubPlugin = (globalKey) => ({
-    name: `stub-${globalKey}`,
-    setup(b) {
-      b.onResolve({ filter: /^react$/ }, () => ({ path: "react", namespace: "rh" }));
-      b.onResolve({ filter: /^react-native$/ }, () => ({ path: "rn", namespace: "rnm" }));
-      b.onLoad({ filter: /.*/, namespace: "rh" }, () => ({
-        contents: `
-          const h = globalThis.${globalKey};
-          export const useState = (...a) => h.useState(...a);
-          export const useRef = (...a) => h.useRef(...a);
-          export const useMemo = (...a) => h.useMemo(...a);
-          export const useCallback = (...a) => h.useCallback(...a);
-          export const useEffect = (...a) => h.useEffect(...a);
-          export default {};
-        `,
-        loader: "js",
-      }));
-      b.onLoad({ filter: /.*/, namespace: "rnm" }, () => ({
-        contents: `
-          export const Platform = { OS: "ios", select: (o) => o.ios ?? o.default };
-          export const NativeModules = {};
-          export const Linking = { openURL: async () => {} };
-          export const useColorScheme = () => "light";
-          export default {};
-        `,
-        loader: "js",
-      }));
-    },
-  });
-
-  const [webBuilt, rnBuilt] = await Promise.all([
-    build({
-      entryPoints: [
-        path.join(rootDir, "ui-studio", "src", "context", "hooks", "use-embed-config.ts"),
-      ],
-      bundle: true,
-      write: false,
-      format: "esm",
-      platform: "node",
-      plugins: [makeHookStubPlugin("__syncWebHooks")],
-    }),
-    build({
-      entryPoints: [
-        path.join(
-          rootDir,
-          "ui-studio-react-native",
-          "src",
-          "context",
-          "hooks",
-          "use-native-config-and-limits.ts"
-        ),
-      ],
-      bundle: true,
-      write: false,
-      format: "esm",
-      platform: "node",
-      plugins: [makeHookStubPlugin("__syncRnHooks")],
-    }),
+  const [webMod, rnMod] = await Promise.all([
+    loadBundledTs(["ui-studio", "src", "context", "hooks", "use-embed-config.ts"], [
+      makeReactHookStubPlugin("__syncWebHooks", true),
+    ]),
+    loadBundledTs(
+      ["ui-studio-react-native", "src", "context", "hooks", "use-native-config-and-limits.ts"],
+      [makeReactHookStubPlugin("__syncRnHooks", true)]
+    ),
   ]);
-
-  const { useEmbedConfig } = await import(
-    `data:text/javascript;base64,${Buffer.from(webBuilt.outputFiles[0].text).toString("base64")}`
-  );
-  const { useNativeConfigAndLimits } = await import(
-    `data:text/javascript;base64,${Buffer.from(rnBuilt.outputFiles[0].text).toString("base64")}`
-  );
+  const { useEmbedConfig } = webMod;
+  const { useNativeConfigAndLimits } = rnMod;
 
   const captured = [];
   const origFetch = globalThis.fetch;
@@ -2369,26 +2218,7 @@ test("Web & RN config hooks recreate client synchronously on authIdentityKey swi
 
 test("Web & RN clients abort in-flight request if authEpoch changes while resolving token or baseUrl", async () => {
   const { OrrenRestClient } = await import(pathToFileURL(webDistEsm).href);
-  const { build } = await import("esbuild");
-  const rnBuilt = await build({
-    entryPoints: [
-      path.join(
-        rootDir,
-        "ui-studio-react-native",
-        "src",
-        "client",
-        "orren-native-client.ts"
-      ),
-    ],
-    bundle: true,
-    write: false,
-    format: "esm",
-    platform: "node",
-    plugins: [createRnTestStubPlugin()],
-  });
-  const { OrrenNativeClient } = await import(
-    `data:text/javascript;base64,${Buffer.from(rnBuilt.outputFiles[0].text).toString("base64")}`
-  );
+  const { OrrenNativeClient } = await loadRnClientMod();
 
   let releaseWeb;
   const webTokPromise = new Promise((r) => {
@@ -2443,27 +2273,11 @@ test("Web & RN clients abort in-flight request if authEpoch changes while resolv
 
 test("Web message-item-tools prefers reactive trustedOAuthOrigins and secondary panels guard async work with authIdentityKeyRef", async () => {
   const fs = await import("node:fs");
-  const { build } = await import("esbuild");
 
   // 1. Runtime check: buildVisibleToolNodes prefers orrenCtx.trustedOAuthOrigins over client.getTrustedOrigins()
-  const msgToolsBuilt = await build({
-    entryPoints: [
-      path.join(
-        rootDir,
-        "ui-studio",
-        "src",
-        "components",
-        "primitives",
-        "parts",
-        "message-item-tools.tsx"
-      ),
-    ],
-    bundle: true,
-    write: false,
-    format: "esm",
-    platform: "node",
-    jsx: "automatic",
-    plugins: [
+  const { buildVisibleToolNodes } = await loadBundledTs(
+    ["ui-studio", "src", "components", "primitives", "parts", "message-item-tools.tsx"],
+    [
       {
         name: "stub-msg-tools",
         setup(b) {
@@ -2472,31 +2286,13 @@ test("Web message-item-tools prefers reactive trustedOAuthOrigins and secondary 
             (args) => ({ path: args.path, namespace: "mt-stub" })
           );
           b.onLoad({ filter: /.*/, namespace: "mt-stub" }, () => ({
-            contents: `
-              export const Fragment = "Fragment";
-              export const jsx = (type, props) => ({ type, props });
-              export const jsxs = (type, props) => ({ type, props });
-              export const Waypoints = () => null;
-              export const OrrenToolCallCard = "OrrenToolCallCard";
-              export const OrrenToolCallGroup = "OrrenToolCallGroup";
-              export const OrrenMcpConnectCard = "OrrenMcpConnectCard";
-              export const OrrenToolApprovalCard = "OrrenToolApprovalCard";
-              export const OrrenUserQuestionCard = "OrrenUserQuestionCard";
-              export const OrrenFeedbackCard = "OrrenFeedbackCard";
-              export const OrrenGeneratedImageCard = "OrrenGeneratedImageCard";
-              export const OrrenArtifactCard = "OrrenArtifactCard";
-              export const OrrenDatabaseCard = "OrrenDatabaseCard";
-              export const OrrenSubagentTraceCard = "OrrenSubagentTraceCard";
-              export default { Fragment };
-            `,
+            contents: `export const Fragment="Fragment",jsx=(t,p)=>({type:t,props:p}),jsxs=(t,p)=>({type:t,props:p}),Waypoints=()=>null,OrrenToolCallCard="OrrenToolCallCard",OrrenToolCallGroup="OrrenToolCallGroup",OrrenMcpConnectCard="OrrenMcpConnectCard",OrrenToolApprovalCard="OrrenToolApprovalCard",OrrenUserQuestionCard="OrrenUserQuestionCard",OrrenFeedbackCard="OrrenFeedbackCard",OrrenGeneratedImageCard="OrrenGeneratedImageCard",OrrenArtifactCard="OrrenArtifactCard",OrrenDatabaseCard="OrrenDatabaseCard",OrrenSubagentTraceCard="OrrenSubagentTraceCard";export default {Fragment};`,
             loader: "js",
           }));
         },
       },
     ],
-  });
-  const { buildVisibleToolNodes } = await import(
-    `data:text/javascript;base64,${Buffer.from(msgToolsBuilt.outputFiles[0].text).toString("base64")}`
+    { jsx: "automatic" }
   );
   const makeConnectTool = (url) => ({
     toolCallId: "tc_1",
@@ -2568,38 +2364,20 @@ function makeReactHookStubPlugin(globalKey, includeRn = false) {
 }
 
 test("Superseded Web & RN clients invalidateAuth synchronously on swap, abort 401 retries, and never invoke new identity callbacks", async () => {
-  const { build } = await import("esbuild");
   const webRt = createSyncClientHookRuntime();
   const rnRt = createSyncClientHookRuntime();
   globalThis.__invWebHooks = webRt.hooks;
   globalThis.__invRnHooks = rnRt.hooks;
 
-  const [webBuilt, rnBuilt] = await Promise.all([
-    build({
-      entryPoints: [path.join(rootDir, "ui-studio", "src", "context", "hooks", "use-embed-config.ts")],
-      bundle: true,
-      write: false,
-      format: "esm",
-      platform: "node",
-      plugins: [makeReactHookStubPlugin("__invWebHooks", true)],
-    }),
-    build({
-      entryPoints: [
-        path.join(rootDir, "ui-studio-react-native", "src", "context", "hooks", "use-native-config-and-limits.ts"),
-      ],
-      bundle: true,
-      write: false,
-      format: "esm",
-      platform: "node",
-      plugins: [makeReactHookStubPlugin("__invRnHooks", true)],
-    }),
+  const [{ useEmbedConfig }, { useNativeConfigAndLimits }] = await Promise.all([
+    loadBundledTs(["ui-studio", "src", "context", "hooks", "use-embed-config.ts"], [
+      makeReactHookStubPlugin("__invWebHooks", true),
+    ]),
+    loadBundledTs(
+      ["ui-studio-react-native", "src", "context", "hooks", "use-native-config-and-limits.ts"],
+      [makeReactHookStubPlugin("__invRnHooks", true)]
+    ),
   ]);
-  const { useEmbedConfig } = await import(
-    `data:text/javascript;base64,${Buffer.from(webBuilt.outputFiles[0].text).toString("base64")}`
-  );
-  const { useNativeConfigAndLimits } = await import(
-    `data:text/javascript;base64,${Buffer.from(rnBuilt.outputFiles[0].text).toString("base64")}`
-  );
 
   let release401Web;
   let release401Rn;
@@ -2771,38 +2549,20 @@ test("OrrenArtifactPanel hooks discard unmount autosave when client.invalidateAu
 });
 
 test("Web & RN message queue hooks guard async actions with sessionEpoch, authIdentityKey, and client invalidation", async () => {
-  const { build } = await import("esbuild");
   const webRt = createSyncClientHookRuntime();
   const rnRt = createSyncClientHookRuntime();
   globalThis.__qWebHooks = webRt.hooks;
   globalThis.__qRnHooks = rnRt.hooks;
 
-  const [webBuilt, rnBuilt] = await Promise.all([
-    build({
-      entryPoints: [path.join(rootDir, "ui-studio", "src", "context", "hooks", "use-message-queue.ts")],
-      bundle: true,
-      write: false,
-      format: "esm",
-      platform: "node",
-      plugins: [makeReactHookStubPlugin("__qWebHooks")],
-    }),
-    build({
-      entryPoints: [
-        path.join(rootDir, "ui-studio-react-native", "src", "context", "hooks", "use-native-queue.ts"),
-      ],
-      bundle: true,
-      write: false,
-      format: "esm",
-      platform: "node",
-      plugins: [makeReactHookStubPlugin("__qRnHooks")],
-    }),
+  const [{ useMessageQueue }, { useNativeQueue }] = await Promise.all([
+    loadBundledTs(["ui-studio", "src", "context", "hooks", "use-message-queue.ts"], [
+      makeReactHookStubPlugin("__qWebHooks"),
+    ]),
+    loadBundledTs(
+      ["ui-studio-react-native", "src", "context", "hooks", "use-native-queue.ts"],
+      [makeReactHookStubPlugin("__qRnHooks")]
+    ),
   ]);
-  const { useMessageQueue } = await import(
-    `data:text/javascript;base64,${Buffer.from(webBuilt.outputFiles[0].text).toString("base64")}`
-  );
-  const { useNativeQueue } = await import(
-    `data:text/javascript;base64,${Buffer.from(rnBuilt.outputFiles[0].text).toString("base64")}`
-  );
 
   try {
     let releaseCtx;
@@ -2941,4 +2701,275 @@ test("Provider and collection selections derive null synchronously during render
   );
   assert.ok(rnArtSrc.includes("selectedState.authIdentityKey === authIdentityKey"));
   assert.ok(rnArtSrc.includes("key={`${authIdentityKey}:${selectedId}`}"));
+});
+
+test("Web useSessionStream sends first message on newly auto-created session and guards controls across switches", async () => {
+  const rt = createSyncClientHookRuntime();
+  globalThis.__streamWebHooks = rt.hooks;
+  const { useSessionStream } = await loadBundledTs(
+    ["ui-studio", "src", "context", "hooks", "use-session-stream.ts"],
+    [makeReactHookStubPlugin("__streamWebHooks")]
+  );
+  try {
+    const sent = [];
+    const steered = [];
+    const errors = [];
+    const sessionEpoch = { current: 1 };
+    let releaseCtx;
+    const client = {
+      isAuthInvalidated: () => false,
+      sendMessageStream: async (sid, payload) => { sent.push({ sid, payload }); },
+      steerSession: async (sid, text) => { steered.push({ sid, text }); },
+    };
+    const makeParams = (overrides = {}) => ({
+      mode: "live", readOnly: false, persistentMode: false, authIdentityKey: "id_a",
+      config: { behavior: {} }, hasLiveCredentials: true, activeSessionId: null,
+      activeSessionDoc: null, effectiveSelectedAgentId: "ag_1", stepsLength: 0,
+      isRunning: false, pendingAttachments: [], pendingQuestionsCount: 0,
+      messageQueue: { paused: false, pauseReason: null, items: [] }, midRunDefaultOverride: null,
+      clientRef: { current: client }, persistentPayloadRef: { current: null },
+      activeArtifactIdRef: { current: null }, activeDatabaseIdRef: { current: null },
+      activeTableIdRef: { current: null }, abortRef: { current: null }, sessionEpoch,
+      pendingNextRunIdRef: { current: null }, loadSessionStepsRef: { current: async () => {} },
+      refreshSessionsRef: { current: async () => {} }, setActiveSessionId: () => {},
+      setActiveSessionDoc: () => {}, setIsRunning: () => {}, setIsCompacting: () => {},
+      setStreamingThinking: () => {}, setStreamingText: () => {}, setLiveTools: () => {},
+      setSteps: () => {}, setPendingAttachments: () => {}, setPendingApprovals: () => {},
+      setPendingQuestions: () => {}, setMessageQueue: () => {}, setError: (e) => { if (e) errors.push(e); },
+      setPreviewStepsMap: () => {}, resetStreamingState: () => { sessionEpoch.current += 1; },
+      resolveOutgoingContexts: async () => ({}), emitLimitEvent: () => {},
+      refreshEndUserStatus: async () => null,
+      createNewSessionRef: { current: async () => { sessionEpoch.current += 1; return { _id: "sess_auto_1" }; } },
+      enqueueMessageRef: { current: null }, updatePreviewQueueRef: { current: null },
+      runPreviewSimulationRef: { current: null },
+      ...overrides,
+    });
+    rt.resetCursors();
+    const api = useSessionStream(makeParams());
+    await api.sendMessage("first prompt on blank session");
+    assert.equal(sent.length, 1, "First message must not be dropped when auto-creating a session");
+    assert.equal(sent[0].sid, "sess_auto_1");
+    assert.equal(sent[0].payload.content, "first prompt on blank session");
+
+    rt.resetCursors();
+    const apiActive = useSessionStream(makeParams({
+      activeSessionId: "sess_auto_1",
+      resolveOutgoingContexts: () => new Promise((r) => { releaseCtx = () => r({}); }),
+    }));
+    const pendingSteer = apiActive.steer("redirect mid-run");
+    await new Promise((r) => setTimeout(r, 5));
+    sessionEpoch.current += 1;
+    releaseCtx();
+    await pendingSteer;
+    assert.equal(steered.length, 0, "Stale steer must bail after sessionEpoch change");
+    assert.equal(errors.length, 0);
+  } finally {
+    delete globalThis.__streamWebHooks;
+  }
+});
+
+test("Web & RN clients abort uploadFile, remote config, and mobile attestation flows when invalidated mid-flight", async () => {
+  const { OrrenRestClient } = await import(pathToFileURL(webDistEsm).href);
+  const { OrrenNativeClient } = await loadRnClientMod();
+  const origFetch = globalThis.fetch;
+  let webCompleteCalls = 0;
+  let rnCompleteCalls = 0;
+  let releaseWebBlob;
+  let releaseRnBlob;
+  let releaseCfg;
+  let releaseTok401;
+  globalThis.fetch = async (url) => {
+    const u = String(url);
+    if (u.endsWith("/files/upload-url")) {
+      return new Response(JSON.stringify({ uploadUrl: "https://storage.example/upload", uploadToken: "ut_1" }), { status: 200 });
+    }
+    if (u === "https://storage.example/upload") {
+      return new Promise((r) => {
+        const fin = () => r(new Response(JSON.stringify({ storageId: "st_1" }), { status: 200 }));
+        if (!releaseWebBlob) releaseWebBlob = fin;
+        else releaseRnBlob = fin;
+      });
+    }
+    if (u.startsWith("file://")) return new Response(new Blob(["abc"]), { status: 200 });
+    if (u.includes("/files/complete")) {
+      if (u.includes("gw-web")) webCompleteCalls += 1;
+      else rnCompleteCalls += 1;
+      return new Response(JSON.stringify({ file: { _id: "f_1" } }), { status: 200 });
+    }
+    if (u.includes("/embed/configs/")) {
+      return new Promise((r) => { releaseCfg = () => r(new Response(JSON.stringify({ config: {} }), { status: 200 })); });
+    }
+    if (u.endsWith("/challenge")) return new Response(JSON.stringify({ challenge: "c_1" }), { status: 200 });
+    if (u.endsWith("/token")) {
+      return new Promise((r) => {
+        releaseTok401 = () => r(new Response(JSON.stringify({ code: "MOBILE_DEVICE_UNKNOWN", error: "unknown" }), { status: 401 }));
+      });
+    }
+    return new Response("{}", { status: 200 });
+  };
+  try {
+    const webClient = new OrrenRestClient({ gatewayUrl: "https://gw-web.example", authToken: "tok_w" });
+    const webUp = webClient.uploadFile("s1", new File(["hi"], "a.txt", { type: "text/plain" }));
+    await new Promise((r) => setTimeout(r, 10));
+    webClient.invalidateAuth();
+    releaseWebBlob();
+    await assert.rejects(() => webUp, (e) => e instanceof Error && e.name === "AbortError");
+    assert.equal(webCompleteCalls, 0);
+
+    const rnClient = new OrrenNativeClient({ gatewayUrl: "https://gw-rn.example", authToken: "tok_r", embedId: "emb_1" });
+    const rnUp = rnClient.uploadFile("s1", { uri: "file:///a.txt", name: "a.txt", type: "text/plain", size: 3 });
+    await new Promise((r) => setTimeout(r, 10));
+    rnClient.invalidateAuth();
+    releaseRnBlob();
+    await assert.rejects(() => rnUp, (e) => e instanceof Error && e.name === "AbortError");
+    assert.equal(rnCompleteCalls, 0);
+
+    const cfgClient = new OrrenNativeClient({ gatewayUrl: "https://gw-rn.example", embedId: "emb_cfg" });
+    const pendingCfg = cfgClient.fetchRemoteEmbedConfig(true);
+    await new Promise((r) => setTimeout(r, 10));
+    cfgClient.invalidateAuth();
+    releaseCfg();
+    await assert.rejects(() => pendingCfg, (e) => e instanceof Error && e.name === "AbortError");
+
+    const removedKeys = [];
+    const attClient = new OrrenNativeClient({
+      gatewayUrl: "https://gw-rn.example", mobileEmbedId: "emb_mob",
+      storage: {
+        getItem: async (k) => (k === "orren_attested_ok_emb_mob" ? "k_1" : null),
+        setItem: async () => {},
+        removeItem: async (k) => { removedKeys.push(k); },
+      },
+      attestationProvider: {
+        platform: "ios",
+        ensureDeviceKey: async () => ({ keyId: "k_1", jkt: "jkt_1" }),
+        attest: async () => ({}),
+        signChallenge: async () => "sig_1",
+        createPoPHeader: async () => "pop",
+        resetDeviceKey: async () => { removedKeys.push("reset_hw"); },
+      },
+    });
+    const pendingTok = attClient.resolveAccessToken(true);
+    await new Promise((r) => setTimeout(r, 10));
+    attClient.invalidateAuth();
+    releaseTok401();
+    await assert.rejects(() => pendingTok, (e) => e instanceof Error && e.name === "AbortError");
+    assert.deepEqual(removedKeys, [], "Invalidated mobile token refresh must not wipe device keys on 401");
+  } finally {
+    globalThis.fetch = origFetch;
+  }
+});
+
+test("Web secondary hooks and RN session/stream/interaction hooks bail cleanly across auth and session switches", async () => {
+  const webRt = createSyncClientHookRuntime();
+  const rnRt = createSyncClientHookRuntime();
+  globalThis.__gWebHooks = webRt.hooks;
+  globalThis.__gRnHooks = rnRt.hooks;
+  const [{ usePersistentWorkspace }, { useNativeSessions }, { useNativeStream }, { useNativeInteractions }] =
+    await Promise.all([
+      loadBundledTs(["ui-studio", "src", "context", "hooks", "use-persistent-workspace.ts"], [makeReactHookStubPlugin("__gWebHooks")]),
+      loadBundledTs(["ui-studio-react-native", "src", "context", "hooks", "use-native-sessions.ts"], [makeReactHookStubPlugin("__gRnHooks", true)]),
+      loadBundledTs(["ui-studio-react-native", "src", "context", "hooks", "use-native-stream.ts"], [makeReactHookStubPlugin("__gRnHooks", true)]),
+      loadBundledTs(["ui-studio-react-native", "src", "context", "hooks", "use-native-interactions.ts"], [makeReactHookStubPlugin("__gRnHooks", true)]),
+    ]);
+  try {
+    let releaseWake;
+    let wakeRefreshes = 0;
+    let webErrors = 0;
+    const webEpoch = { current: 1 };
+    const webClient = {
+      isAuthInvalidated: () => false,
+      wakePersistentComputer: () => new Promise((r) => { releaseWake = r; }),
+      listPersistentAgents: async () => { wakeRefreshes += 1; return { started: [], available: [], allowedEnvironments: ["production"], canSwitchEnvironment: false, computer: { provisioned: false, computerId: null, sandboxId: null, sandboxStatus: "none", pauseAt: null, lastActiveAt: null, provisionCount: 0, displays: [] } }; },
+    };
+    webRt.resetCursors();
+    const persist = usePersistentWorkspace({
+      mode: "live", persistentMode: true, hasLiveCredentials: true, authIdentityKey: "id_a",
+      sessionEpoch: webEpoch, persistentPayloadRef: { current: null }, clientRef: { current: webClient },
+      sessions: [], activeSessionId: "s1", effectiveSelectedAgentId: "ag_1",
+      setSelectedAgentId: () => {}, setError: (e) => { if (e) webErrors += 1; },
+      selectSession: async () => {}, refreshActiveSession: async () => {},
+    });
+    const pendingWake = persist.wakeComputer();
+    await new Promise((r) => setTimeout(r, 5));
+    webEpoch.current += 1;
+    releaseWake();
+    await pendingWake;
+    assert.equal(wakeRefreshes, 0);
+    assert.equal(webErrors, 0);
+
+    let rnErrors = 0;
+    let rnDetailLoads = 0;
+    let rnSteerCalls = 0;
+    let rnSessionsWrites = 0;
+    let releaseArchive;
+    let releaseCtx;
+    let releaseApproval;
+    const rnEpoch = { current: 3 };
+    const rnClient = {
+      isAuthInvalidated: () => false,
+      getApiBaseUrl: () => "",
+      archiveSession: () => new Promise((r) => { releaseArchive = r; }),
+      steerSession: async () => { rnSteerCalls += 1; },
+      resolveToolApproval: () => new Promise((r) => { releaseApproval = r; }),
+      listSessions: async () => [],
+      getSession: async () => { rnDetailLoads += 1; return { session: { _id: "s1" }, steps: [] }; },
+    };
+    rnRt.resetCursors();
+    const rnSess = useNativeSessions({
+      client: rnClient, authIdentityKey: "rn_a", config: { layout: {} }, designPreview: false,
+      isStreaming: false, selectedAgentId: null, activeSessionId: "s1",
+      streamAbortRef: { current: null }, sessionEpochRef: rnEpoch,
+      setAgents: () => {}, setSelectedAgentId: () => {}, setActiveSessionId: () => {},
+      setSteps: () => {}, setIsStreaming: () => {}, setError: () => {},
+      setPendingApprovals: () => {}, setPendingQuestions: () => {},
+      setQueue: () => {}, setEditingQueuedItem: () => {},
+      reportError: () => { rnErrors += 1; },
+    });
+    const pendingArch = rnSess.archiveSession("s1");
+    await new Promise((r) => setTimeout(r, 5));
+    rnEpoch.current += 1;
+    releaseArchive();
+    await pendingArch;
+    assert.equal(rnDetailLoads, 0);
+
+    const rnStreamRt = createSyncClientHookRuntime();
+    globalThis.__gRnHooks = rnStreamRt.hooks;
+    const rnStream = useNativeStream({
+      client: rnClient, authIdentityKey: "rn_a", config: { behavior: {} }, readOnly: false,
+      designPreview: false, agents: [], selectedAgentId: null, activeSessionId: "s1",
+      stepsLength: 0, streamAbortRef: { current: null }, sessionEpochRef: rnEpoch,
+      getTurnContext: () => new Promise((r) => { releaseCtx = () => r({}); }),
+      setActiveSessionId: () => {}, setSessions: () => { rnSessionsWrites += 1; },
+      setSteps: () => {}, setIsStreaming: () => {}, setError: () => {},
+      setPendingApprovals: () => {}, setPendingQuestions: () => {}, setQueue: () => {},
+      loadSessionDetail: async () => { rnDetailLoads += 1; }, refreshSessions: async () => {},
+      reportError: () => { rnErrors += 1; },
+    });
+    const pendingSteer = rnStream.steerRun("steer rn");
+    await new Promise((r) => setTimeout(r, 5));
+    rnEpoch.current += 1;
+    releaseCtx();
+    await pendingSteer;
+    assert.equal(rnSteerCalls, 0);
+
+    const rnIntRt = createSyncClientHookRuntime();
+    globalThis.__gRnHooks = rnIntRt.hooks;
+    const rnInt = useNativeInteractions({
+      client: rnClient, activeSessionId: "s1", authIdentityKey: "rn_a", sessionEpochRef: rnEpoch,
+      designPreview: false, setPendingApprovals: () => {}, setPendingQuestions: () => {},
+      loadSessionDetail: async () => { rnDetailLoads += 1; },
+      reportError: () => { rnErrors += 1; },
+    });
+    const pendingApp = rnInt.resolveToolApproval("app_1", "approve");
+    await new Promise((r) => setTimeout(r, 5));
+    rnEpoch.current += 1;
+    releaseApproval();
+    await pendingApp;
+    assert.equal(rnDetailLoads, 0);
+    assert.equal(rnSessionsWrites, 0);
+    assert.equal(rnErrors, 0);
+  } finally {
+    delete globalThis.__gWebHooks;
+    delete globalThis.__gRnHooks;
+  }
 });

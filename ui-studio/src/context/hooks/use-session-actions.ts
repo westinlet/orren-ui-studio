@@ -1,5 +1,5 @@
 import { useCallback, useRef } from "react";
-import type { CreateSessionOverrides } from "../../client/orren-client";
+import type { CreateSessionOverrides, OrrenRestClient } from "../../client/orren-client";
 import type {
   OrrenSession,
   OrrenSessionArchiveFilter,
@@ -7,6 +7,18 @@ import type {
 } from "../../types";
 import { EMPTY_MESSAGE_QUEUE } from "../provider-types";
 import type { UseSessionsLifecycleParams } from "./use-sessions-lifecycle";
+
+function isClientInvalidated(client: OrrenRestClient | null | undefined): boolean {
+  return Boolean(
+    client &&
+      typeof client.isAuthInvalidated === "function" &&
+      client.isAuthInvalidated()
+  );
+}
+
+function isAbortError(err: unknown): boolean {
+  return err instanceof Error && err.name === "AbortError";
+}
 
 export interface SessionActionState {
   sessionArchiveFilter: OrrenSessionArchiveFilter;
@@ -17,6 +29,42 @@ export interface SessionActionState {
   setSessionArchiveFilter: React.Dispatch<React.SetStateAction<OrrenSessionArchiveFilter>>;
   setArchivingSessionId: React.Dispatch<React.SetStateAction<string | null>>;
   setSwitchingAgent: React.Dispatch<React.SetStateAction<boolean>>;
+}
+
+async function cleanupAbandonedDraftUploads(
+  capturedClient: OrrenRestClient,
+  sessionId: string,
+  uploaded: OrrenUploadedFile[],
+  submitting: boolean
+): Promise<void> {
+  if (isClientInvalidated(capturedClient)) return;
+  const unused =
+    !submitting ||
+    (await capturedClient
+      .getSession(sessionId)
+      .then(({ steps, session }) => !steps.length && session.status === "idle")
+      .catch(() => false));
+  if (unused && !isClientInvalidated(capturedClient)) {
+    await Promise.allSettled(
+      uploaded.map((f) => capturedClient.deleteFile(sessionId, f._id))
+    );
+  }
+}
+
+function captureSessionActionGuard(
+  paramsRef: React.MutableRefObject<UseSessionsLifecycleParams>
+) {
+  const p = paramsRef.current;
+  const capturedClient = p.clientRef.current;
+  const capturedEpoch = p.sessionEpoch.current;
+  const capturedIdentity = p.authIdentityKey;
+  return {
+    client: capturedClient,
+    isStale: () =>
+      paramsRef.current.sessionEpoch.current !== capturedEpoch ||
+      paramsRef.current.authIdentityKey !== capturedIdentity ||
+      isClientInvalidated(capturedClient),
+  };
 }
 
 function useSessionCreateAndDraft(
@@ -60,15 +108,22 @@ function useSessionCreateAndDraft(
         return created;
       }
 
-      if (!p.clientRef.current || !p.hasLiveCredentials) {
+      const capturedClient = p.clientRef.current;
+      if (!capturedClient || !p.hasLiveCredentials) {
         p.setError(
           "Connect an auth token, getClientToken(), proxyUrl, or publicEmbedId first."
         );
         return null;
       }
+      if (isClientInvalidated(capturedClient)) return null;
       const epoch = p.sessionEpoch.current;
+      const capturedIdentity = p.authIdentityKey;
+      const isStale = () =>
+        paramsRef.current.sessionEpoch.current !== epoch ||
+        paramsRef.current.authIdentityKey !== capturedIdentity ||
+        isClientInvalidated(capturedClient);
       try {
-        const { session } = await p.clientRef.current.createSession({
+        const { session } = await capturedClient.createSession({
           ...overrides,
           ...(overrides?.context === undefined &&
           p.sessionContextRef.current !== undefined &&
@@ -77,7 +132,7 @@ function useSessionCreateAndDraft(
             : {}),
           agentId: targetAgentId,
         });
-        if (p.sessionEpoch.current !== epoch) return null;
+        if (isStale()) return null;
         if (stateRef.current.sessionArchiveFilter === "archived") {
           stateRef.current.setSessionArchiveFilter("active");
         } else {
@@ -94,7 +149,7 @@ function useSessionCreateAndDraft(
         p.onSessionChange?.(session._id);
         return session;
       } catch (err) {
-        if (p.sessionEpoch.current === epoch) {
+        if (!isStale() && !isAbortError(err)) {
           p.setError(err instanceof Error ? err.message : "Failed to create session.");
         }
         return null;
@@ -143,39 +198,47 @@ function useSessionCreateAndDraft(
         }
         return;
       }
-      const client = p.clientRef.current;
-      if (!client || !p.hasLiveCredentials) {
+      const capturedClient = p.clientRef.current;
+      if (!capturedClient || !p.hasLiveCredentials) {
         p.setError("Connect a gateway to send a message.");
         return;
       }
+      if (isClientInvalidated(capturedClient)) return;
       const epoch = p.sessionEpoch.current;
+      const capturedIdentity = p.authIdentityKey;
+      const isStale = () =>
+        paramsRef.current.sessionEpoch.current !== epoch ||
+        paramsRef.current.authIdentityKey !== capturedIdentity ||
+        isClientInvalidated(capturedClient);
       const uploaded: OrrenUploadedFile[] = [];
       let id: string | undefined;
       let submitting = false;
       p.setError(null);
       try {
-        const { session } = await client.createSession({
+        const { session } = await capturedClient.createSession({
           ...target,
           ...(p.sessionContextRef.current !== undefined &&
           p.sessionContextRef.current !== null
             ? { context: p.sessionContextRef.current }
             : {}),
         });
+        if (isStale()) return;
         id = session._id;
         for (const file of files) {
-          if (epoch !== p.sessionEpoch.current) throw new Error("Draft closed");
-          uploaded.push(await client.uploadFile(id, file));
+          if (isStale()) throw new Error("Draft closed");
+          uploaded.push(await capturedClient.uploadFile(id, file));
         }
-        if (epoch !== p.sessionEpoch.current) throw new Error("Draft closed");
+        if (isStale()) throw new Error("Draft closed");
         submitting = true;
         const turnCtxs = await p.resolveOutgoingContexts();
-        const result = await client.sendMessageAsync(
+        if (isStale()) return;
+        const result = await capturedClient.sendMessageAsync(
           id,
           content,
           uploaded.map((file) => file._id),
           turnCtxs
         );
-        if (epoch !== p.sessionEpoch.current) return;
+        if (isStale()) return;
         stateRef.current.setSessionSearch("");
         stateRef.current.setSessionArchiveFilter("active");
         p.setActiveSessionDoc(session);
@@ -185,25 +248,14 @@ function useSessionCreateAndDraft(
         p.setSteps([]);
         p.onSessionChange?.(id);
         await loadSessionSteps(id, !result.runId);
-        if (epoch !== p.sessionEpoch.current) return;
+        if (isStale()) return;
         if (result.runId) void p.attachToRunStream(id, result.runId);
         void refreshSessions();
       } catch (err) {
         if (id && uploaded.length) {
-          const sessionId = id;
-          const unused =
-            !submitting ||
-            (await client
-              .getSession(sessionId)
-              .then(({ steps, session }) => !steps.length && session.status === "idle")
-              .catch(() => false));
-          if (unused) {
-            await Promise.allSettled(
-              uploaded.map((f) => client.deleteFile(sessionId, f._id))
-            );
-          }
+          await cleanupAbandonedDraftUploads(capturedClient, id, uploaded, submitting);
         }
-        if (epoch === p.sessionEpoch.current) {
+        if (!isStale() && !isAbortError(err)) {
           p.setError(
             err instanceof Error ? err.message : "Could not start the conversation."
           );
@@ -214,6 +266,132 @@ function useSessionCreateAndDraft(
   );
 
   return { createNewSession, beginDraft, sendFirstMessage };
+}
+
+function useSessionArchiveActions(
+  paramsRef: React.MutableRefObject<UseSessionsLifecycleParams>,
+  stateRef: React.MutableRefObject<SessionActionState>
+) {
+  const archiveSession = useCallback(
+    async (sessionId: string): Promise<OrrenSession | null> => {
+      const p = paramsRef.current;
+      const st = stateRef.current;
+      if (p.readOnly || !sessionId) return null;
+      const guard = captureSessionActionGuard(paramsRef);
+      if (p.mode !== "preview") {
+        if (!guard.client || !p.hasLiveCredentials || isClientInvalidated(guard.client)) {
+          return null;
+        }
+      }
+      p.setError(null);
+      st.setArchivingSessionId(sessionId);
+      try {
+        let updated: OrrenSession | null = null;
+        if (p.mode === "preview") {
+          const archivedAt = Date.now();
+          st.setPreviewAllSessions((prev) =>
+            prev.map((s) => {
+              if (s._id !== sessionId) return s;
+              updated = { ...s, archivedAt: s.archivedAt ?? archivedAt };
+              return updated;
+            })
+          );
+        } else {
+          updated = (await guard.client!.archiveSession(sessionId)).session;
+          if (guard.isStale()) return null;
+        }
+        const curP = paramsRef.current;
+        const curSt = stateRef.current;
+        if (updated) {
+          if (curP.activeSessionId === sessionId) curP.setActiveSessionDoc(updated);
+          curP.setSessions((prev) =>
+            curSt.sessionArchiveFilter === "active"
+              ? prev.filter((s) => s._id !== sessionId)
+              : prev.map((s) => (s._id === sessionId ? updated! : s))
+          );
+          if (curSt.archivedSessionsExpanded) {
+            curSt.setArchivedSessions((prev) => [
+              updated!,
+              ...prev.filter((s) => s._id !== sessionId),
+            ]);
+          }
+        } else if (curSt.sessionArchiveFilter === "active") {
+          curP.setSessions((prev) => prev.filter((s) => s._id !== sessionId));
+        }
+        return updated;
+      } catch (err) {
+        if (!guard.isStale() && !isAbortError(err)) {
+          paramsRef.current.setError(
+            err instanceof Error ? err.message : "Failed to archive session."
+          );
+        }
+        return null;
+      } finally {
+        if (!guard.isStale()) stateRef.current.setArchivingSessionId(null);
+      }
+    },
+    [paramsRef, stateRef]
+  );
+
+  const unarchiveSession = useCallback(
+    async (sessionId: string): Promise<OrrenSession | null> => {
+      const p = paramsRef.current;
+      const st = stateRef.current;
+      if (p.readOnly || !sessionId) return null;
+      const guard = captureSessionActionGuard(paramsRef);
+      if (p.mode !== "preview") {
+        if (!guard.client || !p.hasLiveCredentials || isClientInvalidated(guard.client)) {
+          return null;
+        }
+      }
+      p.setError(null);
+      st.setArchivingSessionId(sessionId);
+      try {
+        let updated: OrrenSession | null = null;
+        if (p.mode === "preview") {
+          st.setPreviewAllSessions((prev) =>
+            prev.map((s) => {
+              if (s._id !== sessionId) return s;
+              updated = { ...s, archivedAt: null };
+              return updated;
+            })
+          );
+        } else {
+          updated = (await guard.client!.unarchiveSession(sessionId)).session;
+          if (guard.isStale()) return null;
+        }
+        const curP = paramsRef.current;
+        const curSt = stateRef.current;
+        curSt.setArchivedSessions((prev) => prev.filter((s) => s._id !== sessionId));
+        if (updated) {
+          if (curP.activeSessionId === sessionId) curP.setActiveSessionDoc(updated);
+          curP.setSessions((prev) => {
+            if (curSt.sessionArchiveFilter === "archived") {
+              return prev.filter((s) => s._id !== sessionId);
+            }
+            return prev.some((s) => s._id === sessionId)
+              ? prev.map((s) => (s._id === sessionId ? updated! : s))
+              : [updated!, ...prev];
+          });
+        } else if (curSt.sessionArchiveFilter === "archived") {
+          curP.setSessions((prev) => prev.filter((s) => s._id !== sessionId));
+        }
+        return updated;
+      } catch (err) {
+        if (!guard.isStale() && !isAbortError(err)) {
+          paramsRef.current.setError(
+            err instanceof Error ? err.message : "Failed to unarchive session."
+          );
+        }
+        return null;
+      } finally {
+        if (!guard.isStale()) stateRef.current.setArchivingSessionId(null);
+      }
+    },
+    [paramsRef, stateRef]
+  );
+
+  return { archiveSession, unarchiveSession };
 }
 
 export function useSessionActions(
@@ -271,15 +449,17 @@ export function useSessionActions(
         );
         return;
       }
-      if (!p.clientRef.current || !p.hasLiveCredentials) return;
-      const epoch = p.sessionEpoch.current;
+      const guard = captureSessionActionGuard(paramsRef);
+      if (!guard.client || !p.hasLiveCredentials || isClientInvalidated(guard.client)) {
+        return;
+      }
       const targetSessionId = p.activeSessionId;
       stateRef.current.setSwitchingAgent(true);
       try {
-        const res = await p.clientRef.current.switchSessionAgent(targetSessionId, {
+        const res = await guard.client.switchSessionAgent(targetSessionId, {
           agentId: targetAgentId,
         });
-        if (p.sessionEpoch.current !== epoch) return;
+        if (guard.isStale()) return;
         p.setSelectedAgentId(targetAgentId);
         p.onAgentChange?.(targetAgentId);
         if (res.session) {
@@ -289,13 +469,13 @@ export function useSessionActions(
         }
         await loadSessionSteps(targetSessionId, false);
       } catch (err) {
-        if (p.sessionEpoch.current === epoch) {
+        if (!guard.isStale() && !isAbortError(err)) {
           p.setError(
             err instanceof Error ? err.message : "Failed to switch active agent."
           );
         }
       } finally {
-        if (p.sessionEpoch.current === epoch) {
+        if (!guard.isStale()) {
           stateRef.current.setSwitchingAgent(false);
         }
       }
@@ -303,101 +483,7 @@ export function useSessionActions(
     [loadSessionSteps, paramsRef]
   );
 
-  const archiveSession = useCallback(
-    async (sessionId: string): Promise<OrrenSession | null> => {
-      const p = paramsRef.current;
-      const st = stateRef.current;
-      if (p.readOnly || !sessionId) return null;
-      p.setError(null);
-      st.setArchivingSessionId(sessionId);
-      try {
-        let updated: OrrenSession | null = null;
-        if (p.mode === "preview") {
-          const archivedAt = Date.now();
-          st.setPreviewAllSessions((prev) =>
-            prev.map((s) => {
-              if (s._id !== sessionId) return s;
-              updated = { ...s, archivedAt: s.archivedAt ?? archivedAt };
-              return updated;
-            })
-          );
-        } else {
-          if (!p.clientRef.current || !p.hasLiveCredentials) return null;
-          updated = (await p.clientRef.current.archiveSession(sessionId)).session;
-        }
-        if (updated) {
-          if (p.activeSessionId === sessionId) p.setActiveSessionDoc(updated);
-          p.setSessions((prev) =>
-            st.sessionArchiveFilter === "active"
-              ? prev.filter((s) => s._id !== sessionId)
-              : prev.map((s) => (s._id === sessionId ? updated! : s))
-          );
-          if (st.archivedSessionsExpanded) {
-            st.setArchivedSessions((prev) => [
-              updated!,
-              ...prev.filter((s) => s._id !== sessionId),
-            ]);
-          }
-        } else if (st.sessionArchiveFilter === "active") {
-          p.setSessions((prev) => prev.filter((s) => s._id !== sessionId));
-        }
-        return updated;
-      } catch (err) {
-        p.setError(err instanceof Error ? err.message : "Failed to archive session.");
-        return null;
-      } finally {
-        st.setArchivingSessionId(null);
-      }
-    },
-    [paramsRef]
-  );
-
-  const unarchiveSession = useCallback(
-    async (sessionId: string): Promise<OrrenSession | null> => {
-      const p = paramsRef.current;
-      const st = stateRef.current;
-      if (p.readOnly || !sessionId) return null;
-      p.setError(null);
-      st.setArchivingSessionId(sessionId);
-      try {
-        let updated: OrrenSession | null = null;
-        if (p.mode === "preview") {
-          st.setPreviewAllSessions((prev) =>
-            prev.map((s) => {
-              if (s._id !== sessionId) return s;
-              updated = { ...s, archivedAt: null };
-              return updated;
-            })
-          );
-        } else {
-          if (!p.clientRef.current || !p.hasLiveCredentials) return null;
-          updated = (await p.clientRef.current.unarchiveSession(sessionId)).session;
-        }
-        st.setArchivedSessions((prev) => prev.filter((s) => s._id !== sessionId));
-        if (updated) {
-          if (p.activeSessionId === sessionId) p.setActiveSessionDoc(updated);
-          p.setSessions((prev) => {
-            if (st.sessionArchiveFilter === "archived") {
-              return prev.filter((s) => s._id !== sessionId);
-            }
-            return prev.some((s) => s._id === sessionId)
-              ? prev.map((s) => (s._id === sessionId ? updated! : s))
-              : [updated!, ...prev];
-          });
-        } else if (st.sessionArchiveFilter === "archived") {
-          p.setSessions((prev) => prev.filter((s) => s._id !== sessionId));
-        }
-        return updated;
-      } catch (err) {
-        p.setError(err instanceof Error ? err.message : "Failed to unarchive session.");
-        return null;
-      } finally {
-        st.setArchivingSessionId(null);
-      }
-    },
-    [paramsRef]
-  );
-
+  const archiveActions = useSessionArchiveActions(paramsRef, stateRef);
   const createDraft = useSessionCreateAndDraft(
     paramsRef,
     stateRef,
@@ -408,8 +494,7 @@ export function useSessionActions(
   return {
     selectSession,
     selectAgent,
-    archiveSession,
-    unarchiveSession,
+    ...archiveActions,
     ...createDraft,
   };
 }

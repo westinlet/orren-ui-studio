@@ -587,9 +587,10 @@ export class OrrenRestClient {
   private async requestJson<T>(
     path: string,
     init: RequestInit = {},
-    allowRetry = true
+    allowRetry = true,
+    expectedEpoch?: number
   ): Promise<T> {
-    const requestEpoch = this.authEpoch;
+    const requestEpoch = expectedEpoch ?? this.authEpoch;
     this.assertAuthEpoch(requestEpoch);
     const res = await this.fetchWithAuthSnapshot(
       path,
@@ -605,7 +606,7 @@ export class OrrenRestClient {
       this.assertAuthEpoch(requestEpoch);
       await this.resolveBearerToken(true);
       this.assertAuthEpoch(requestEpoch);
-      return this.requestJson<T>(path, init, false);
+      return this.requestJson<T>(path, init, false, requestEpoch);
     }
 
     const data = await res.json().catch(() => ({}));
@@ -1297,14 +1298,19 @@ export class OrrenRestClient {
     const init = await this.requestJson<{
       uploadUrl: string;
       uploadToken: string;
-    }>(`/sessions/${encodeURIComponent(sessionId)}/files/upload-url`, {
-      method: "POST",
-      body: JSON.stringify({
-        filename: file.name,
-        mimeType: file.type || "application/octet-stream",
-        sizeBytes: file.size,
-      }),
-    });
+    }>(
+      `/sessions/${encodeURIComponent(sessionId)}/files/upload-url`,
+      {
+        method: "POST",
+        body: JSON.stringify({
+          filename: file.name,
+          mimeType: file.type || "application/octet-stream",
+          sizeBytes: file.size,
+        }),
+      },
+      true,
+      requestEpoch
+    );
     this.assertAuthEpoch(requestEpoch);
 
     const uploadRes = await fetch(init.uploadUrl, {
@@ -1314,12 +1320,14 @@ export class OrrenRestClient {
       },
       body: file,
     });
+    this.assertAuthEpoch(requestEpoch);
     if (!uploadRes.ok) {
       throw new Error(`Failed to upload "${file.name}" (${uploadRes.status}).`);
     }
     const uploadJson = (await uploadRes.json().catch(() => ({}))) as {
       storageId?: string;
     };
+    this.assertAuthEpoch(requestEpoch);
 
     const completed = await this.requestJson<{ file: OrrenUploadedFile }>(
       `/sessions/${encodeURIComponent(sessionId)}/files/complete`,
@@ -1332,8 +1340,11 @@ export class OrrenRestClient {
           mimeType: file.type || "application/octet-stream",
           sizeBytes: file.size,
         }),
-      }
+      },
+      true,
+      requestEpoch
     );
+    this.assertAuthEpoch(requestEpoch);
     return completed.file;
   }
 

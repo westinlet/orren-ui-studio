@@ -25,6 +25,7 @@ interface StreamBuffer {
 
 export interface UseNativeStreamParams {
   client: OrrenNativeClient;
+  authIdentityKey?: string;
   config: OrrenEmbedConfig;
   readOnly: boolean;
   designPreview: boolean;
@@ -294,8 +295,20 @@ function dispatchNativeStreamEvent(
   }
 }
 
+function isNativeClientInvalidated(client: OrrenNativeClient): boolean {
+  return (
+    typeof client.isAuthInvalidated === "function" &&
+    client.isAuthInvalidated()
+  );
+}
+
+function isAbortError(err: unknown): boolean {
+  return err instanceof Error && err.name === "AbortError";
+}
+
 async function executeNativeSend(
   params: UseNativeStreamParams,
+  authIdentityKeyRef: React.MutableRefObject<string | undefined>,
   trimmed: string,
   files: OrrenPickedFile[] | undefined,
   resolveClientContext: () => Promise<OrrenCustomContext | undefined>
@@ -318,14 +331,20 @@ async function executeNativeSend(
     onSessionChange,
   } = params;
 
+  if (isNativeClientInvalidated(client)) return;
   const epoch = sessionEpochRef.current;
+  const capturedIdentity = authIdentityKeyRef.current;
+  const isStale = () =>
+    sessionEpochRef.current !== epoch ||
+    authIdentityKeyRef.current !== capturedIdentity ||
+    isNativeClientInvalidated(client);
 
   let sid = activeSessionId;
   if (!sid) {
     const created = await client.createSession({
       agentId: selectedAgentId ?? undefined,
     });
-    if (sessionEpochRef.current !== epoch) return;
+    if (isStale()) return;
     sid = created._id;
     setActiveSessionId(sid);
     setSessions((prev) => [created, ...prev]);
@@ -337,7 +356,7 @@ async function executeNativeSend(
   if (files?.length) {
     for (const file of files) {
       const uploaded = await client.uploadFile(sid, file);
-      if (sessionEpochRef.current !== epoch) return;
+      if (isStale()) return;
       fileIds.push(uploaded._id);
       uploadedAttachments.push({
         fileId: uploaded._id,
@@ -383,13 +402,13 @@ async function executeNativeSend(
   const waitMode = config.behavior.streamingMode === "wait";
   try {
     const resolvedClientContext = await resolveClientContext();
-    if (sessionEpochRef.current !== epoch || controller.signal.aborted) return;
+    if (isStale() || controller.signal.aborted) return;
 
     await client.sendMessageStream(
       sid,
       trimmed,
       (evt) => {
-        if (sessionEpochRef.current !== epoch || controller.signal.aborted) return;
+        if (isStale() || controller.signal.aborted) return;
         dispatchNativeStreamEvent(
           evt,
           assistantStepId,
@@ -408,8 +427,9 @@ async function executeNativeSend(
       }
     );
 
-    if (sessionEpochRef.current !== epoch || controller.signal.aborted) return;
+    if (isStale() || controller.signal.aborted) return;
     await loadSessionDetail(sid);
+    if (isStale()) return;
     void refreshSessions();
   } finally {
     if (streamAbortRef.current === controller) {
@@ -421,6 +441,7 @@ async function executeNativeSend(
 
 async function executeNativeResumedStream(
   params: UseNativeStreamParams,
+  authIdentityKeyRef: React.MutableRefObject<string | undefined>,
   sessionId: string,
   runner: (
     onEvent: (evt: OrrenStreamEvent) => void,
@@ -428,6 +449,7 @@ async function executeNativeResumedStream(
   ) => Promise<void>
 ): Promise<void> {
   const {
+    client,
     config,
     agents,
     selectedAgentId,
@@ -440,7 +462,13 @@ async function executeNativeResumedStream(
     refreshSessions,
   } = params;
 
+  if (isNativeClientInvalidated(client)) return;
   const epoch = sessionEpochRef.current;
+  const capturedIdentity = authIdentityKeyRef.current;
+  const isStale = () =>
+    sessionEpochRef.current !== epoch ||
+    authIdentityKeyRef.current !== capturedIdentity ||
+    isNativeClientInvalidated(client);
   streamAbortRef.current?.abort();
   const controller = new AbortController();
   streamAbortRef.current = controller;
@@ -468,7 +496,7 @@ async function executeNativeResumedStream(
 
   try {
     await runner((evt) => {
-      if (sessionEpochRef.current !== epoch || controller.signal.aborted) return;
+      if (isStale() || controller.signal.aborted) return;
       dispatchNativeStreamEvent(
         evt,
         assistantStepId,
@@ -478,8 +506,9 @@ async function executeNativeResumedStream(
       );
     }, controller.signal);
 
-    if (sessionEpochRef.current !== epoch || controller.signal.aborted) return;
+    if (isStale() || controller.signal.aborted) return;
     await loadSessionDetail(sessionId);
+    if (isStale()) return;
     void refreshSessions();
   } finally {
     if (streamAbortRef.current === controller) {
@@ -489,23 +518,141 @@ async function executeNativeResumedStream(
   }
 }
 
-export function useNativeStream(params: UseNativeStreamParams) {
+function useNativeStreamControls(
+  params: UseNativeStreamParams,
+  authIdentityKeyRef: React.MutableRefObject<string | undefined>,
+  resolveClientContext: () => Promise<OrrenCustomContext | undefined>
+) {
   const {
     client,
-    config,
-    readOnly,
     designPreview,
     activeSessionId,
     streamAbortRef,
-    clientContext,
-    getTurnContext,
+    sessionEpochRef,
     setSteps,
     setIsStreaming,
-    setError,
     loadSessionDetail,
     reportError,
   } = params;
 
+  const steerRun = useCallback(
+    async (content: string) => {
+      const trimmed = content.trim();
+      if (!activeSessionId || !trimmed) return;
+      const capturedClient = client;
+      const capturedSessionId = activeSessionId;
+      const capturedEpoch = sessionEpochRef.current;
+      const capturedIdentity = authIdentityKeyRef.current;
+      if (isNativeClientInvalidated(capturedClient)) return;
+      const isStale = () =>
+        sessionEpochRef.current !== capturedEpoch ||
+        authIdentityKeyRef.current !== capturedIdentity ||
+        isNativeClientInvalidated(capturedClient);
+      try {
+        const resolvedClientContext = await resolveClientContext();
+        if (isStale()) return;
+        await capturedClient.steerSession(capturedSessionId, trimmed, {
+          ...(resolvedClientContext !== undefined
+            ? { clientContext: resolvedClientContext }
+            : {}),
+        });
+      } catch (err) {
+        if (!isStale() && !isAbortError(err)) {
+          reportError(err);
+        }
+      }
+    },
+    [activeSessionId, authIdentityKeyRef, client, reportError, resolveClientContext, sessionEpochRef]
+  );
+
+  const cancelRun = useCallback(async () => {
+    const capturedClient = client;
+    const capturedSessionId = activeSessionId;
+    const capturedEpoch = sessionEpochRef.current;
+    const capturedIdentity = authIdentityKeyRef.current;
+    streamAbortRef.current?.abort();
+    setIsStreaming(false);
+    if (!capturedSessionId || designPreview || isNativeClientInvalidated(capturedClient)) {
+      return;
+    }
+    const isStale = () =>
+      sessionEpochRef.current !== capturedEpoch ||
+      authIdentityKeyRef.current !== capturedIdentity ||
+      isNativeClientInvalidated(capturedClient);
+    try {
+      await capturedClient.cancelRun(capturedSessionId);
+      if (isStale()) return;
+      await loadSessionDetail(capturedSessionId);
+    } catch (err) {
+      if (!isStale() && !isAbortError(err)) {
+        reportError(err);
+      }
+    }
+  }, [
+    activeSessionId,
+    authIdentityKeyRef,
+    client,
+    designPreview,
+    loadSessionDetail,
+    reportError,
+    sessionEpochRef,
+    setIsStreaming,
+    streamAbortRef,
+  ]);
+
+  const simulateStream = useCallback(() => {
+    const id = `sim_${Date.now()}`;
+    const fullText =
+      "Streaming natively in React Native with **zero WebView** and hardware **Proof-of-Possession** security.";
+    setIsStreaming(true);
+    setSteps((prev) => [
+      ...prev,
+      {
+        _id: id,
+        stepIndex: prev.length,
+        type: "assistant",
+        content: "",
+        isStreaming: true,
+        createdAt: Date.now(),
+      },
+    ]);
+    let idx = 0;
+    const timer = setInterval(() => {
+      idx += 4;
+      const chunk = fullText.slice(0, idx);
+      const done = idx >= fullText.length;
+      setSteps((prev) =>
+        prev.map((s) =>
+          s._id === id ? { ...s, content: chunk, isStreaming: !done } : s
+        )
+      );
+      if (done) {
+        clearInterval(timer);
+        setIsStreaming(false);
+      }
+    }, 35);
+  }, [setIsStreaming, setSteps]);
+
+  return { steerRun, cancelRun, simulateStream };
+}
+
+export function useNativeStream(params: UseNativeStreamParams) {
+  const {
+    client,
+    authIdentityKey,
+    config,
+    readOnly,
+    designPreview,
+    sessionEpochRef,
+    clientContext,
+    getTurnContext,
+    setSteps,
+    setError,
+    reportError,
+  } = params;
+
+  const authIdentityKeyRef = useRef(authIdentityKey);
+  authIdentityKeyRef.current = authIdentityKey;
   const clientContextRef = useRef(clientContext);
   clientContextRef.current = clientContext;
   const getTurnContextRef = useRef(getTurnContext);
@@ -564,15 +711,28 @@ export function useNativeStream(params: UseNativeStreamParams) {
         return;
       }
 
+      const capturedClient = paramsRef.current.client;
+      const capturedEpoch = sessionEpochRef.current;
+      const capturedIdentity = authIdentityKeyRef.current;
       try {
-        await executeNativeSend(paramsRef.current, trimmed, files, resolveClientContext);
+        await executeNativeSend(
+          paramsRef.current,
+          authIdentityKeyRef,
+          trimmed,
+          files,
+          resolveClientContext
+        );
       } catch (err) {
-        if ((err as { name?: string })?.name !== "AbortError") {
+        const stale =
+          sessionEpochRef.current !== capturedEpoch ||
+          authIdentityKeyRef.current !== capturedIdentity ||
+          isNativeClientInvalidated(capturedClient);
+        if (!stale && !isAbortError(err)) {
           reportError(err);
         }
       }
     },
-    [designPreview, readOnly, reportError, resolveClientContext, setError, setSteps]
+    [designPreview, readOnly, reportError, resolveClientContext, sessionEpochRef, setError, setSteps]
   );
 
   const streamResumedTurn = useCallback(
@@ -584,15 +744,27 @@ export function useNativeStream(params: UseNativeStreamParams) {
       ) => Promise<void>
     ) => {
       if (designPreview) return;
+      const capturedClient = paramsRef.current.client;
+      const capturedEpoch = sessionEpochRef.current;
+      const capturedIdentity = authIdentityKeyRef.current;
       try {
-        await executeNativeResumedStream(paramsRef.current, sessionId, runner);
+        await executeNativeResumedStream(
+          paramsRef.current,
+          authIdentityKeyRef,
+          sessionId,
+          runner
+        );
       } catch (err) {
-        if ((err as { name?: string })?.name !== "AbortError") {
+        const stale =
+          sessionEpochRef.current !== capturedEpoch ||
+          authIdentityKeyRef.current !== capturedIdentity ||
+          isNativeClientInvalidated(capturedClient);
+        if (!stale && !isAbortError(err)) {
           reportError(err);
         }
       }
     },
-    [designPreview, reportError]
+    [designPreview, reportError, sessionEpochRef]
   );
 
   const attachToRunStream = useCallback(
@@ -605,75 +777,17 @@ export function useNativeStream(params: UseNativeStreamParams) {
     [client, designPreview, streamResumedTurn]
   );
 
-  const steerRun = useCallback(
-    async (content: string) => {
-      if (!activeSessionId || !content.trim()) return;
-      try {
-        const resolvedClientContext = await resolveClientContext();
-        await client.steerSession(activeSessionId, content.trim(), {
-          ...(resolvedClientContext !== undefined
-            ? { clientContext: resolvedClientContext }
-            : {}),
-        });
-      } catch (err) {
-        reportError(err);
-      }
-    },
-    [activeSessionId, client, reportError, resolveClientContext]
+  const controls = useNativeStreamControls(
+    params,
+    authIdentityKeyRef,
+    resolveClientContext
   );
-
-  const cancelRun = useCallback(async () => {
-    streamAbortRef.current?.abort();
-    setIsStreaming(false);
-    if (!activeSessionId || designPreview) return;
-    try {
-      await client.cancelRun(activeSessionId);
-      await loadSessionDetail(activeSessionId);
-    } catch (err) {
-      reportError(err);
-    }
-  }, [activeSessionId, client, designPreview, loadSessionDetail, reportError, setIsStreaming, streamAbortRef]);
-
-  const simulateStream = useCallback(() => {
-    const id = `sim_${Date.now()}`;
-    const fullText =
-      "Streaming natively in React Native with **zero WebView** and hardware **Proof-of-Possession** security.";
-    setIsStreaming(true);
-    setSteps((prev) => [
-      ...prev,
-      {
-        _id: id,
-        stepIndex: prev.length,
-        type: "assistant",
-        content: "",
-        isStreaming: true,
-        createdAt: Date.now(),
-      },
-    ]);
-    let idx = 0;
-    const timer = setInterval(() => {
-      idx += 4;
-      const chunk = fullText.slice(0, idx);
-      const done = idx >= fullText.length;
-      setSteps((prev) =>
-        prev.map((s) =>
-          s._id === id ? { ...s, content: chunk, isStreaming: !done } : s
-        )
-      );
-      if (done) {
-        clearInterval(timer);
-        setIsStreaming(false);
-      }
-    }, 35);
-  }, [setIsStreaming, setSteps]);
 
   return {
     resolveClientContext,
     sendMessage,
     streamResumedTurn,
     attachToRunStream,
-    steerRun,
-    cancelRun,
-    simulateStream,
+    ...controls,
   };
 }
