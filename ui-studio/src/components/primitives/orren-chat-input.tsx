@@ -20,6 +20,8 @@ export interface OrrenChatInputProps {
   disabled?: boolean;
   /** Override whether the @ agent switcher button/menu is shown in the composer. */
   showAgentPicker?: boolean;
+  /** Optional inline pills/controls rendered beside the agent switcher in the composer footer. */
+  controls?: React.ReactNode;
   /** Hide the floating message queue docked above the composer (useful when rendering <OrrenMessageQueue /> separately). */
   hideMessageQueue?: boolean;
   /** Hide the docked collapsible task plan tray above the composer (useful when rendering <OrrenTaskPlanTray /> separately). */
@@ -33,6 +35,7 @@ export function OrrenChatInput({
   placeholder,
   disabled = false,
   showAgentPicker,
+  controls,
   hideMessageQueue = false,
   hideTaskPlan = false,
   autoFocus = false,
@@ -152,18 +155,23 @@ export function OrrenChatInput({
           />
 
           <div className="orren-composer-footer">
-            {c.agentPickerEnabled && !c.isEditingQueued && (
-              <ChatInputAgentTrigger
-                agentMenuOpen={c.agentMenuOpen}
-                disabled={c.isDisabled || orren.isRunning || orren.switchingAgent}
-                switchingAgent={orren.switchingAgent}
-                showAvatars={orren.config.layout.showAvatars}
-                selectedAgent={orren.selectedAgent}
-                onToggle={() => {
-                  c.setMentionQuery("");
-                  c.setAgentMenuOpen((v) => !v);
-                }}
-              />
+            {!c.isEditingQueued && (c.agentPickerEnabled || controls) && (
+              <div className="orren-composer-controls">
+                {c.agentPickerEnabled && (
+                  <ChatInputAgentTrigger
+                    agentMenuOpen={c.agentMenuOpen}
+                    disabled={c.isDisabled || orren.isRunning || orren.switchingAgent}
+                    switchingAgent={orren.switchingAgent}
+                    showAvatars={orren.config.layout.showAvatars}
+                    selectedAgent={orren.selectedAgent}
+                    onToggle={() => {
+                      c.setMentionQuery("");
+                      c.setAgentMenuOpen((v) => !v);
+                    }}
+                  />
+                )}
+                {controls}
+              </div>
             )}
 
             <ChatInputSendActions

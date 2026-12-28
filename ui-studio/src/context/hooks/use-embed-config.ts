@@ -3,6 +3,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   deriveAuthIdentityKey,
   deriveTrustedOAuthOrigins,
+  mergeDeclarativeClientContexts,
+  type OrrenDeclarativeContextStore,
 } from "@westinlet/orren-core";
 import {
   OrrenRestClient,
@@ -369,7 +371,8 @@ function useOrrenRestClientSync(
 
 export function useEmbedConfig(
   props: OrrenProviderProps,
-  providedAuthIdentityKey?: string
+  providedAuthIdentityKey?: string,
+  declarativeContextStore?: OrrenDeclarativeContextStore
 ) {
   const {
     mode = "live",
@@ -458,8 +461,12 @@ export function useEmbedConfig(
           // Fall back to static clientContext
         }
       }
-      if (resolvedClient !== undefined && resolvedClient !== null) {
-        out.clientContext = resolvedClient;
+      const mergedClient = mergeDeclarativeClientContexts(
+        resolvedClient,
+        declarativeContextStore?.snapshot() ?? []
+      );
+      if (mergedClient !== undefined) {
+        out.clientContext = mergedClient;
       }
     }
     const serverTurn = turnContextRef.current;
@@ -467,7 +474,7 @@ export function useEmbedConfig(
       out.turnContext = serverTurn;
     }
     return out;
-  }, [config.behavior.allowClientContext, publicEmbedId]);
+  }, [config.behavior.allowClientContext, declarativeContextStore, publicEmbedId]);
 
   const [fetchedAgents, setFetchedAgents] = useState<OrrenAgentInfo[]>([]);
   const agents = useMemo<OrrenAgentInfo[]>(() => {

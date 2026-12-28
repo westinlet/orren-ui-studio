@@ -351,14 +351,6 @@ export function PersistentAgentRow({
         <div className="orren-agent-item-body">
           <div className="orren-persistent-row-head">
             <span className="orren-agent-item-name">{thread.agentName}</span>
-            {thread.displayNumber !== null && thread.computerEnabled && (
-              <span
-                className="orren-persistent-disp-pill"
-                title={`Dedicated virtual display :${thread.displayNumber}`}
-              >
-                :{thread.displayNumber}
-              </span>
-            )}
           </div>
           <div className="orren-agent-item-sub">
             {isRunning ? (

@@ -89,6 +89,8 @@ function handleJsonStreamMessage(
 function attachDisplayWebSocketHandlers(
   ws: WebSocket,
   isStale: () => boolean,
+  isVncBinaryRoute: boolean,
+  requestControlOnOpen: boolean,
   protocolModeRef: React.MutableRefObject<"unknown" | "rfb" | "json">,
   callbacks: {
     setProtocolMode: React.Dispatch<React.SetStateAction<"unknown" | "rfb" | "json">>;
@@ -108,8 +110,12 @@ function attachDisplayWebSocketHandlers(
     }
     callbacks.setConnecting(false);
     callbacks.setConnected(true);
-    callbacks.setLiveStatus("running");
     callbacks.setWarning(null);
+    if (isVncBinaryRoute) {
+      callbacks.setLiveStatus("running");
+    } else if (requestControlOnOpen) {
+      ws.send(JSON.stringify({ type: "set_interactive", enabled: true }));
+    }
   };
   ws.onmessage = (ev) => {
     if (isStale()) return;
@@ -136,6 +142,7 @@ function attachDisplayWebSocketHandlers(
     callbacks.setProtocolMode("unknown");
     callbacks.setConnecting(false);
     callbacks.setConnected(false);
+    callbacks.setLiveStatus((prev) => (prev === "starting" ? "paused" : prev));
     callbacks.setWarning("Display stream connection interrupted.");
   };
   ws.onclose = () => {
@@ -144,6 +151,7 @@ function attachDisplayWebSocketHandlers(
     callbacks.setProtocolMode("unknown");
     callbacks.setConnecting(false);
     callbacks.setConnected(false);
+    callbacks.setLiveStatus((prev) => (prev === "starting" ? "paused" : prev));
   };
 }
 
@@ -239,25 +247,38 @@ function useComputerStream(
         }
         setLiveDisplayNumber(issued.ticket.displayNumber);
         setLiveStatus(issued.ticket.sandboxStatus);
-        setInteractive(ticketMode === "control");
+        const grantedControl =
+          ticketMode === "control" &&
+          (issued.ticket.mode ?? "control") === "control";
+        setInteractive(grantedControl);
 
-        const ws = new WebSocket(issued.wsUrl, ["binary"]);
+        const isVncBinaryRoute = issued.wsUrl.includes("/persistent/computer/vnc");
+        const ws = isVncBinaryRoute
+          ? new WebSocket(issued.wsUrl, ["binary"])
+          : new WebSocket(issued.wsUrl);
         ws.binaryType = "arraybuffer";
         if (isStale()) {
           ws.close();
           return;
         }
         wsRef.current = ws;
-        attachDisplayWebSocketHandlers(ws, isStale, protocolModeRef, {
-          setProtocolMode,
-          setConnecting,
-          setConnected,
-          setFrameSrc,
-          setLiveStatus,
-          setLiveDisplayNumber,
-          setInteractive,
-          setWarning,
-        });
+        attachDisplayWebSocketHandlers(
+          ws,
+          isStale,
+          isVncBinaryRoute,
+          grantedControl,
+          protocolModeRef,
+          {
+            setProtocolMode,
+            setConnecting,
+            setConnected,
+            setFrameSrc,
+            setLiveStatus,
+            setLiveDisplayNumber,
+            setInteractive,
+            setWarning,
+          }
+        );
       } catch (err) {
         if (isStale()) return;
         setConnecting(false);
@@ -292,11 +313,11 @@ function useComputerStream(
   const toggleInteractive = () => {
     if (readOnly) return;
     const next = !interactive;
-    if (protocolModeRef.current === "json") {
-      setInteractive(next);
+    if (!next && protocolModeRef.current === "json") {
+      setInteractive(false);
       if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
         wsRef.current.send(
-          JSON.stringify({ type: "set_interactive", enabled: next })
+          JSON.stringify({ type: "set_interactive", enabled: false })
         );
       }
       return;
@@ -333,7 +354,6 @@ function useComputerStream(
 
 interface ComputerViewerToolbarProps {
   agentName?: string;
-  liveDisplayNumber: number | null;
   liveStatus: OrrenSandboxStatus;
   interactive: boolean;
   readOnly: boolean;
@@ -349,7 +369,6 @@ interface ComputerViewerToolbarProps {
 
 function ComputerViewerToolbar({
   agentName,
-  liveDisplayNumber,
   liveStatus,
   interactive,
   readOnly,
@@ -369,9 +388,6 @@ function ComputerViewerToolbar({
         <span className="orren-computer-title">
           {agentName ? `${agentName} Display` : "Virtual Display"}
         </span>
-        {liveDisplayNumber !== null && (
-          <span className="orren-computer-badge">:{liveDisplayNumber}</span>
-        )}
         <span
           className={cn(
             "orren-computer-status-pill",
@@ -425,7 +441,7 @@ function ComputerViewerToolbar({
         ) : !readOnly ? (
           <button
             type="button"
-            disabled={computerActionBusy || liveStatus === "starting"}
+            disabled={computerActionBusy}
             onClick={onWake}
             className="orren-computer-btn"
             title="Wake shared computer"
@@ -477,7 +493,6 @@ interface ComputerViewerStageProps {
   screenRef: React.RefObject<HTMLDivElement | null>;
   mode: string;
   agentName?: string;
-  liveDisplayNumber: number | null;
   liveStatus: OrrenSandboxStatus;
   protocolMode: "unknown" | "rfb" | "json";
   connected: boolean;
@@ -496,7 +511,6 @@ function ComputerViewerStage({
   screenRef,
   mode,
   agentName,
-  liveDisplayNumber,
   liveStatus,
   protocolMode,
   connected,
@@ -535,8 +549,7 @@ function ComputerViewerStage({
             <span />
             <span />
             <div className="orren-computer-preview-url">
-              DISPLAY=:{liveDisplayNumber ?? 10} · Chromium (Isolated Agent
-              Profile)
+              Chromium (Isolated Agent Profile)
             </div>
           </div>
           <div className="orren-computer-preview-body">
@@ -568,9 +581,8 @@ function ComputerViewerStage({
               <Monitor size={24} />
               <strong>Virtual display stream active</strong>
               <p>
-                Connected to live binary VNC/RFB stream
-                {liveDisplayNumber !== null ? ` on :${liveDisplayNumber}` : ""}{" "}
-                ({interactive ? "interactive control" : "view-only"}). Open the
+                Connected to live binary VNC/RFB stream (
+                {interactive ? "interactive control" : "view-only"}). Open the
                 full RFB/noVNC display viewer to render live desktop frames.
               </p>
             </>
@@ -796,7 +808,6 @@ export function OrrenComputerViewer({
     >
       <ComputerViewerToolbar
         agentName={agentName}
-        liveDisplayNumber={stream.liveDisplayNumber}
         liveStatus={stream.liveStatus}
         interactive={stream.interactive}
         readOnly={readOnly}
@@ -847,7 +858,6 @@ export function OrrenComputerViewer({
         screenRef={screenRef}
         mode={mode}
         agentName={agentName}
-        liveDisplayNumber={stream.liveDisplayNumber}
         liveStatus={stream.liveStatus}
         protocolMode={stream.protocolMode}
         connected={stream.connected}

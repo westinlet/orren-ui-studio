@@ -170,7 +170,7 @@ test("@westinlet/orren-core reducer handles turn_complete, run_cancelled, run_fa
   assert.equal(buf.value, "");
 });
 
-test("Web OrrenRestClient uses real /v1/persistent/computer/vnc route and flushes EOF SSE chunk", async () => {
+test("Web OrrenRestClient uses real /v1/persistent/displays/stream & /v1/persistent/computer/vnc routes and flushes EOF SSE chunk", async () => {
   const { OrrenRestClient } = await import(pathToFileURL(webDistEsm).href);
 
   const client = new OrrenRestClient({
@@ -181,22 +181,39 @@ test("Web OrrenRestClient uses real /v1/persistent/computer/vnc route and flushe
   const wsUrl = client.getDisplayStreamWsUrl("ticket_abc", "watch");
   assert.equal(
     wsUrl,
+    "wss://gateway.orren.so/v1/persistent/displays/stream?ticket=ticket_abc"
+  );
+  const vncUrl = client.getVncWsUrlFromPath("/v1/persistent/computer/vnc?ticket=ticket_abc&mode=watch");
+  assert.equal(
+    vncUrl,
     "wss://gateway.orren.so/v1/persistent/computer/vnc?ticket=ticket_abc&mode=watch"
   );
-  assert.equal(wsUrl.includes("/persistent/displays/stream"), false);
 
   const originalFetch = globalThis.fetch;
   const calls = [];
   globalThis.fetch = async (url, init) => {
     calls.push({ url: String(url), method: init?.method || "GET", body: init?.body });
-    if (String(url).endsWith("/persistent/computer/vnc-ticket")) {
+    if (String(url).endsWith("/persistent/computer/display-ticket")) {
       return new Response(
         JSON.stringify({
           ticket: "tkt_1",
           expiresAt: Date.now() + 120000,
           displayNumber: 10,
           mode: "watch",
-          wsPath: "/v1/persistent/computer/vnc?ticket=tkt_1&mode=watch",
+          wsPath: "/v1/persistent/displays/stream?ticket=tkt_1",
+          sandboxStatus: "running",
+        }),
+        { status: 200, headers: { "content-type": "application/json" } }
+      );
+    }
+    if (String(url).endsWith("/persistent/computer/vnc-ticket")) {
+      return new Response(
+        JSON.stringify({
+          ticket: "tkt_vnc_1",
+          expiresAt: Date.now() + 120000,
+          displayNumber: 10,
+          mode: "watch",
+          wsPath: "/v1/persistent/computer/vnc?ticket=tkt_vnc_1&mode=watch",
           sandboxStatus: "running",
         }),
         { status: 200, headers: { "content-type": "application/json" } }
@@ -221,7 +238,11 @@ test("Web OrrenRestClient uses real /v1/persistent/computer/vnc route and flushe
   try {
     const ticket = await client.createDisplayStreamTicket("agent_1");
     assert.equal(ticket.ticket, "tkt_1");
-    assert.ok(calls[0].url.endsWith("/v1/persistent/computer/vnc-ticket"));
+    assert.ok(calls[0].url.endsWith("/v1/persistent/computer/display-ticket"));
+
+    const vncTicket = await client.createComputerVncTicket({ agentId: "agent_1", mode: "watch" });
+    assert.equal(vncTicket.ticket, "tkt_vnc_1");
+    assert.ok(calls[1].url.endsWith("/v1/persistent/computer/vnc-ticket"));
 
     const received = [];
     await client.sendMessageStream("sess_1", { content: "hi" }, (ev) =>

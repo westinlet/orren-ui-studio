@@ -208,13 +208,12 @@ function useComputerControls(
       ) {
         return null;
       }
-      const wsUrl =
-        ticket.wsPath && ticket.wsPath.includes("/persistent/computer/vnc")
-          ? capturedClient.getVncWsUrlFromPath(ticket.wsPath)
-          : capturedClient.getDisplayStreamWsUrl(
-              ticket.ticket,
-              ticket.mode ?? ticketMode
-            );
+      const wsUrl = ticket.wsPath
+        ? capturedClient.getVncWsUrlFromPath(ticket.wsPath)
+        : capturedClient.getDisplayStreamWsUrl(
+            ticket.ticket,
+            ticket.mode ?? ticketMode
+          );
       return { ticket, wsUrl };
     },
     [authIdentityKeyRef, clientRef, effectiveSandboxStatus, hasLiveCredentials, mode, sessionEpoch]

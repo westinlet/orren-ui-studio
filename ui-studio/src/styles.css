@@ -5231,6 +5231,7 @@
   font-size: 11.5px;
   font-weight: 500;
   font-family: inherit;
+  text-decoration: none;
   cursor: pointer;
 }
 
@@ -5507,6 +5508,7 @@
 }
 .orren-ui .orren-session-menu > .orren-header-status { padding: 6px 10px; }
 .orren-ui .orren-session-menu > button,
+.orren-ui .orren-session-menu > a,
 .orren-ui .orren-session-menu > div > :is(.orren-token-badge, .orren-subtle-btn) {
   display: flex;
   width: 100%;
@@ -5518,12 +5520,14 @@
   font-size: 13px;
   font-weight: 500;
   text-align: left;
+  text-decoration: none;
   color: inherit;
   background: transparent;
   border: 0;
   border-radius: 9px;
 }
 .orren-ui .orren-session-menu > button > svg,
+.orren-ui .orren-session-menu > a > svg,
 .orren-ui .orren-session-menu > div > button > svg:first-child {
   flex: none;
   width: 16px;
@@ -5541,6 +5545,7 @@
 }
 .orren-ui .orren-session-menu button:disabled { opacity: .5; cursor: default; }
 .orren-ui .orren-session-menu button:enabled:hover,
+.orren-ui .orren-session-menu > a:hover,
 .orren-ui .orren-session-menu button[aria-expanded=true] {
   background: color-mix(in srgb, var(--orren-border) 42%, transparent);
 }
@@ -8208,5 +8213,227 @@
   .orren-ui .orren-review-mark-active {
     animation: none !important;
     transition: none !important;
+  }
+}
+
+/* Inline composer pills & custom popovers (Env/Version & Reasoning Effort) */
+.orren-ui .orren-composer-controls,
+.orren-ui .orren-start-controls {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px;
+  min-width: 0;
+}
+
+.orren-ui .orren-inline-pill-anchor {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  min-width: 0;
+}
+
+.orren-ui .orren-inline-pill {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 32px;
+  max-width: 100%;
+  padding: 0 10px;
+  border-radius: 999px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--orren-muted);
+  font-family: inherit;
+  font-size: 12.5px;
+  font-weight: 500;
+  line-height: 1;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background-color 0.12s, border-color 0.12s, color 0.12s;
+}
+
+.orren-ui .orren-inline-pill:hover:not(:disabled),
+.orren-ui .orren-inline-pill[aria-expanded="true"] {
+  background: var(--orren-tool-bg);
+  border-color: var(--orren-border);
+  color: var(--orren-text);
+}
+
+.orren-ui .orren-inline-pill:focus-visible {
+  outline: 2px solid var(--orren-primary);
+  outline-offset: 2px;
+}
+
+.orren-ui .orren-inline-pill:disabled {
+  opacity: 0.48;
+  cursor: not-allowed;
+}
+
+.orren-ui .orren-inline-pill-active {
+  background: color-mix(in srgb, var(--orren-primary) 12%, transparent);
+  border-color: color-mix(in srgb, var(--orren-primary) 38%, var(--orren-border));
+  color: var(--orren-text);
+}
+
+.orren-ui .orren-inline-pill-static {
+  cursor: default;
+  pointer-events: auto;
+}
+
+.orren-ui .orren-inline-pill-static:hover {
+  background: transparent;
+  border-color: transparent;
+  color: var(--orren-muted);
+}
+
+.orren-ui .orren-inline-pill-ver {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 11px;
+  opacity: 0.78;
+}
+
+.orren-ui .orren-effort-bars {
+  display: inline-flex;
+  align-items: flex-end;
+  gap: 1.5px;
+  height: 11px;
+  width: 13px;
+  flex-shrink: 0;
+}
+
+.orren-ui .orren-effort-bars > i {
+  display: block;
+  width: 2.5px;
+  border-radius: 1px;
+  background: currentColor;
+  opacity: 0.28;
+}
+
+.orren-ui .orren-effort-bars > i[data-on="true"] {
+  opacity: 1;
+}
+
+.orren-ui .orren-effort-bars > i:nth-child(1) { height: 3.5px; }
+.orren-ui .orren-effort-bars > i:nth-child(2) { height: 6px; }
+.orren-ui .orren-effort-bars > i:nth-child(3) { height: 8.5px; }
+.orren-ui .orren-effort-bars > i:nth-child(4) { height: 11px; }
+
+.orren-ui .orren-inline-popover {
+  position: absolute;
+  left: 0;
+  z-index: 45;
+  min-width: 236px;
+  max-width: min(320px, calc(100vw - 24px));
+  max-height: min(340px, 65dvh);
+  overflow-y: auto;
+  padding: 6px;
+  border-radius: calc(var(--orren-radius) * 1.05);
+  border: 1px solid var(--orren-border);
+  background: var(--orren-surface);
+  color: var(--orren-text);
+  box-shadow: 0 16px 40px rgba(0, 0, 0, 0.28);
+  text-align: left;
+}
+
+.orren-ui .orren-inline-popover[data-placement="above"] {
+  bottom: calc(100% + 8px);
+}
+
+.orren-ui .orren-inline-popover[data-placement="below"] {
+  top: calc(100% + 8px);
+}
+
+.orren-ui .orren-inline-popover-head {
+  padding: 5px 8px 4px;
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--orren-muted);
+}
+
+.orren-ui .orren-inline-popover-tabs {
+  display: flex;
+  gap: 2px;
+  padding: 2px;
+  margin: 2px 2px 6px;
+  border-radius: calc(var(--orren-radius) * 0.7);
+  border: 1px solid var(--orren-border);
+  background: var(--orren-bg);
+}
+
+.orren-ui .orren-inline-popover-tab {
+  flex: 1;
+  border: 0;
+  background: transparent;
+  color: var(--orren-muted);
+  border-radius: calc(var(--orren-radius) * 0.52);
+  padding: 5px 7px;
+  font-family: inherit;
+  font-size: 11.5px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background-color 0.12s, color 0.12s;
+}
+
+.orren-ui .orren-inline-popover-tab[aria-selected="true"] {
+  background: var(--orren-surface);
+  color: var(--orren-text);
+  font-weight: 600;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.14);
+}
+
+.orren-ui .orren-inline-popover-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 7px 9px;
+  border: 0;
+  border-radius: calc(var(--orren-radius) * 0.65);
+  background: transparent;
+  color: var(--orren-text);
+  font-family: inherit;
+  font-size: 12.5px;
+  font-weight: 500;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color 0.12s;
+}
+
+.orren-ui .orren-inline-popover-item:hover:not(:disabled),
+.orren-ui .orren-inline-popover-item[aria-selected="true"] {
+  background: var(--orren-tool-bg);
+}
+
+.orren-ui .orren-inline-popover-item[aria-selected="true"] {
+  font-weight: 600;
+}
+
+.orren-ui .orren-inline-popover-item:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.orren-ui .orren-inline-popover-sub {
+  display: block;
+  font-size: 11px;
+  font-weight: 400;
+  color: var(--orren-muted);
+}
+
+.orren-ui .orren-inline-popover-empty {
+  padding: 10px 8px;
+  font-size: 12px;
+  color: var(--orren-muted);
+}
+
+@container start (max-width: 470px) {
+  .orren-ui .orren-inline-pill {
+    height: 30px;
+    padding: 0 8px;
+    font-size: 12px;
   }
 }

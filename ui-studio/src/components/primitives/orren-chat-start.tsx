@@ -12,8 +12,9 @@ import {
 } from "./orren-image-gallery";
 
 export interface OrrenChatStartProps {
-  /** Host-specific target picker and required inputs. Never serialized into templates. */
+  /** Host-specific target picker, inline pills, and required inputs. Never serialized into templates. */
   target?: React.ReactNode;
+  controls?: React.ReactNode;
   requirements?: React.ReactNode;
   blocked?: boolean;
   uploadsEnabled?: boolean;
@@ -211,7 +212,7 @@ function useDraftGalleryImages(files: File[]): OrrenGalleryImage[] {
   );
 }
 
-export function OrrenChatStart({ target, requirements, blocked, uploadsEnabled = true, overrides, autoFocus }: OrrenChatStartProps) {
+export function OrrenChatStart({ target, controls, requirements, blocked, uploadsEnabled = true, overrides, autoFocus }: OrrenChatStartProps) {
   const { authIdentityKey, config, resolvedAgent, agents, selectedAgentId, selectAgent, sendFirstMessage,
     sessions, selectSession, error, clearError, openImageGallery } = useOrren();
   const [draft, setDraft] = useState("");
@@ -341,12 +342,15 @@ export function OrrenChatStart({ target, requirements, blocked, uploadsEnabled =
             />
           )}
           <div className="orren-start-actions">
-            {selectable ? <button type="button" className="orren-start-agent" data-testid="chat-agent-select"
-              aria-haspopup="dialog" onClick={() => choose(null)}>
-              {layout.showAvatars && <Portrait src={resolvedAgent.avatarUrl} />}
-              <span className="orren-truncate">{resolvedAgent.name}</span><ChevronDown size={14} />
-            </button> : <b className="orren-truncate">{resolvedAgent.name}</b>}
-            {target}
+            <div className="orren-start-controls">
+              {selectable ? <button type="button" className="orren-start-agent" data-testid="chat-agent-select"
+                aria-haspopup="dialog" onClick={() => choose(null)}>
+                {layout.showAvatars && <Portrait src={resolvedAgent.avatarUrl} />}
+                <span className="orren-truncate">{resolvedAgent.name}</span><ChevronDown size={14} />
+              </button> : <b className="orren-truncate">{resolvedAgent.name}</b>}
+              {target}
+              {controls}
+            </div>
             <div className="orren-start-tools">
               {allowFiles && <>
                 <input hidden type="file" multiple ref={file} onChange={e => {

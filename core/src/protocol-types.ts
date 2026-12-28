@@ -70,6 +70,11 @@ export interface OrrenWsFrame {
   raw: string;
 }
 
+export interface OrrenGuardrailMatchedEntity {
+  category: string;
+  count: number;
+}
+
 export interface OrrenCoreStreamEvent {
   type: string;
   delta?: string;
@@ -99,6 +104,14 @@ export interface OrrenCoreStreamEvent {
   artifactType?: string;
   event?: string;
   databaseEvent?: Record<string, unknown>;
+  stage?: string;
+  ruleId?: string;
+  ruleName?: string;
+  ruleType?: string;
+  source?: string;
+  action?: string;
+  outcome?: string;
+  matchedEntities?: OrrenGuardrailMatchedEntity[];
 }
 
 export type OrrenCoreDefaultMidRunBehavior = "queue" | "steer";

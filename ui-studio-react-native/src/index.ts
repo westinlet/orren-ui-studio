@@ -49,6 +49,10 @@ export {
   type OrrenImageGalleryState,
   type OrrenProviderProps,
 } from "./context/orren-provider";
+export {
+  OrrenContext,
+  type OrrenContextProps,
+} from "./components/primitives/orren-context";
 
 // Primitives
 export { OrrenAgentList, type OrrenAgentListProps } from "./components/primitives/orren-agent-list";

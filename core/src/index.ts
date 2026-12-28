@@ -53,6 +53,18 @@ export {
   type OrrenHeadlessRunState,
 } from "./state";
 
+// Declarative client context store & serialization
+export {
+  buildDeclarativeContextPayload,
+  canonicalStringifyContext,
+  createDeclarativeContextStore,
+  extractContextTextFromTree,
+  mergeDeclarativeClientContexts,
+  type OrrenCoreCustomContext,
+  type OrrenDeclarativeContextEntry,
+  type OrrenDeclarativeContextStore,
+} from "./client-context";
+
 // Tool call display formatters & duration helpers
 export {
   formatToolCallDisplay,

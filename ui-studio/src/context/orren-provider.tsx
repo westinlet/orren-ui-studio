@@ -1,7 +1,11 @@
 "use client";
 
 import React, { Fragment, createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
-import { deriveAuthIdentityKey } from "@westinlet/orren-core";
+import {
+  createDeclarativeContextStore,
+  deriveAuthIdentityKey,
+} from "@westinlet/orren-core";
+import { OrrenDeclarativeContextRegistry } from "./declarative-context";
 import type { CreateSessionOverrides } from "../client/orren-client";
 import { OrrenLimitBanner } from "../components/primitives/orren-limit-banner";
 import type {
@@ -308,7 +312,8 @@ function OrrenProviderInner(props: OrrenProviderInnerProps) {
     rawArtifacts,
     rawDatabases
   );
-  const env = useEmbedConfig(props, authIdentityKey);
+  const [declarativeContextStore] = useState(createDeclarativeContextStore);
+  const env = useEmbedConfig(props, authIdentityKey, declarativeContextStore);
   const refs = useBridgeRefs();
 
   const previewSim = usePreviewSimulation({
@@ -460,32 +465,34 @@ function OrrenProviderInner(props: OrrenProviderInnerProps) {
 
   return (
     <OrrenContext.Provider value={value}>
-      <div
-        className={cn("orren-ui", props.className)}
-        data-orren-theme={env.config.theme.mode}
-        style={env.cssVars}
-      >
-        <OrrenImageGalleryProvider value={memFiles.gallery}>
-          <Fragment key={`content:${authIdentityKey}`}>
-            {env.hardLockoutInfo ? (
-              props.renderLimitState ? (
-                props.renderLimitState(env.hardLockoutInfo)
+      <OrrenDeclarativeContextRegistry.Provider value={declarativeContextStore}>
+        <div
+          className={cn("orren-ui", props.className)}
+          data-orren-theme={env.config.theme.mode}
+          style={env.cssVars}
+        >
+          <OrrenImageGalleryProvider value={memFiles.gallery}>
+            <Fragment key={`content:${authIdentityKey}`}>
+              {env.hardLockoutInfo ? (
+                props.renderLimitState ? (
+                  props.renderLimitState(env.hardLockoutInfo)
+                ) : (
+                  <OrrenLimitBanner
+                    status={env.endUserStatus}
+                    limitError={env.hardLockoutInfo}
+                    limitUi={env.config.limitUi}
+                    fullLockout={true}
+                    onCtaClick={props.onLimitCtaClick}
+                  />
+                )
               ) : (
-                <OrrenLimitBanner
-                  status={env.endUserStatus}
-                  limitError={env.hardLockoutInfo}
-                  limitUi={env.config.limitUi}
-                  fullLockout={true}
-                  onCtaClick={props.onLimitCtaClick}
-                />
-              )
-            ) : (
-              props.children
-            )}
-          </Fragment>
-          <OrrenImageGallery key={`gallery:${authIdentityKey}`} />
-        </OrrenImageGalleryProvider>
-      </div>
+                props.children
+              )}
+            </Fragment>
+            <OrrenImageGallery key={`gallery:${authIdentityKey}`} />
+          </OrrenImageGalleryProvider>
+        </div>
+      </OrrenDeclarativeContextRegistry.Provider>
     </OrrenContext.Provider>
   );
 }

@@ -5,8 +5,12 @@ import React, {
   useRef,
   useState,
 } from "react";
-import { deriveAuthIdentityKey } from "@westinlet/orren-core";
+import {
+  createDeclarativeContextStore,
+  deriveAuthIdentityKey,
+} from "@westinlet/orren-core";
 import { OrrenLimitBanner } from "../components/primitives/orren-limit-banner";
+import { OrrenDeclarativeContextRegistry } from "./declarative-context";
 import { OrrenContext, useOptionalOrren, useOrren } from "./orren-context";
 import type {
   OrrenAgentInfo,
@@ -163,11 +167,15 @@ function OrrenProviderInner(props: OrrenProviderInnerProps) {
     reportError: env.reportError, onSessionChange,
   });
 
+  const [declarativeContextStore] = useState(() =>
+    createDeclarativeContextStore()
+  );
+
   const stream = useNativeStream({
     client: env.client, authIdentityKey, config: env.config, readOnly, designPreview, agents,
     selectedAgentId, activeSessionId, stepsLength: steps.length, streamAbortRef,
     sessionEpochRef,
-    clientContext, getTurnContext, setActiveSessionId, setSessions: sess.setSessions,
+    clientContext, getTurnContext, declarativeContextStore, setActiveSessionId, setSessions: sess.setSessions,
     setSteps, setIsStreaming, setError, setPendingApprovals, setPendingQuestions,
     setQueue, loadSessionDetail: sess.loadSessionDetail,
     refreshSessions: sess.refreshSessions, reportError: env.reportError, onSessionChange,
@@ -222,23 +230,25 @@ function OrrenProviderInner(props: OrrenProviderInnerProps) {
 
   return (
     <OrrenContext.Provider value={value}>
-      <Fragment key={authIdentityKey}>
-        {env.hardLockoutInfo ? (
-          renderLimitState ? (
-            renderLimitState(env.hardLockoutInfo)
+      <OrrenDeclarativeContextRegistry.Provider value={declarativeContextStore}>
+        <Fragment key={authIdentityKey}>
+          {env.hardLockoutInfo ? (
+            renderLimitState ? (
+              renderLimitState(env.hardLockoutInfo)
+            ) : (
+              <OrrenLimitBanner
+                status={env.endUserStatus}
+                limitError={env.hardLockoutInfo}
+                limitUi={env.config.limitUi}
+                fullLockout={true}
+                onCtaClick={onLimitCtaClick}
+              />
+            )
           ) : (
-            <OrrenLimitBanner
-              status={env.endUserStatus}
-              limitError={env.hardLockoutInfo}
-              limitUi={env.config.limitUi}
-              fullLockout={true}
-              onCtaClick={onLimitCtaClick}
-            />
-          )
-        ) : (
-          children
-        )}
-      </Fragment>
+            children
+          )}
+        </Fragment>
+      </OrrenDeclarativeContextRegistry.Provider>
     </OrrenContext.Provider>
   );
 }

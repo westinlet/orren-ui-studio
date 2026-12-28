@@ -1930,10 +1930,10 @@ export class OrrenRestClient {
 
   getDisplayStreamWsUrl(
     ticket: string,
-    mode: "watch" | "control" = "watch"
+    _mode: "watch" | "control" = "watch"
   ): string {
     const wsBase = this.toAbsoluteWsUrl(this.getBaseUrl());
-    return `${wsBase}/persistent/computer/vnc?ticket=${encodeURIComponent(ticket)}&mode=${encodeURIComponent(mode)}`;
+    return `${wsBase}/persistent/displays/stream?ticket=${encodeURIComponent(ticket)}`;
   }
 
   getVncWsUrlFromPath(wsPath: string): string {
@@ -2088,7 +2088,17 @@ export class OrrenRestClient {
     agentId: string,
     mode: "watch" | "control" = "watch"
   ): Promise<OrrenDisplayStreamTicket> {
-    return this.createComputerVncTicket({ agentId, mode });
+    return this.requestJson<OrrenDisplayStreamTicket>(
+      `/persistent/computer/display-ticket`,
+      {
+        method: "POST",
+        body: JSON.stringify({
+          agentId,
+          mode,
+          ...(this.opts.userId ? { userId: this.opts.userId } : {}),
+        }),
+      }
+    );
   }
 
   async getMemoryOverview(): Promise<OrrenMemoryOverview> {

@@ -1,4 +1,8 @@
 import { useCallback, useRef } from "react";
+import {
+  mergeDeclarativeClientContexts,
+  type OrrenDeclarativeContextStore,
+} from "@westinlet/orren-core";
 import type {
   OrrenNativeClient,
   OrrenStreamEvent,
@@ -41,6 +45,7 @@ export interface UseNativeStreamParams {
     | null
     | undefined
     | Promise<OrrenCustomContext | null | undefined>;
+  declarativeContextStore?: OrrenDeclarativeContextStore;
   setActiveSessionId: React.Dispatch<React.SetStateAction<string | null>>;
   setSessions: React.Dispatch<React.SetStateAction<OrrenSession[]>>;
   setSteps: React.Dispatch<React.SetStateAction<OrrenStep[]>>;
@@ -654,6 +659,7 @@ export function useNativeStream(params: UseNativeStreamParams) {
     sessionEpochRef,
     clientContext,
     getTurnContext,
+    declarativeContextStore,
     setSteps,
     setError,
     reportError,
@@ -681,8 +687,11 @@ export function useNativeStream(params: UseNativeStreamParams) {
         // Ignore callback failure
       }
     }
-    return resolved !== undefined && resolved !== null ? resolved : undefined;
-  }, [config.behavior.allowClientContext]);
+    return mergeDeclarativeClientContexts(
+      resolved,
+      declarativeContextStore?.snapshot() ?? []
+    );
+  }, [config.behavior.allowClientContext, declarativeContextStore]);
 
   const sendMessage = useCallback(
     async (content: string, files?: OrrenPickedFile[]) => {

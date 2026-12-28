@@ -89,12 +89,6 @@ export function OrrenPersistentHeader({
           {activePersistentThread.trackedEnvironmentName}
         </span>
       )}
-      {activePersistentThread.computerEnabled &&
-        activePersistentThread.displayNumber !== null && (
-          <span className="orren-persistent-disp-pill">
-            Display :{activePersistentThread.displayNumber}
-          </span>
-        )}
       {badgesSlot}
     </div>
   );

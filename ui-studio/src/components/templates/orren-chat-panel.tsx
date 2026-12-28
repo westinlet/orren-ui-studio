@@ -13,6 +13,7 @@ export interface OrrenChatPanelProps {
   className?: string;
   headerBadgesSlot?: React.ReactNode;
   headerRightSlot?: React.ReactNode;
+  composerControls?: React.ReactNode;
   onToggleSidebar?: () => void;
   showNewChatButton?: boolean;
   showFilesButton?: boolean;
@@ -26,6 +27,7 @@ export function OrrenChatPanel({
   className,
   headerBadgesSlot,
   headerRightSlot,
+  composerControls,
   onToggleSidebar,
   showNewChatButton = true,
   showFilesButton = true,
@@ -86,7 +88,13 @@ export function OrrenChatPanel({
   return (
     <OrrenArtifactLayout
       className={className}
-      composer={<OrrenChatInput showAgentPicker={showAgentPicker} autoFocus={autoFocus} />}
+      composer={
+        <OrrenChatInput
+          showAgentPicker={showAgentPicker}
+          controls={composerControls}
+          autoFocus={autoFocus}
+        />
+      }
       footer={
         config.layout.showPoweredBy && (
           <div className="orren-powered-by">

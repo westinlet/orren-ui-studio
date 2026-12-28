@@ -28,7 +28,7 @@ export interface OrrenPersistentHeaderProps {
 
 export function OrrenPersistentHeader({
   style,
-  displayNumber,
+  displayNumber: _displayNumber,
   screenOpen,
   onToggleScreen,
   onOpenDrawer,
@@ -65,7 +65,7 @@ export function OrrenPersistentHeader({
                   : theme.colors.text,
               }}
             >
-              {displayNumber ? `Display :${displayNumber}` : "Screen"}
+              {screenOpen ? "Hide Screen" : "Screen"}
             </Text>
           </Pressable>
         ) : null
@@ -196,8 +196,7 @@ export function OrrenPersistentAgentList({
                 {item.agentName}
               </Text>
               <Text style={{ fontSize: 12, color: theme.colors.mutedText }}>
-                {item.displayNumber ? `Display :${item.displayNumber}` : "Ready"}
-                {item.computerStatus ? ` · ${item.computerStatus}` : ""}
+                {item.computerStatus ? item.computerStatus : "Ready"}
               </Text>
             </Pressable>
           );

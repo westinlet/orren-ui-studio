@@ -12,6 +12,7 @@ import { OrrenChatStart, type OrrenChatStartProps } from "../primitives/orren-ch
 
 export interface OrrenAgentWorkspaceProps {
   start?: OrrenChatStartProps;
+  composerControls?: React.ReactNode;
   sidebarAction?: React.ReactNode;
   headerBadgesSlot?: React.ReactNode;
   headerRightSlot?: React.ReactNode;
@@ -23,7 +24,7 @@ export interface OrrenAgentWorkspaceProps {
 }
 
 export function OrrenAgentWorkspace({
-  className, start, sidebarAction, headerBadgesSlot, headerRightSlot, onNewChat,
+  className, start, composerControls, sidebarAction, headerBadgesSlot, headerRightSlot, onNewChat,
   sidebarTitle = "Conversations",
   agentsTitle = "Agents",
   autoFocus,
@@ -121,6 +122,7 @@ export function OrrenAgentWorkspace({
         </> : <OrrenChatPanel
           headerBadgesSlot={headerBadgesSlot}
           headerRightSlot={headerRightSlot}
+          composerControls={composerControls}
           onToggleSidebar={centered ? undefined : () => setMobileSidebarOpen((v) => !v)}
           showNewChatButton={false}
           autoFocus={autoFocus}

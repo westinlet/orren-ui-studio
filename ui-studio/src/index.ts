@@ -46,6 +46,10 @@ export {
   type OrrenProviderProps,
   type OrrenContextValue,
 } from "./context/orren-provider";
+export {
+  OrrenContext,
+  type OrrenContextProps,
+} from "./components/primitives/orren-context";
 
 // Composable Primitives
 export {
