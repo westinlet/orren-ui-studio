@@ -1,6 +1,7 @@
 import type React from "react";
 import type {
   CreateSessionOverrides,
+  OrrenClientTokenRequestContext,
   OrrenClientTokenResult,
   OrrenRestClient,
 } from "../client/orren-client";
@@ -61,7 +62,9 @@ export interface OrrenProviderProps {
   proxyUrl?: string;
   appOrigin?: string;
   allowedOAuthOrigins?: string[];
-  getClientToken?: () => Promise<string | OrrenClientTokenResult>;
+  getClientToken?: (
+    context?: OrrenClientTokenRequestContext
+  ) => Promise<string | OrrenClientTokenResult>;
   authToken?: string;
   publicEmbedId?: string;
   organizationId?: string;

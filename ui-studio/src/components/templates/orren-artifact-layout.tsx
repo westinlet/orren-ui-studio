@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useRef, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import { ChevronUp, FileText, Image as ImageIcon, Maximize2, Minimize2, Minus, X } from "lucide-react";
 import { useOrren } from "../../context/orren-provider";
 import { artifactWidth } from "../../lib/artifact-layout";
@@ -124,6 +124,25 @@ export function OrrenArtifactLayout({ children, className, composer, footer }: {
     return () => clearTimeout(timer);
   }, [leavingState]);
 
+  const handleSummaryChange = useCallback(
+    (nextSummary: Summary) => {
+      setSummaryState((prev) => {
+        if (
+          prev &&
+          prev.authIdentityKey === authIdentityKey &&
+          prev.summary._id === nextSummary._id &&
+          prev.summary.title === nextSummary.title &&
+          prev.summary.revision === nextSummary.revision &&
+          prev.summary.type === nextSummary.type
+        ) {
+          return prev;
+        }
+        return { authIdentityKey, summary: nextSummary };
+      });
+    },
+    [authIdentityKey]
+  );
+
   function close() {
     if (id && !window.matchMedia("(prefers-reduced-motion: reduce)").matches && layout !== "minimized") {
       setLeavingState({ authIdentityKey, id });
@@ -184,9 +203,7 @@ export function OrrenArtifactLayout({ children, className, composer, footer }: {
             refreshSignal={artifactRefreshSignal}
             onSendCommentsToAgent={sendArtifactCommentsToAgent}
             onClose={close}
-            onSummaryChange={(nextSummary) =>
-              setSummaryState({ authIdentityKey, summary: nextSummary })
-            }
+            onSummaryChange={handleSummaryChange}
             windowControls={
               <>
                 <button type="button" className="orren-icon-btn" ref={minimize}

@@ -7,6 +7,15 @@ import {
   mapLimitCodeToStatus,
   parseSseJsonChunk,
 } from "@westinlet/orren-core";
+import {
+  DEFAULT_RESPONSE_HEADERS_TIMEOUT_MS,
+  DEFAULT_SSE_IDLE_TIMEOUT_MS,
+  DEFAULT_TOKEN_RESOLVE_TIMEOUT_MS,
+  createRequestTimeoutError,
+  createResponseHeadersTimeoutGuard,
+  racePromiseWithSignalAndTimeout,
+  resolvePositiveTimeoutMs,
+} from "./request-timeouts";
 import type {
   OrrenAgentInfo,
   OrrenArtifactComment,
@@ -60,6 +69,11 @@ export interface OrrenClientTokenResult {
   expiresAt?: number;
 }
 
+export interface OrrenClientTokenRequestContext {
+  forceRefresh?: boolean;
+  signal?: AbortSignal;
+}
+
 export interface OrrenRestClientOptions {
   /** Base URL of the Orren Agent Gateway (e.g. https://gateway.orren.so). Omit when using proxyUrl. */
   gatewayUrl?: string;
@@ -70,7 +84,15 @@ export interface OrrenRestClientOptions {
   /** Optional additional trusted origins permitted for MCP OAuth connect redirects. */
   allowedOAuthOrigins?: string[];
   /** Async callback returning a short-lived server-minted `orren_emb_...` client token. */
-  getClientToken?: () => Promise<string | OrrenClientTokenResult>;
+  getClientToken?: (
+    context?: OrrenClientTokenRequestContext
+  ) => Promise<string | OrrenClientTokenResult>;
+  /** Maximum time (ms) to wait for `getClientToken()` or public token exchange (default 15s). */
+  tokenResolveTimeoutMs?: number;
+  /** Maximum time (ms) to wait for HTTP response headers before aborting (default 30s). */
+  responseHeadersTimeoutMs?: number;
+  /** Maximum idle time (ms) between SSE bytes/keepalives before aborting a stalled stream (default 90s). */
+  sseIdleTimeoutMs?: number;
   /** Direct bearer token (e.g. pre-minted `orren_emb_...` client token). */
   authToken?: string;
   /** Public embed ID (`emb_...`) for opt-in Public/Anonymous Widget mode. */
@@ -269,7 +291,8 @@ async function consumeSseResponse(
   res: Response,
   onEvent: (event: OrrenStreamEvent) => void,
   assertEpoch?: () => void,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  idleTimeoutMs = DEFAULT_SSE_IDLE_TIMEOUT_MS
 ): Promise<void> {
   assertEpoch?.();
   if (!res.body) return;
@@ -294,7 +317,14 @@ async function consumeSseResponse(
   try {
     while (true) {
       assertEpoch?.();
-      const { value, done } = await reader.read();
+      const { value, done } = await racePromiseWithSignalAndTimeout(
+        reader.read(),
+        {
+          timeoutMs: idleTimeoutMs,
+          timeoutMessage: "Connection to agent timed out while waiting for stream data.",
+          signal,
+        }
+      );
       assertEpoch?.();
       if (done) break;
       parseSseJsonChunk(
@@ -499,14 +529,38 @@ export class OrrenRestClient {
     return `${gw}/v1`;
   }
 
+  private getTokenResolveTimeoutMs(): number {
+    return resolvePositiveTimeoutMs(
+      this.opts.tokenResolveTimeoutMs,
+      DEFAULT_TOKEN_RESOLVE_TIMEOUT_MS
+    );
+  }
+
+  private getResponseHeadersTimeoutMs(): number {
+    return resolvePositiveTimeoutMs(
+      this.opts.responseHeadersTimeoutMs,
+      DEFAULT_RESPONSE_HEADERS_TIMEOUT_MS
+    );
+  }
+
+  private getSseIdleTimeoutMs(): number {
+    return resolvePositiveTimeoutMs(
+      this.opts.sseIdleTimeoutMs,
+      DEFAULT_SSE_IDLE_TIMEOUT_MS
+    );
+  }
+
   private async resolveBearerToken(
     forceRefresh = false,
-    expectedEpoch?: number
+    expectedEpoch?: number,
+    callerSignal?: AbortSignal
   ): Promise<string | null> {
     const epoch = expectedEpoch ?? this.authEpoch;
     this.assertAuthEpoch(epoch);
     if (this.opts.proxyUrl) return null;
     if (this.opts.authToken) return this.opts.authToken;
+
+    const tokenTimeoutMs = this.getTokenResolveTimeoutMs();
 
     if (forceRefresh) {
       this.tokenFetchEpoch += 1;
@@ -525,7 +579,12 @@ export class OrrenRestClient {
     }
 
     if (!forceRefresh && this.inflightTokenPromise) {
-      return this.inflightTokenPromise;
+      return racePromiseWithSignalAndTimeout(this.inflightTokenPromise, {
+        timeoutMs: tokenTimeoutMs,
+        timeoutMessage:
+          "Timed out obtaining authentication token. Please try again.",
+        signal: callerSignal,
+      });
     }
 
     const fetchEpoch = this.tokenFetchEpoch;
@@ -536,82 +595,121 @@ export class OrrenRestClient {
 
     const work = (async (): Promise<string | null> => {
       const fetchNow = Date.now();
-      if (getClientTokenFn) {
-        let res: string | OrrenClientTokenResult;
-        try {
-          res = await getClientTokenFn();
-        } catch (err) {
+      const timeoutGuard = createResponseHeadersTimeoutGuard(
+        tokenTimeoutMs,
+        "Timed out obtaining authentication token. Please try again.",
+        authSignal
+      );
+      try {
+        if (getClientTokenFn) {
+          let res: string | OrrenClientTokenResult;
+          try {
+            res = await racePromiseWithSignalAndTimeout(
+              getClientTokenFn({
+                forceRefresh,
+                signal: timeoutGuard.signal,
+              }),
+              {
+                timeoutMs: tokenTimeoutMs,
+                timeoutMessage:
+                  "Timed out obtaining authentication token. Please try again.",
+                signal: authSignal,
+                abortErrorFactory: () => this.createAuthEpochAbortError(),
+              }
+            );
+          } catch (err) {
+            this.assertAuthEpoch(epoch);
+            throw err;
+          }
           this.assertAuthEpoch(epoch);
-          throw err;
+          const tok = typeof res === "string" ? res.trim() : res.token?.trim();
+          if (!tok) return null;
+          const jwtExpMs = decodeJwtExpiryMs(tok);
+          const fallbackExpMs =
+            typeof res === "string"
+              ? fetchNow + 4 * 60 * 1000
+              : res.expiresAt ?? fetchNow + 10 * 60 * 1000;
+          if (this.tokenFetchEpoch === fetchEpoch && this.authEpoch === epoch) {
+            this.cachedToken = tok;
+            this.cachedTokenExpiresAt =
+              jwtExpMs !== null
+                ? Math.min(jwtExpMs, fallbackExpMs)
+                : fallbackExpMs;
+          }
+          return tok;
         }
-        this.assertAuthEpoch(epoch);
-        const tok = typeof res === "string" ? res.trim() : res.token?.trim();
-        if (!tok) return null;
-        const jwtExpMs = decodeJwtExpiryMs(tok);
-        const fallbackExpMs =
-          typeof res === "string"
-            ? fetchNow + 4 * 60 * 1000
-            : res.expiresAt ?? fetchNow + 10 * 60 * 1000;
-        if (this.tokenFetchEpoch === fetchEpoch && this.authEpoch === epoch) {
-          this.cachedToken = tok;
-          this.cachedTokenExpiresAt =
-            jwtExpMs !== null ? Math.min(jwtExpMs, fallbackExpMs) : fallbackExpMs;
-        }
-        return tok;
-      }
 
-      if (publicEmbedId) {
-        const gw = (gatewayUrl || "https://gateway.orren.so").replace(
-          /\/+$/,
-          ""
-        );
-        const visitorId = getOrCreateVisitorId(publicEmbedId);
-        let response: Response;
-        try {
-          response = await fetch(
-            `${gw}/v1/embed/public/${encodeURIComponent(publicEmbedId)}/token`,
-            {
-              method: "POST",
-              headers: { "Content-Type": "application/json" },
-              body: JSON.stringify({ visitorId }),
-              signal: authSignal,
+        if (publicEmbedId) {
+          const gw = (gatewayUrl || "https://gateway.orren.so").replace(
+            /\/+$/,
+            ""
+          );
+          const visitorId = getOrCreateVisitorId(publicEmbedId);
+          let response: Response;
+          try {
+            response = await fetch(
+              `${gw}/v1/embed/public/${encodeURIComponent(publicEmbedId)}/token`,
+              {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ visitorId }),
+                signal: timeoutGuard.signal,
+              }
+            );
+          } catch (err) {
+            this.assertAuthEpoch(epoch);
+            if (timeoutGuard.didTimeout()) {
+              throw createRequestTimeoutError(
+                "Timed out obtaining authentication token. Please try again."
+              );
             }
-          );
-        } catch (err) {
+            throw err;
+          }
+          const data = await response.json().catch(() => ({}));
           this.assertAuthEpoch(epoch);
-          throw err;
+          if (!response.ok || !data.token) {
+            throw new Error(
+              data.error ||
+                `Failed to obtain public widget token (${response.status}).`
+            );
+          }
+          const jwtExpMs = decodeJwtExpiryMs(data.token);
+          const fallbackExpMs =
+            typeof data.expiresAt === "number"
+              ? data.expiresAt
+              : fetchNow + 12 * 60 * 1000;
+          if (this.tokenFetchEpoch === fetchEpoch && this.authEpoch === epoch) {
+            this.cachedToken = data.token;
+            this.cachedTokenExpiresAt =
+              jwtExpMs !== null
+                ? Math.min(jwtExpMs, fallbackExpMs)
+                : fallbackExpMs;
+          }
+          return data.token;
         }
-        const data = await response.json().catch(() => ({}));
-        this.assertAuthEpoch(epoch);
-        if (!response.ok || !data.token) {
-          throw new Error(
-            data.error || `Failed to obtain public widget token (${response.status}).`
-          );
-        }
-        const jwtExpMs = decodeJwtExpiryMs(data.token);
-        const fallbackExpMs =
-          typeof data.expiresAt === "number"
-            ? data.expiresAt
-            : fetchNow + 12 * 60 * 1000;
-        if (this.tokenFetchEpoch === fetchEpoch && this.authEpoch === epoch) {
-          this.cachedToken = data.token;
-          this.cachedTokenExpiresAt =
-            jwtExpMs !== null ? Math.min(jwtExpMs, fallbackExpMs) : fallbackExpMs;
-        }
-        return data.token;
-      }
 
-      return null;
+        return null;
+      } finally {
+        timeoutGuard.cleanup();
+      }
     })();
 
     this.inflightTokenPromise = work;
-    try {
-      return await work;
-    } finally {
+    const clearInflight = () => {
       if (this.inflightTokenPromise === work) {
         this.inflightTokenPromise = null;
       }
-    }
+    };
+    // Ensure a rejected/timed-out token promise never causes an unhandled rejection
+    // if the caller aborts before `work` settles.
+    work.then(clearInflight, clearInflight);
+
+    return racePromiseWithSignalAndTimeout(work, {
+      timeoutMs: tokenTimeoutMs,
+      timeoutMessage:
+        "Timed out obtaining authentication token. Please try again.",
+      signal: callerSignal,
+    });
   }
 
   private createAuthEpochAbortError(): Error {
@@ -625,7 +723,8 @@ export class OrrenRestClient {
   private async buildHeaders(
     extra?: Record<string, string>,
     forceRefresh = false,
-    expectedEpoch?: number
+    expectedEpoch?: number,
+    callerSignal?: AbortSignal
   ): Promise<Record<string, string>> {
     const requestEpoch = expectedEpoch ?? this.authEpoch;
     this.assertAuthEpoch(requestEpoch);
@@ -636,7 +735,11 @@ export class OrrenRestClient {
     const headers: Record<string, string> = {
       ...extra,
     };
-    const token = await this.resolveBearerToken(forceRefresh, requestEpoch);
+    const token = await this.resolveBearerToken(
+      forceRefresh,
+      requestEpoch,
+      callerSignal
+    );
     this.assertAuthEpoch(requestEpoch);
     if (token) {
       headers["Authorization"] = `Bearer ${token}`;
@@ -687,28 +790,44 @@ export class OrrenRestClient {
     this.assertAuthEpoch(requestEpoch);
     const authSignal = this.authAbortController.signal;
     const baseUrl = this.getBaseUrl();
-    const headers = await this.buildHeaders(
-      extraHeaders,
-      forceRefresh,
-      requestEpoch
-    );
-    this.assertAuthEpoch(requestEpoch);
     const combined = combineAbortSignals(authSignal, init.signal ?? undefined);
+    let headersTimeout: ReturnType<
+      typeof createResponseHeadersTimeoutGuard
+    > | null = null;
     try {
+      const headers = await this.buildHeaders(
+        extraHeaders,
+        forceRefresh,
+        requestEpoch,
+        combined.signal
+      );
+      this.assertAuthEpoch(requestEpoch);
+      headersTimeout = createResponseHeadersTimeoutGuard(
+        this.getResponseHeadersTimeoutMs(),
+        "Request timed out waiting for server response. Please try again.",
+        combined.signal
+      );
       const res = await fetch(`${baseUrl}${path}`, {
         ...init,
-        signal: combined.signal,
+        signal: headersTimeout.signal,
         headers: {
           ...headers,
           ...(init.headers as Record<string, string> | undefined),
         },
       });
+      headersTimeout.disarmTimeout();
       this.assertAuthEpoch(requestEpoch);
       return res;
     } catch (err) {
       this.assertAuthEpoch(requestEpoch);
+      if (headersTimeout?.didTimeout()) {
+        throw createRequestTimeoutError(
+          "Request timed out waiting for server response. Please try again."
+        );
+      }
       throw err;
     } finally {
+      headersTimeout?.cleanup();
       combined.cleanup();
     }
   }
@@ -946,7 +1065,8 @@ export class OrrenRestClient {
         res,
         onEvent,
         () => this.assertAuthEpoch(requestEpoch),
-        combined.signal
+        combined.signal,
+        this.getSseIdleTimeoutMs()
       );
     } finally {
       combined.cleanup();
@@ -1029,7 +1149,8 @@ export class OrrenRestClient {
         res,
         onEvent,
         () => this.assertAuthEpoch(requestEpoch),
-        combined.signal
+        combined.signal,
+        this.getSseIdleTimeoutMs()
       );
     } finally {
       combined.cleanup();
@@ -1159,7 +1280,8 @@ export class OrrenRestClient {
         res,
         onEvent,
         () => this.assertAuthEpoch(requestEpoch),
-        combined.signal
+        combined.signal,
+        this.getSseIdleTimeoutMs()
       );
     } finally {
       combined.cleanup();
@@ -1668,7 +1790,8 @@ export class OrrenRestClient {
         res,
         onEvent,
         () => this.assertAuthEpoch(requestEpoch),
-        combined.signal
+        combined.signal,
+        this.getSseIdleTimeoutMs()
       );
     } finally {
       combined.cleanup();
@@ -1766,7 +1889,8 @@ export class OrrenRestClient {
         res,
         onEvent,
         () => this.assertAuthEpoch(requestEpoch),
-        combined.signal
+        combined.signal,
+        this.getSseIdleTimeoutMs()
       );
     } finally {
       combined.cleanup();

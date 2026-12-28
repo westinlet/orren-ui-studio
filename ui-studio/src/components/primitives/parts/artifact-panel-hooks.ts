@@ -113,6 +113,8 @@ export function useArtifactPanelSyncEffects(params: {
   authIdentityKeyRef.current = authIdentityKey;
   const designPreviewRef = useRef(designPreview);
   designPreviewRef.current = designPreview;
+  const onSummaryChangeRef = useRef(onSummaryChange);
+  onSummaryChangeRef.current = onSummaryChange;
   const imageReqSeqRef = useRef(0);
 
   useEffect(() => {
@@ -122,11 +124,27 @@ export function useArtifactPanelSyncEffects(params: {
     };
   }, []);
 
+  const summaryId = artifact?._id;
+  const summaryTitle = artifact?.title;
+  const summaryRevision = artifact?.revision;
+  const summaryType = artifact?.type;
+
   useEffect(() => {
-    if (!artifact || !onSummaryChange) return;
-    const { _id, title, revision, type } = artifact;
-    onSummaryChange({ _id, title, revision, type });
-  }, [artifact, onSummaryChange]);
+    if (
+      !summaryId ||
+      summaryTitle === undefined ||
+      summaryRevision === undefined ||
+      !summaryType
+    ) {
+      return;
+    }
+    onSummaryChangeRef.current?.({
+      _id: summaryId,
+      title: summaryTitle,
+      revision: summaryRevision,
+      type: summaryType,
+    });
+  }, [summaryId, summaryTitle, summaryRevision, summaryType]);
 
   useEffect(() => {
     if (

@@ -18,6 +18,7 @@ import {
   type OrrenSession,
   type OrrenStep,
   type OrrenUploadedFile,
+  type OrrenUserQuestionRecord,
 } from "../../types";
 import {
   dispatchWebStreamEvent,
@@ -37,6 +38,7 @@ export interface UseSessionStreamParams extends StreamEventSetters {
   stepsLength: number;
   isRunning: boolean;
   pendingAttachments: OrrenUploadedFile[];
+  pendingQuestions?: OrrenUserQuestionRecord[];
   pendingQuestionsCount: number;
   messageQueue: OrrenMessageQueueState;
   midRunDefaultOverride: OrrenDefaultMidRunBehavior | null;
@@ -111,6 +113,17 @@ function isClientInvalidated(client: OrrenRestClient | null | undefined): boolea
 
 function isAbortError(err: unknown): boolean {
   return err instanceof Error && err.name === "AbortError";
+}
+
+function isTimeoutError(err: unknown): boolean {
+  return err instanceof Error && err.name === "TimeoutError";
+}
+
+let optimisticMessageSeq = 0;
+
+function nextOptimisticUserStepId(): string {
+  optimisticMessageSeq += 1;
+  return `optimistic_user_${Date.now()}_${optimisticMessageSeq}`;
 }
 
 interface LiveStreamControlGuard {
@@ -253,15 +266,20 @@ async function handleMidRunLiveSend(
   options?: { midRunAction?: OrrenDefaultMidRunBehavior }
 ): Promise<boolean> {
   if (isWaitingForInput && p.isRunning) {
+    const prevPendingQuestions = p.pendingQuestions ?? [];
+    const optimisticId = nextOptimisticUserStepId();
+    const answeredStepIds = new Set<string>();
     p.setPendingQuestions([]);
     p.setSteps((prev) => [
-      ...prev.map((s) =>
-        s.questionStatus === "pending"
-          ? { ...s, questionStatus: "answered_via_message" as const }
-          : s
-      ),
+      ...prev.map((s) => {
+        if (s.questionStatus === "pending") {
+          answeredStepIds.add(s._id);
+          return { ...s, questionStatus: "answered_via_message" as const };
+        }
+        return s;
+      }),
       {
-        _id: `optimistic_user_${Date.now()}`,
+        _id: optimisticId,
         sequence: prev.length + 1,
         kind: "user_message",
         content,
@@ -274,6 +292,20 @@ async function handleMidRunLiveSend(
       await client.sendMessageAsync(sessionId, content, undefined, turnCtxs);
     } catch (err) {
       if (!isStale() && !isAbortError(err)) {
+        p.setSteps((prev) =>
+          prev
+            .filter((s) => s._id !== optimisticId)
+            .map((s) =>
+              answeredStepIds.has(s._id)
+                ? { ...s, questionStatus: "pending" as const }
+                : s
+            )
+        );
+        if (prevPendingQuestions.length > 0) {
+          p.setPendingQuestions(prevPendingQuestions);
+        } else {
+          p.setIsRunning(false);
+        }
         p.setError(
           err instanceof Error ? err.message : "Failed to submit message."
         );
@@ -412,11 +444,12 @@ async function executeLiveSendMessage(
 
   const attachmentsToSend = [...p.pendingAttachments];
   const fileIds = attachmentsToSend.map((f) => f._id);
+  const optimisticId = nextOptimisticUserStepId();
   p.setPendingAttachments([]);
   p.setSteps((prev) => [
     ...prev,
     {
-      _id: `optimistic_user_${Date.now()}`,
+      _id: optimisticId,
       sequence: p.stepsLength + 1,
       kind: "user_message",
       content,
@@ -442,6 +475,8 @@ async function executeLiveSendMessage(
   const controller = new AbortController();
   p.abortRef.current = controller;
   let handoffToQueuedRunId: string | null = null;
+  let receivedServerEvent = false;
+  let reconcileAfterTimeout = false;
 
   try {
     const turnCtxs = await p.resolveOutgoingContexts();
@@ -462,6 +497,7 @@ async function executeLiveSendMessage(
         if (isStale() || p.abortRef.current !== controller || controller.signal.aborted) {
           return;
         }
+        receivedServerEvent = true;
         handleStreamEvent(ev);
       },
       controller.signal
@@ -486,6 +522,17 @@ async function executeLiveSendMessage(
       p.abortRef.current === controller &&
       !controller.signal.aborted
     ) {
+      if (!receivedServerEvent) {
+        p.setSteps((prev) => prev.filter((s) => s._id !== optimisticId));
+        if (attachmentsToSend.length > 0) {
+          p.setPendingAttachments((prev) =>
+            prev.length === 0 ? attachmentsToSend : prev
+          );
+        }
+      }
+      if (receivedServerEvent || isTimeoutError(err)) {
+        reconcileAfterTimeout = true;
+      }
       if (isOrrenLimitError(err)) {
         p.emitLimitEvent(err.limitInfo);
         void p.refreshEndUserStatus();
@@ -501,6 +548,9 @@ async function executeLiveSendMessage(
       p.setStreamingText("");
       p.setLiveTools([]);
       p.abortRef.current = null;
+      if (reconcileAfterTimeout && !isStale()) {
+        void p.loadSessionStepsRef.current?.(sessionId, true, true);
+      }
     }
   }
 }

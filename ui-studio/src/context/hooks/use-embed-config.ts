@@ -4,7 +4,11 @@ import {
   deriveAuthIdentityKey,
   deriveTrustedOAuthOrigins,
 } from "@westinlet/orren-core";
-import { OrrenRestClient, type OrrenRestClientOptions } from "../../client/orren-client";
+import {
+  OrrenRestClient,
+  type OrrenClientTokenRequestContext,
+  type OrrenRestClientOptions,
+} from "../../client/orren-client";
 import { themeToCssVariables } from "../../lib/utils";
 import {
   DEFAULT_ORREN_EMBED_CONFIG,
@@ -236,12 +240,12 @@ function useOrrenRestClientSync(
   const stableGetClientToken = useMemo(() => {
     if (!hasGetClientToken) return undefined;
     const boundKey = clientInstanceKey;
-    return () => {
+    return (context?: OrrenClientTokenRequestContext) => {
       if (activeClientInstanceKeyRef.current !== boundKey) {
         throw createAuthAbortError();
       }
       const fn = getClientTokenRef.current;
-      return fn ? fn() : Promise.resolve("");
+      return fn ? fn(context) : Promise.resolve("");
     };
   }, [clientInstanceKey, hasGetClientToken]);
 

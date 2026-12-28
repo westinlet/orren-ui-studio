@@ -1,5 +1,6 @@
 // Types, defaults & presets
 export * from "./types";
+export { deriveAuthIdentityKey } from "@westinlet/orren-core";
 
 // Utilities
 export {
@@ -31,6 +32,7 @@ export {
   OrrenRestClient,
   isOrrenLimitError,
   type CreateSessionOverrides,
+  type OrrenClientTokenRequestContext,
   type OrrenClientTokenResult,
   type OrrenRestClientOptions,
   type OrrenStreamEvent,

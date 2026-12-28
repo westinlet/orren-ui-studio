@@ -600,6 +600,16 @@
 }
 
 /* Error & Compaction */
+.orren-ui .orren-error-banner-dock {
+  flex: none;
+  padding: 10px clamp(12px, 4%, 30px) 0;
+  background: var(--orren-bg);
+  z-index: 5;
+}
+.orren-ui .orren-error-banner-dock .orren-error-banner {
+  margin-bottom: 0;
+}
+
 .orren-ui .orren-error-banner {
   display: flex;
   align-items: center;

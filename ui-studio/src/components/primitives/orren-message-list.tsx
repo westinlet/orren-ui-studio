@@ -254,7 +254,12 @@ function MessageScroller({
   children,
   className,
   loading,
-}: React.PropsWithChildren<{ className?: string; loading: boolean }>) {
+  topSlot,
+}: React.PropsWithChildren<{
+  className?: string;
+  loading: boolean;
+  topSlot?: React.ReactNode;
+}>) {
   const viewportRef = useRef<HTMLDivElement>(null);
   const contentRef = useRef<HTMLDivElement>(null);
   const position = useRef<TranscriptPosition | null>(null);
@@ -319,6 +324,7 @@ function MessageScroller({
 
   return (
     <div className={cn("orren-scroller", className)} data-slot="message-scroller">
+      {topSlot ? <div className="orren-error-banner-dock">{topSlot}</div> : null}
       <div
         ref={viewportRef}
         className="orren-message-list"
@@ -562,6 +568,28 @@ function MessageListErrorBanner({
   );
 }
 
+function filterEffectiveLiveTools(
+  liveTools: ReturnType<typeof useOrren>["liveTools"],
+  steps: OrrenStep[],
+  streamingMode: ReturnType<typeof useOrren>["config"]["behavior"]["streamingMode"]
+) {
+  const persistedToolCallIds = new Set<string>();
+  for (const st of steps) {
+    if (st.toolCallId) persistedToolCallIds.add(st.toolCallId);
+  }
+  const deduped = liveTools.filter((t) => !persistedToolCallIds.has(t.toolCallId));
+  return streamingMode === "wait"
+    ? deduped.filter(
+        (t) =>
+          Boolean(t.approvalId) ||
+          Boolean(t.questionId) ||
+          t.toolName === "ask_user" ||
+          t.toolName === "request_feedback" ||
+          t.toolName === "generate_image"
+      )
+    : deduped;
+}
+
 export function OrrenMessageList({
   className,
   emptyState,
@@ -608,42 +636,22 @@ export function OrrenMessageList({
 
   const grouped = useMemo(() => groupStepsIntoTurns(steps), [steps]);
 
-  // Deduplicate liveTools against persisted steps (e.g. when reattaching to a waiting run)
-  const persistedToolCallIds = useMemo(() => {
-    const ids = new Set<string>();
-    for (const st of steps) {
-      if (st.toolCallId) ids.add(st.toolCallId);
-    }
-    return ids;
-  }, [steps]);
-
-  const dedupedLiveTools = useMemo(
-    () => liveTools.filter((t) => !persistedToolCallIds.has(t.toolCallId)),
-    [liveTools, persistedToolCallIds]
-  );
-
-  // In wait mode, still surface live human approval & user question cards so the user can respond to unblock the turn
   const effectiveLiveTools = useMemo(
     () =>
-      config.behavior.streamingMode === "wait"
-        ? dedupedLiveTools.filter(
-            (t) =>
-              Boolean(t.approvalId) ||
-              Boolean(t.questionId) ||
-              t.toolName === "ask_user" ||
-              t.toolName === "request_feedback" ||
-              t.toolName === "generate_image"
-          )
-        : dedupedLiveTools,
-    [config.behavior.streamingMode, dedupedLiveTools]
+      filterEffectiveLiveTools(liveTools, steps, config.behavior.streamingMode),
+    [config.behavior.streamingMode, liveTools, steps]
   );
 
   const showWelcome = !stepsLoading && grouped.length === 0 && !isRunning;
   const isWaitMode = config.behavior.streamingMode === "wait";
 
   return (
-    <MessageScroller key={activeSessionId ?? "draft"} className={className} loading={stepsLoading}>
-      {error && <MessageListErrorBanner error={error} onClear={clearError} />}
+    <MessageScroller
+      key={activeSessionId ?? "draft"}
+      className={className}
+      loading={stepsLoading}
+      topSlot={error && <MessageListErrorBanner error={error} onClear={clearError} />}
+    >
 
       {stepsLoading ? (
         <div className="orren-center-state">

@@ -466,7 +466,7 @@ function OrrenProviderInner(props: OrrenProviderInnerProps) {
         style={env.cssVars}
       >
         <OrrenImageGalleryProvider value={memFiles.gallery}>
-          <Fragment key={authIdentityKey}>
+          <Fragment key={`content:${authIdentityKey}`}>
             {env.hardLockoutInfo ? (
               props.renderLimitState ? (
                 props.renderLimitState(env.hardLockoutInfo)
@@ -483,7 +483,7 @@ function OrrenProviderInner(props: OrrenProviderInnerProps) {
               props.children
             )}
           </Fragment>
-          <OrrenImageGallery key={authIdentityKey} />
+          <OrrenImageGallery key={`gallery:${authIdentityKey}`} />
         </OrrenImageGalleryProvider>
       </div>
     </OrrenContext.Provider>
