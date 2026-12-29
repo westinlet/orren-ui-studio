@@ -4,7 +4,10 @@ import React, { useEffect, useRef } from "react";
 import { useOrren } from "../../context/orren-provider";
 import { shouldRunPersistentAutoSelect } from "../../lib/session-lifecycle-guards";
 import { OrrenSessionHeader } from "../primitives/orren-session-header";
-import { OrrenMessageList } from "../primitives/orren-message-list";
+import {
+  OrrenMessageList,
+  type OrrenSystemEventDescriptor,
+} from "../primitives/orren-message-list";
 import { OrrenChatInput } from "../primitives/orren-chat-input";
 import { OrrenArtifactLayout } from "./orren-artifact-layout";
 import type { OrrenToolCallDescriptor } from "../primitives/orren-message-item";
@@ -19,6 +22,7 @@ export interface OrrenChatPanelProps {
   showFilesButton?: boolean;
   showAgentPicker?: boolean;
   renderToolCall?: (tool: OrrenToolCallDescriptor) => React.ReactNode;
+  renderSystemEvent?: (event: OrrenSystemEventDescriptor) => React.ReactNode;
   emptyState?: React.ReactNode;
   autoFocus?: boolean;
 }
@@ -33,6 +37,7 @@ export function OrrenChatPanel({
   showFilesButton = true,
   showAgentPicker,
   renderToolCall,
+  renderSystemEvent,
   emptyState,
   autoFocus,
 }: OrrenChatPanelProps) {
@@ -121,6 +126,7 @@ export function OrrenChatPanel({
       />
       <OrrenMessageList
         renderToolCall={renderToolCall}
+        renderSystemEvent={renderSystemEvent}
         emptyState={emptyState}
       />
     </OrrenArtifactLayout>

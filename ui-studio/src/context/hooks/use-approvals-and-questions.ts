@@ -577,6 +577,7 @@ function useApprovalAndQuestionResolvers(
         decision: OrrenToolApprovalDecision;
         scope?: OrrenToolApprovalScope;
         reason?: string;
+        overrideAccountId?: string;
       }
     ) => {
       const p = paramsRef.current;
@@ -634,6 +635,9 @@ function useApprovalAndQuestionResolvers(
             decision: payload.decision,
             scope,
             reason: payload.reason,
+            ...(payload.overrideAccountId
+              ? { overrideAccountId: payload.overrideAccountId }
+              : {}),
             async: true,
           });
           if (guard.isStale()) return;
@@ -651,7 +655,14 @@ function useApprovalAndQuestionResolvers(
             guard.client!.resolveApprovalStream(
               guard.sessionId!,
               approvalId,
-              { decision: payload.decision, scope, reason: payload.reason },
+              {
+                decision: payload.decision,
+                scope,
+                reason: payload.reason,
+                ...(payload.overrideAccountId
+                  ? { overrideAccountId: payload.overrideAccountId }
+                  : {}),
+              },
               onEvent,
               signal
             )

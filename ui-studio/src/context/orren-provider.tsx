@@ -38,7 +38,7 @@ import { buildProviderContextValue } from "./hooks/build-provider-value";
 export { mergeOrrenConfig } from "./hooks/use-embed-config";
 export type { OrrenContextValue, OrrenProviderProps } from "./provider-types";
 
-const OrrenContext = createContext<OrrenContextValue | null>(null);
+export const OrrenContext = createContext<OrrenContextValue | null>(null);
 
 function useBridgeRefs() {
   return {

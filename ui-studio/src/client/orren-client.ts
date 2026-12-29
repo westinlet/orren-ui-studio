@@ -987,6 +987,7 @@ export class OrrenRestClient {
       decision: OrrenToolApprovalDecision;
       scope?: OrrenToolApprovalScope;
       reason?: string;
+      overrideAccountId?: string;
       async?: boolean;
       waitMs?: number;
     }
@@ -1013,6 +1014,7 @@ export class OrrenRestClient {
       decision: OrrenToolApprovalDecision;
       scope?: OrrenToolApprovalScope;
       reason?: string;
+      overrideAccountId?: string;
     },
     onEvent: (event: OrrenStreamEvent) => void,
     signal?: AbortSignal

@@ -948,6 +948,12 @@ export type OrrenToolApprovalResolution =
   | "auto_denied_session"
   | "cancelled";
 
+export interface OrrenMcpAccountSummary {
+  accountId: string;
+  label: string;
+  status: "active" | "expired";
+}
+
 export interface OrrenToolApprovalRecord {
   _id: string;
   approvalId: string;
@@ -959,6 +965,11 @@ export interface OrrenToolApprovalRecord {
   toolSource: "mcp" | "computer" | "builtin";
   mcpServerId?: string | null;
   serverName?: string | null;
+  mcpAccountId?: string | null;
+  mcpAccountLabel?: string | null;
+  overrideMcpAccountId?: string | null;
+  overrideMcpAccountLabel?: string | null;
+  availableAccounts?: OrrenMcpAccountSummary[];
   toolName: string;
   qualifiedToolName: string;
   toolArgs: string;
@@ -983,6 +994,8 @@ export interface OrrenToolApprovalPreference {
   toolSource: "mcp" | "computer" | "builtin";
   mcpServerId?: string | null;
   serverName: string;
+  mcpAccountId?: string | null;
+  mcpAccountLabel?: string | null;
   toolName: string;
   decision: "approve";
   createdAt: number;

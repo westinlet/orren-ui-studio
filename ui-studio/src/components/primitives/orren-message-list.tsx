@@ -370,6 +370,12 @@ function MessageScroller({
   );
 }
 
+export interface OrrenSystemEventDescriptor {
+  id: string;
+  content: string;
+  timestamp: number;
+}
+
 export interface OrrenMessageListProps {
   className?: string;
   emptyState?: React.ReactNode;
@@ -378,6 +384,8 @@ export interface OrrenMessageListProps {
   renderUserQuestionCard?: (tool: OrrenToolCallDescriptor) => React.ReactNode;
   renderFeedbackCard?: (tool: OrrenToolCallDescriptor) => React.ReactNode;
   renderGeneratedImages?: (tool: OrrenToolCallDescriptor) => React.ReactNode;
+  /** Optional custom system event renderer (return null/undefined to fall back to default notice). */
+  renderSystemEvent?: (event: OrrenSystemEventDescriptor) => React.ReactNode;
 }
 
 type AssistantTimelineItem = Extract<GroupedTimelineItem, { type: "assistant" }>;
@@ -598,6 +606,7 @@ export function OrrenMessageList({
   renderUserQuestionCard,
   renderFeedbackCard,
   renderGeneratedImages,
+  renderSystemEvent,
 }: OrrenMessageListProps) {
   const {
     client,
@@ -731,6 +740,16 @@ export function OrrenMessageList({
             }
 
             if (item.type === "system") {
+              if (renderSystemEvent) {
+                const custom = renderSystemEvent({
+                  id: item.id,
+                  content: item.content,
+                  timestamp: item.timestamp,
+                });
+                if (custom !== undefined && custom !== null) {
+                  return <React.Fragment key={item.id}>{custom}</React.Fragment>;
+                }
+              }
               if (!item.content) return null;
               return (
                 <div key={item.id} className="orren-system-event">

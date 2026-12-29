@@ -116,6 +116,11 @@ export function OrrenToolPermissionsPopover({
                             {pref.serverName}
                           </span>
                           <span>{pref.toolName}</span>
+                          {pref.mcpAccountLabel && (
+                            <span className="orren-approval-server">
+                              {pref.mcpAccountLabel}
+                            </span>
+                          )}
                         </div>
                         {pref.agentName && (
                           <div className="orren-perms-item-sub">

@@ -16,6 +16,7 @@ import {
 } from "lucide-react";
 import { useOrren } from "../../context/orren-provider";
 import type {
+  OrrenMcpAccountSummary,
   OrrenToolApprovalResolution,
   OrrenToolApprovalScope,
   OrrenToolApprovalStatus,
@@ -31,6 +32,9 @@ export interface OrrenToolApprovalCardProps {
   toolCallId: string;
   toolName: string;
   serverName?: string;
+  mcpAccountId?: string | null;
+  mcpAccountLabel?: string | null;
+  availableAccounts?: OrrenMcpAccountSummary[];
   args?: string | Record<string, unknown>;
   result?: string;
   isError?: boolean;
@@ -313,10 +317,200 @@ function ApprovalCollapsibleSection({
   );
 }
 
+function ApprovalAccountRow({
+  isPending,
+  readOnly,
+  isSubmitting,
+  accountLabel,
+  selectedAccountId,
+  availableAccounts,
+  onSelectAccountId,
+}: {
+  isPending: boolean;
+  readOnly: boolean;
+  isSubmitting: boolean;
+  accountLabel: string | null;
+  selectedAccountId: string;
+  availableAccounts: OrrenMcpAccountSummary[];
+  onSelectAccountId: (accountId: string) => void;
+}) {
+  const canSwitch = isPending && !readOnly && availableAccounts.length >= 2;
+  if (!canSwitch && !accountLabel) return null;
+  return (
+    <div
+      className="orren-approval-account-row"
+      style={{
+        display: "flex",
+        alignItems: "center",
+        justifyContent: "space-between",
+        gap: "8px",
+        padding: "6px 10px",
+        fontSize: "12px",
+        borderBottom: "1px solid var(--orren-border, rgba(128,128,128,0.18))",
+      }}
+    >
+      <span style={{ opacity: 0.75, fontWeight: 500 }}>Account</span>
+      {canSwitch ? (
+        <select
+          aria-label="Account"
+          data-testid="orren-approval-account-select"
+          value={selectedAccountId}
+          disabled={isSubmitting}
+          onChange={(e) => onSelectAccountId(e.target.value)}
+          style={{
+            fontSize: "12px",
+            padding: "3px 8px",
+            borderRadius: "6px",
+            border: "1px solid var(--orren-border, rgba(128,128,128,0.3))",
+            background: "transparent",
+            color: "inherit",
+            maxWidth: "240px",
+          }}
+        >
+          {availableAccounts.map((acct) => (
+            <option
+              key={acct.accountId}
+              value={acct.accountId}
+              disabled={acct.status === "expired"}
+            >
+              {acct.label}
+              {acct.status === "expired" ? " (Expired)" : ""}
+            </option>
+          ))}
+        </select>
+      ) : (
+        <span
+          style={{ fontWeight: 500 }}
+          data-testid="orren-approval-account-label"
+        >
+          {accountLabel}
+        </span>
+      )}
+    </div>
+  );
+}
+
+function useApprovalAccountSelection(params: {
+  approvalId: string;
+  mcpAccountId?: string | null;
+  mcpAccountLabel?: string | null;
+  availableAccounts?: OrrenMcpAccountSummary[];
+  pendingApprovals: Array<{
+    approvalId: string;
+    mcpAccountId?: string | null;
+    mcpAccountLabel?: string | null;
+    overrideMcpAccountId?: string | null;
+    overrideMcpAccountLabel?: string | null;
+    availableAccounts?: OrrenMcpAccountSummary[];
+  }>;
+}) {
+  const pendingRecord = useMemo(
+    () =>
+      params.pendingApprovals.find((a) => a.approvalId === params.approvalId) ??
+      null,
+    [params.pendingApprovals, params.approvalId]
+  );
+  const resolvedAccounts = useMemo(
+    () => params.availableAccounts ?? pendingRecord?.availableAccounts ?? [],
+    [params.availableAccounts, pendingRecord?.availableAccounts]
+  );
+  const initialAccountId =
+    params.mcpAccountId ??
+    pendingRecord?.overrideMcpAccountId ??
+    pendingRecord?.mcpAccountId ??
+    resolvedAccounts.find((a) => a.status === "active")?.accountId ??
+    "";
+  const [pickedAccountId, setPickedAccountId] = useState<string | null>(null);
+  const selectedAccountId = pickedAccountId ?? initialAccountId;
+  const effectiveAccountLabel =
+    resolvedAccounts.find((a) => a.accountId === selectedAccountId)?.label ??
+    params.mcpAccountLabel ??
+    pendingRecord?.overrideMcpAccountLabel ??
+    pendingRecord?.mcpAccountLabel ??
+    null;
+  return {
+    resolvedAccounts,
+    initialAccountId,
+    selectedAccountId,
+    setPickedAccountId,
+    effectiveAccountLabel,
+  };
+}
+
+function deriveApprovalStatusPill(params: {
+  isPending: boolean;
+  isExecuting: boolean;
+  isApproved: boolean;
+  isDenied: boolean;
+  scope?: OrrenToolApprovalScope;
+}): string {
+  if (params.isPending) return "Approval required";
+  if (params.isExecuting) return "Running tool…";
+  if (params.isApproved) {
+    return `Approved${params.scope ? ` · ${scopeBadgeLabel(params.scope)}` : ""}`;
+  }
+  if (params.isDenied) {
+    return `Denied${params.scope === "session" ? " · Session" : ""}`;
+  }
+  return "Cancelled";
+}
+
+function ApprovalResultSection({
+  isPending,
+  isExecuting,
+  isDenied,
+  isError,
+  formattedResult,
+  outputOpen,
+  onToggleOutput,
+}: {
+  isPending: boolean;
+  isExecuting: boolean;
+  isDenied: boolean;
+  isError: boolean;
+  formattedResult: string;
+  outputOpen: boolean;
+  onToggleOutput: () => void;
+}) {
+  return (
+    <>
+      {isExecuting && (
+        <div className="orren-approval-executing">
+          <Loader2 size={13} className="orren-spin" />
+          <span>Executing approved tool call…</span>
+        </div>
+      )}
+      {!isPending && formattedResult && (
+        <ApprovalCollapsibleSection
+          open={outputOpen}
+          onToggle={onToggleOutput}
+          label={
+            isDenied
+              ? "Denial Notice Sent to Agent"
+              : isError
+                ? "Error Output"
+                : "Output"
+          }
+          trailingIcon={
+            !isDenied && !isError ? (
+              <CheckCircle2 size={11} className="orren-tool-icon-ok" />
+            ) : undefined
+          }
+          content={formattedResult}
+          isErrorStyle={isError || isDenied}
+        />
+      )}
+    </>
+  );
+}
+
 export function OrrenToolApprovalCard({
   approvalId,
   toolName,
   serverName,
+  mcpAccountId,
+  mcpAccountLabel,
+  availableAccounts,
   args,
   result,
   isError = false,
@@ -329,11 +523,26 @@ export function OrrenToolApprovalCard({
   const {
     readOnly,
     isAnonymousUser,
+    pendingApprovals,
     resolvingApprovalId,
     resolveToolApproval,
     agentNamesById,
     formatToolCall,
   } = useOrren();
+
+  const {
+    resolvedAccounts,
+    initialAccountId,
+    selectedAccountId,
+    setPickedAccountId,
+    effectiveAccountLabel,
+  } = useApprovalAccountSelection({
+    approvalId,
+    mcpAccountId,
+    mcpAccountLabel,
+    availableAccounts,
+    pendingApprovals,
+  });
 
   const [showReasonBox, setShowReasonBox] = useState(false);
   const [denyReason, setDenyReason] = useState("");
@@ -387,21 +596,25 @@ export function OrrenToolApprovalCard({
   const formattedArgs = useMemo(() => formatJsonBlock(args), [args]);
   const formattedResult = useMemo(() => formatJsonBlock(result), [result]);
 
-  const statusPillText = isPending
-    ? "Approval required"
-    : isExecuting
-      ? "Running tool…"
-      : isApproved
-        ? `Approved${scope ? ` · ${scopeBadgeLabel(scope)}` : ""}`
-        : isDenied
-          ? `Denied${scope === "session" ? " · Session" : ""}`
-          : "Cancelled";
+  const statusPillText = deriveApprovalStatusPill({
+    isPending,
+    isExecuting,
+    isApproved,
+    isDenied,
+    scope,
+  });
 
   const handleDecision = async (
     decision: "approve" | "deny",
     chosenScope: OrrenToolApprovalScope
   ) => {
     if (readOnly || isSubmitting || !isPending) return;
+    const overrideAccountId =
+      decision === "approve" &&
+      selectedAccountId &&
+      selectedAccountId !== initialAccountId
+        ? selectedAccountId
+        : undefined;
     await resolveToolApproval(approvalId, {
       decision,
       scope: chosenScope,
@@ -409,6 +622,7 @@ export function OrrenToolApprovalCard({
         decision === "deny" && denyReason.trim()
           ? denyReason.trim()
           : undefined,
+      overrideAccountId,
     });
   };
 
@@ -437,6 +651,16 @@ export function OrrenToolApprovalCard({
         formatted={formatted}
       />
 
+      <ApprovalAccountRow
+        isPending={isPending}
+        readOnly={readOnly}
+        isSubmitting={isSubmitting}
+        accountLabel={effectiveAccountLabel}
+        selectedAccountId={selectedAccountId}
+        availableAccounts={resolvedAccounts}
+        onSelectAccountId={setPickedAccountId}
+      />
+
       {/* Tool Input Arguments */}
       <ApprovalCollapsibleSection
         open={argsOpen}
@@ -460,35 +684,15 @@ export function OrrenToolApprovalCard({
         />
       )}
 
-      {/* Executing Indicator */}
-      {isExecuting && (
-        <div className="orren-approval-executing">
-          <Loader2 size={13} className="orren-spin" />
-          <span>Executing approved tool call…</span>
-        </div>
-      )}
-
-      {/* Tool Output / Result */}
-      {!isPending && formattedResult && (
-        <ApprovalCollapsibleSection
-          open={outputOpen}
-          onToggle={() => setOutputOpen((v) => !v)}
-          label={
-            isDenied
-              ? "Denial Notice Sent to Agent"
-              : isError
-                ? "Error Output"
-                : "Output"
-          }
-          trailingIcon={
-            !isDenied && !isError ? (
-              <CheckCircle2 size={11} className="orren-tool-icon-ok" />
-            ) : undefined
-          }
-          content={formattedResult}
-          isErrorStyle={isError || isDenied}
-        />
-      )}
+      <ApprovalResultSection
+        isPending={isPending}
+        isExecuting={isExecuting}
+        isDenied={isDenied}
+        isError={isError}
+        formattedResult={formattedResult}
+        outputOpen={outputOpen}
+        onToggleOutput={() => setOutputOpen((v) => !v)}
+      />
     </div>
   );
 }

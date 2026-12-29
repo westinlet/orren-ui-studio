@@ -249,6 +249,7 @@ export interface OrrenContextValue {
       decision: OrrenToolApprovalDecision;
       scope?: OrrenToolApprovalScope;
       reason?: string;
+      overrideAccountId?: string;
     }
   ) => Promise<void>;
   resolveUserQuestion: (

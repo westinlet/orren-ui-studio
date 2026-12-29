@@ -156,6 +156,7 @@ export {
 export {
   OrrenMessageList,
   type OrrenMessageListProps,
+  type OrrenSystemEventDescriptor,
 } from "./components/primitives/orren-message-list";
 export {
   OrrenMessageQueue,

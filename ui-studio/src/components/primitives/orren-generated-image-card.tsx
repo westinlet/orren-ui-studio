@@ -78,18 +78,53 @@ export function parseGeneratedImagesToolResult(
       return null;
     }
     const validImages: OrrenGeneratedImageItem[] = [];
-    for (const img of parsed.images) {
-      if (!img || typeof img.fileId !== "string" || img.fileId.length === 0) {
+    for (const raw of parsed.images) {
+      if (!raw || typeof raw !== "object") {
         continue;
       }
-      const { previewUrl: rawPreviewUrl, ...rest } = img;
+      const img = raw as Partial<OrrenGeneratedImageItem> & { _id?: unknown };
+      const fileId =
+        typeof img.fileId === "string" && img.fileId.length > 0
+          ? img.fileId
+          : typeof img._id === "string" && img._id.length > 0
+            ? img._id
+            : "";
+      if (fileId.length === 0) {
+        continue;
+      }
       const safePreviewUrl =
-        allowPreviewUrl && isSafePreviewModeImageUrl(rawPreviewUrl)
-          ? rawPreviewUrl.trim()
+        allowPreviewUrl && isSafePreviewModeImageUrl(img.previewUrl)
+          ? img.previewUrl.trim()
           : undefined;
-      validImages.push(
-        safePreviewUrl ? { ...rest, previewUrl: safePreviewUrl } : rest
-      );
+      const item: OrrenGeneratedImageItem = {
+        fileId,
+        virtualPath:
+          typeof img.virtualPath === "string" ? img.virtualPath : "",
+        filename:
+          typeof img.filename === "string" && img.filename.length > 0
+            ? img.filename
+            : "generated-image.png",
+        mimeType:
+          typeof img.mimeType === "string" && img.mimeType.length > 0
+            ? img.mimeType
+            : "image/png",
+      };
+      if (typeof img.artifactId === "string" && img.artifactId.length > 0) {
+        item.artifactId = img.artifactId;
+      }
+      if (typeof img.width === "number" && Number.isFinite(img.width)) {
+        item.width = img.width;
+      }
+      if (typeof img.height === "number" && Number.isFinite(img.height)) {
+        item.height = img.height;
+      }
+      if (typeof img.sizeBytes === "number" && Number.isFinite(img.sizeBytes)) {
+        item.sizeBytes = img.sizeBytes;
+      }
+      if (safePreviewUrl) {
+        item.previewUrl = safePreviewUrl;
+      }
+      validImages.push(item);
     }
     if (validImages.length === 0) return null;
     return {
