@@ -1,0 +1,28 @@
+{
+  "$schema": "https://context7.com/schema/context7.json",
+  "projectTitle": "Orren UI Studio SDK",
+  "description": "Composable React and React Native UI SDKs, streaming clients, and runnable demos for embedding Orren AI agents in web, iOS, and Android apps.",
+  "branch": "main",
+  "excludeFolders": [
+    ".github",
+    "test",
+    "node_modules",
+    "**/node_modules",
+    "**/dist",
+    "**/build",
+    "**/.next",
+    "**/.expo"
+  ],
+  "excludeFiles": [
+    "CHANGELOG.md",
+    "CONTRIBUTING.md",
+    "SECURITY.md",
+    "LICENSE"
+  ],
+  "rules": [
+    "Use @westinlet/orren-ui-studio for React web apps (React 18/19) and import @westinlet/orren-ui-studio/styles.css for scoped .orren-ui theme tokens.",
+    "Use @westinlet/orren-ui-studio-react-native for iOS and Android React Native/Expo apps, with Apple App Attest and Google Play Integrity X-Orren-PoP for production mobile deployments.",
+    "Always mint short-lived Embed Client Tokens (orren_emb_...) on your backend; never ship Organization API keys in client bundles.",
+    "Use OrrenPersistentWorkspace for 1:1 long-lived concierge threads and OrrenAgentWorkspace or OrrenFloatingWidget for multi-session support."
+  ]
+}
