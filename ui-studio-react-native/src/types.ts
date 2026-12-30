@@ -402,6 +402,11 @@ export interface OrrenToolCall {
   startedAt?: number;
   finishedAt?: number;
   status?: "running" | "done" | "error";
+  approvalId?: string;
+  approvalStatus?: OrrenToolApprovalStatus;
+  approvalScope?: OrrenToolApprovalScope;
+  approvalReason?: string;
+  approvalResolution?: OrrenToolApprovalResolution;
 }
 
 export interface OrrenFileAttachment {
@@ -438,6 +443,16 @@ export type OrrenToolApprovalStatus =
 
 export type OrrenToolApprovalScope = "once" | "session" | "always";
 export type OrrenToolApprovalDecision = "approve" | "deny";
+export type OrrenToolApprovalResolution =
+  | "approved_once"
+  | "approved_session"
+  | "approved_always"
+  | "auto_approved_session"
+  | "auto_approved_always"
+  | "denied_once"
+  | "denied_session"
+  | "auto_denied_session"
+  | "cancelled";
 
 export interface OrrenToolApprovalRecord {
   _id: string;

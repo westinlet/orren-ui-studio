@@ -45,6 +45,7 @@ export const PLATFORM_RESOURCE_TABLES: Record<string, PlatformToolTable> = {
     actions: {
       get_dashboard: ["Checking usage analytics", "Checked usage analytics", "chart"],
       get_budget_status: ["Checking budget status", "Checked budget status", "chart"],
+      tool_audit: ["Searching tool audit logs", "Searched tool audit logs", "search"],
     },
     fallback: ["Checking usage", "Checked usage", "chart"],
   },

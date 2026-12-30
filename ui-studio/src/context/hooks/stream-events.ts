@@ -211,6 +211,8 @@ function handleApprovalAndQuestionEvent(
 
   if (ev.type === "tool_approval_resolved" && ev.approval) {
     const appr = ev.approval;
+    const isTerminalNonExec =
+      appr.status === "denied" || appr.status === "cancelled";
     s.setPendingApprovals((prev) =>
       prev.filter((a) => a.approvalId !== appr.approvalId)
     );
@@ -223,9 +225,28 @@ function handleApprovalAndQuestionEvent(
               approvalStatus: appr.status,
               approvalScope: appr.scope ?? undefined,
               approvalReason: appr.reason ?? undefined,
+              ...(isTerminalNonExec
+                ? { done: true, isError: appr.status === "denied" ? true : t.isError }
+                : {}),
             }
           : t
       )
+    );
+    s.setSteps((prev) =>
+      prev.some((st) => st.toolCallId === appr.toolCallId || st.approvalId === appr.approvalId)
+        ? prev.map((st) =>
+            st.toolCallId === appr.toolCallId || st.approvalId === appr.approvalId
+              ? {
+                  ...st,
+                  approvalId: appr.approvalId,
+                  approvalStatus: appr.status,
+                  approvalScope: appr.scope ?? undefined,
+                  approvalReason: appr.reason ?? undefined,
+                  ...(appr.status === "denied" ? { isError: true } : {}),
+                }
+              : st
+          )
+        : prev
     );
     return true;
   }

@@ -2,6 +2,7 @@
 
 import React from "react";
 import { Waypoints } from "lucide-react";
+import { isPendingToolApproval } from "@westinlet/orren-core";
 import {
   isArtifactCardToolName,
   parseArtifactToolResult,
@@ -146,6 +147,9 @@ function renderRegularToolBatch(
         result={tool.result}
         isError={tool.isError}
         done={tool.done ?? true}
+        approvalStatus={tool.approvalStatus}
+        approvalScope={tool.approvalScope}
+        approvalReason={tool.approvalReason}
         approvalResolution={tool.approvalResolution}
         display={opts.behavior.toolCallsDisplay}
       />
@@ -329,7 +333,7 @@ function resolveSpecialToolNode(
   const subagentResult = resolveSubagentToolNode(tool, params.subagentDisplay);
   if (subagentResult) return subagentResult;
 
-  if (tool.approvalId) {
+  if (isPendingToolApproval(tool)) {
     const custom = params.renderToolApprovalCard?.(tool);
     return {
       kind: "special",
@@ -339,7 +343,7 @@ function resolveSpecialToolNode(
         ) : (
           <OrrenToolApprovalCard
             key={tool.toolCallId}
-            approvalId={tool.approvalId}
+            approvalId={tool.approvalId!}
             toolCallId={tool.toolCallId}
             toolName={tool.toolName}
             serverName={tool.mcpServerName}

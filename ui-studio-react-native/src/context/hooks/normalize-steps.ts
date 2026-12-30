@@ -1,4 +1,11 @@
-import type { OrrenFileAttachment, OrrenStep } from "../../types";
+import { isDeniedToolApproval } from "@westinlet/orren-core";
+import type {
+  OrrenFileAttachment,
+  OrrenStep,
+  OrrenToolApprovalResolution,
+  OrrenToolApprovalScope,
+  OrrenToolApprovalStatus,
+} from "../../types";
 
 interface RawGatewayStep {
   _id: string;
@@ -16,6 +23,11 @@ interface RawGatewayStep {
   isError?: boolean;
   toolIsError?: boolean;
   durationMs?: number;
+  approvalId?: string;
+  approvalStatus?: OrrenToolApprovalStatus;
+  approvalScope?: OrrenToolApprovalScope;
+  approvalReason?: string;
+  approvalResolution?: OrrenToolApprovalResolution;
   attachments?: OrrenFileAttachment[];
   usage?: OrrenStep["usage"];
   inputTokens?: number;
@@ -53,7 +65,11 @@ function mergeAssistantStep(
         parsedArgs = { raw: raw.toolArgs };
       }
     }
-    const isErr = Boolean(raw.isError || raw.toolIsError);
+    const isDenied = isDeniedToolApproval(raw);
+    const isErr = Boolean(raw.isError || raw.toolIsError || isDenied);
+    const isRunning =
+      raw.approvalStatus === "pending" ||
+      (raw.approvalStatus === "approved" && raw.toolResult === undefined);
     current.toolCalls = [
       ...(current.toolCalls ?? []),
       {
@@ -65,7 +81,15 @@ function mergeAssistantStep(
         isError: isErr,
         durationMs: raw.durationMs,
         createdAt: raw.createdAt,
-        status: (isErr ? "error" : "done") as "error" | "done",
+        status: (isRunning ? "running" : isErr ? "error" : "done") as
+          | "running"
+          | "error"
+          | "done",
+        approvalId: raw.approvalId,
+        approvalStatus: raw.approvalStatus,
+        approvalScope: raw.approvalScope,
+        approvalReason: raw.approvalReason,
+        approvalResolution: raw.approvalResolution,
       },
     ];
   } else if (kind === "assistant_text") {

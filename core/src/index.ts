@@ -88,3 +88,16 @@ export {
   type OrrenToolCallFormatter,
   type OrrenToolTimingLike,
 } from "./tool-formatters/index";
+
+// Tool approval badge & state classification
+export {
+  deriveToolApprovalBadge,
+  isPendingToolApproval,
+  isDeniedToolApproval,
+  type OrrenCoreToolApprovalStatus,
+  type OrrenCoreToolApprovalScope,
+  type OrrenCoreToolApprovalResolution,
+  type OrrenToolApprovalBadgeTone,
+  type OrrenToolApprovalBadge,
+  type OrrenToolApprovalStateLike,
+} from "./tool-approval-badge";

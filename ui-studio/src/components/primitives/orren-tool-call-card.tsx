@@ -24,14 +24,19 @@ import {
   Rocket,
   Search,
   Shield,
+  ShieldCheck,
+  ShieldOff,
   SlidersHorizontal,
   Sparkles,
   Terminal,
   Trash2,
   Wrench,
 } from "lucide-react";
+import { deriveToolApprovalBadge } from "@westinlet/orren-core";
 import type {
   OrrenToolApprovalResolution,
+  OrrenToolApprovalScope,
+  OrrenToolApprovalStatus,
   OrrenToolCallsDisplay,
 } from "../../types";
 import { useOptionalOrren } from "../../context/orren-provider";
@@ -50,6 +55,9 @@ export interface OrrenToolCallCardProps {
   result?: string;
   isError?: boolean;
   done?: boolean;
+  approvalStatus?: OrrenToolApprovalStatus;
+  approvalScope?: OrrenToolApprovalScope;
+  approvalReason?: string;
   approvalResolution?: OrrenToolApprovalResolution;
   display: OrrenToolCallsDisplay;
   agentNamesById?: Record<string, string>;
@@ -146,21 +154,6 @@ function tryParseWebResult(
   } catch {
     return null;
   }
-}
-
-function autoResolutionBadge(
-  resolution?: OrrenToolApprovalResolution
-): { label: string; isDenied: boolean } | null {
-  if (resolution === "auto_approved_session") {
-    return { label: "Auto-approved (Session)", isDenied: false };
-  }
-  if (resolution === "auto_approved_always") {
-    return { label: "Auto-approved (Always)", isDenied: false };
-  }
-  if (resolution === "auto_denied_session") {
-    return { label: "Auto-denied (Session)", isDenied: true };
-  }
-  return null;
 }
 
 function formatJsonPreview(value?: string | Record<string, unknown>): string {
@@ -369,8 +362,10 @@ interface ToolCallDetailsProps {
   webResult: ParsedWebResult | null;
   argsText: string;
   resultText: string;
+  approvalReason?: string;
   done: boolean;
   isError: boolean;
+  isDenied: boolean;
 }
 
 function ToolCallDetails({
@@ -378,8 +373,10 @@ function ToolCallDetails({
   webResult,
   argsText,
   resultText,
+  approvalReason,
   done,
   isError,
+  isDenied,
 }: ToolCallDetailsProps) {
   return (
     <div className="orren-tool-details">
@@ -387,6 +384,12 @@ function ToolCallDetails({
         <span className="orren-tool-raw-label">Tool</span>
         <code className="orren-tool-raw-id">{rawToolName}</code>
       </div>
+      {approvalReason && (
+        <div className="orren-tool-raw-row">
+          <span className="orren-tool-raw-label">Reason</span>
+          <span className="orren-tool-reason-text">{approvalReason}</span>
+        </div>
+      )}
 
       {webResult?.type === "orren_web_search" && (
         <WebSearchResultView webResult={webResult} />
@@ -412,7 +415,7 @@ function ToolCallDetails({
       {!webResult && resultText && (
         <div className="orren-tool-section">
           <div className="orren-tool-label">
-            {isError ? "Error Output" : "Result"}
+            {isDenied ? "Denial Notice" : isError ? "Error Output" : "Result"}
           </div>
           <pre className="orren-tool-pre">{resultText}</pre>
         </div>
@@ -428,6 +431,9 @@ export function OrrenToolCallCard({
   result,
   isError = false,
   done = true,
+  approvalStatus,
+  approvalScope,
+  approvalReason,
   approvalResolution,
   display,
   agentNamesById: explicitAgentNamesById,
@@ -440,8 +446,12 @@ export function OrrenToolCallCard({
   const agentNamesById = explicitAgentNamesById ?? orrenCtx?.agentNamesById;
   const customFormatter = explicitFormatter ?? orrenCtx?.formatToolCall;
 
-  const autoBadge = autoResolutionBadge(approvalResolution);
-  const isDenied = Boolean(autoBadge?.isDenied);
+  const approvalBadge = deriveToolApprovalBadge({
+    approvalStatus,
+    approvalScope,
+    approvalResolution,
+  });
+  const isDenied = Boolean(approvalBadge?.isDenied);
   const failed = isError || isDenied;
 
   const displayStatus: OrrenToolCallDisplayStatus = !done
@@ -491,7 +501,7 @@ export function OrrenToolCallCard({
 
   // Only show non-redundant compact outcome metadata (domain is already in the title for web_fetch)
   const webHeaderMeta = getWebHeaderMeta(webResult);
-  const hasRightContent = Boolean(webHeaderMeta || autoBadge || isDetailed);
+  const hasRightContent = Boolean(webHeaderMeta || approvalBadge || isDetailed);
 
   return (
     <div
@@ -534,14 +544,22 @@ export function OrrenToolCallCard({
             {webHeaderMeta && (
               <span className="orren-tool-web-meta">{webHeaderMeta}</span>
             )}
-            {autoBadge && (
+            {approvalBadge && (
               <span
                 className={cn(
                   "orren-auto-approval-pill",
-                  autoBadge.isDenied && "orren-auto-approval-pill-denied"
+                  approvalBadge.isDenied && "orren-auto-approval-pill-denied",
+                  approvalBadge.isCancelled &&
+                    "orren-auto-approval-pill-cancelled"
                 )}
+                data-approval-tone={approvalBadge.tone}
               >
-                {autoBadge.label}
+                {approvalBadge.isApproved ? (
+                  <ShieldCheck size={10} aria-hidden="true" />
+                ) : (
+                  <ShieldOff size={10} aria-hidden="true" />
+                )}
+                <span>{approvalBadge.label}</span>
               </span>
             )}
             {isDetailed &&
@@ -560,8 +578,10 @@ export function OrrenToolCallCard({
           webResult={webResult}
           argsText={argsText}
           resultText={resultText}
+          approvalReason={approvalReason}
           done={done}
           isError={isError}
+          isDenied={isDenied}
         />
       )}
     </div>

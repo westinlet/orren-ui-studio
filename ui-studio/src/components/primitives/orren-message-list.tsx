@@ -2,6 +2,7 @@
 
 import React, { useLayoutEffect, useMemo, useRef, useState } from "react";
 import { AlertTriangle, ArrowDown, Layers, Loader2, Sparkles, X } from "lucide-react";
+import { isPendingToolApproval } from "@westinlet/orren-core";
 import { useOrren } from "../../context/orren-provider";
 import {
   parseArtifactToolResult,
@@ -196,7 +197,8 @@ function groupStepsIntoTurns(steps: OrrenStep[]): GroupedTimelineItem[] {
           createdAt: step.createdAt,
           done:
             step.approvalStatus === "pending" ||
-            step.questionStatus === "pending"
+            step.questionStatus === "pending" ||
+            (step.approvalStatus === "approved" && step.toolResult === undefined)
               ? false
               : true,
           approvalId: step.approvalId,
@@ -479,7 +481,7 @@ function AssistantTurnRow({
       })
     )
   );
-  const hasHumanApproval = item.tools.some((t) => Boolean(t.approvalId));
+  const hasPendingApproval = item.tools.some((t) => isPendingToolApproval(t));
   const hasInteractivePlatformCard = item.tools.some(
     (t) =>
       t.toolName === "ask_user" ||
@@ -507,7 +509,7 @@ function AssistantTurnRow({
   const hasVisibleContent =
     item.contentParts.length > 0 ||
     hasMcpConnect ||
-    hasHumanApproval ||
+    hasPendingApproval ||
     hasInteractivePlatformCard ||
     (behavior.reasoningDisplay !== "hidden" && item.reasoningParts.length > 0) ||
     visibleToolsCount > 0;
@@ -591,7 +593,7 @@ function filterEffectiveLiveTools(
   return streamingMode === "wait"
     ? deduped.filter(
         (t) =>
-          Boolean(t.approvalId) ||
+          isPendingToolApproval(t) ||
           Boolean(t.questionId) ||
           t.toolName === "ask_user" ||
           t.toolName === "request_feedback" ||

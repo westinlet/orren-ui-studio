@@ -7,6 +7,7 @@ import {
   Text,
   View,
 } from "react-native";
+import { isDeniedToolApproval } from "@westinlet/orren-core";
 import { useOrren } from "../../context/orren-provider";
 import {
   computeToolGroupDurationMs,
@@ -245,15 +246,18 @@ export function OrrenToolCallGroup({
 
   const featuredFormatted = useMemo(() => {
     if (!featuredTool) return null;
+    const isDenied = isDeniedToolApproval(featuredTool);
     const isErr = Boolean(
       featuredTool.isError || featuredTool.status === "error"
     );
     const status: OrrenToolCallDisplayStatus =
       featuredTool.status === "running"
         ? "running"
-        : isErr
-          ? "error"
-          : "complete";
+        : isDenied
+          ? "denied"
+          : isErr
+            ? "error"
+            : "complete";
     return formatToolCallDisplay(
       {
         toolName: featuredTool.name,
@@ -270,7 +274,11 @@ export function OrrenToolCallGroup({
   const errorCount = useMemo(
     () =>
       toolCalls.reduce(
-        (acc, t) => acc + (t.isError || t.status === "error" ? 1 : 0),
+        (acc, t) =>
+          acc +
+          (t.isError || t.status === "error" || isDeniedToolApproval(t)
+            ? 1
+            : 0),
         0
       ),
     [toolCalls]

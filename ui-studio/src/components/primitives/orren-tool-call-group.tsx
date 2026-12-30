@@ -7,6 +7,7 @@ import {
   ChevronRight,
   Loader2,
 } from "lucide-react";
+import { isDeniedToolApproval } from "@westinlet/orren-core";
 import type { OrrenToolCallsDisplay } from "../../types";
 import { useOptionalOrren } from "../../context/orren-provider";
 import {
@@ -70,6 +71,9 @@ function ToolGroupExpandedList({
             result={tool.result}
             isError={tool.isError}
             done={tool.done ?? true}
+            approvalStatus={tool.approvalStatus}
+            approvalScope={tool.approvalScope}
+            approvalReason={tool.approvalReason}
             approvalResolution={tool.approvalResolution}
             display={display}
           />
@@ -112,7 +116,7 @@ export function OrrenToolCallGroup({
 
   const featuredFormatted = useMemo(() => {
     if (!featuredTool) return null;
-    const isDenied = featuredTool.approvalResolution === "auto_denied_session";
+    const isDenied = isDeniedToolApproval(featuredTool);
     const status: OrrenToolCallDisplayStatus =
       featuredTool.done === false
         ? "running"
@@ -137,9 +141,7 @@ export function OrrenToolCallGroup({
   const errorCount = useMemo(
     () =>
       tools.reduce(
-        (acc, t) =>
-          acc +
-          (t.isError || t.approvalResolution === "auto_denied_session" ? 1 : 0),
+        (acc, t) => acc + (t.isError || isDeniedToolApproval(t) ? 1 : 0),
         0
       ),
     [tools]

@@ -562,6 +562,58 @@ function captureApprovalGuard(
   };
 }
 
+function applyOptimisticToolApproval(
+  p: UseApprovalsAndQuestionsParams,
+  approvalId: string,
+  decision: OrrenToolApprovalDecision,
+  scope: OrrenToolApprovalScope,
+  reason?: string
+): void {
+  const isApprove = decision === "approve";
+  const optimisticStatus = isApprove ? "approved" : "denied";
+  const optimisticResolution: OrrenStep["approvalResolution"] = isApprove
+    ? scope === "always"
+      ? "approved_always"
+      : scope === "session"
+        ? "approved_session"
+        : "approved_once"
+    : scope === "session"
+      ? "denied_session"
+      : "denied_once";
+  const trimmedReason = reason?.trim() || undefined;
+  p.setPendingApprovals((prev) =>
+    prev.filter((a) => a.approvalId !== approvalId)
+  );
+  p.setLiveTools((prev) =>
+    prev.map((t) =>
+      t.approvalId === approvalId
+        ? {
+            ...t,
+            approvalStatus: optimisticStatus,
+            approvalScope: scope,
+            approvalReason: trimmedReason,
+            approvalResolution: optimisticResolution,
+            ...(isApprove ? {} : { isError: true, done: true }),
+          }
+        : t
+    )
+  );
+  p.setSteps((prev) =>
+    prev.map((s) =>
+      s.approvalId === approvalId
+        ? {
+            ...s,
+            approvalStatus: optimisticStatus,
+            approvalScope: scope,
+            approvalReason: trimmedReason,
+            approvalResolution: optimisticResolution,
+            ...(isApprove ? {} : { isError: true }),
+          }
+        : s
+    )
+  );
+}
+
 function useApprovalAndQuestionResolvers(
   paramsRef: React.MutableRefObject<UseApprovalsAndQuestionsParams>,
   authIdentityKeyRef: React.MutableRefObject<string | undefined>,
@@ -607,24 +659,12 @@ function useApprovalAndQuestionResolvers(
           return;
         }
 
-        const optimisticStatus =
-          payload.decision === "approve" ? "approved" : "denied";
-        p.setPendingApprovals((prev) =>
-          prev.filter((a) => a.approvalId !== approvalId)
-        );
-        p.setLiveTools((prev) =>
-          prev.map((t) =>
-            t.approvalId === approvalId
-              ? { ...t, approvalStatus: optimisticStatus, approvalScope: scope, approvalReason: payload.reason }
-              : t
-          )
-        );
-        p.setSteps((prev) =>
-          prev.map((s) =>
-            s.approvalId === approvalId
-              ? { ...s, approvalStatus: optimisticStatus, approvalScope: scope, approvalReason: payload.reason }
-              : s
-          )
+        applyOptimisticToolApproval(
+          p,
+          approvalId,
+          payload.decision,
+          scope,
+          payload.reason
         );
 
         const hasOpenStream = Boolean(

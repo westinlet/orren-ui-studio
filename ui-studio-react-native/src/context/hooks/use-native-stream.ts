@@ -113,6 +113,16 @@ function applyToolStreamEvent(
                 ? Math.max(0, finishedAt - t.startedAt)
                 : t.durationMs,
             status: evt.isError ? "error" : "done",
+            approvalId: evt.approvalId ?? t.approvalId,
+            approvalStatus:
+              (evt.approvalStatus as typeof t.approvalStatus) ??
+              t.approvalStatus,
+            approvalScope:
+              (evt.approvalScope as typeof t.approvalScope) ?? t.approvalScope,
+            approvalReason: evt.approvalReason ?? t.approvalReason,
+            approvalResolution:
+              (evt.approvalResolution as typeof t.approvalResolution) ??
+              t.approvalResolution,
           }
         : t
     );
@@ -195,6 +205,36 @@ function dispatchNativeStreamEvent(
       setPendingApprovals((prev) =>
         prev.filter((a) => a._id !== resolvedId && a.approvalId !== resolvedId)
       );
+    }
+    const appr = evt.approval;
+    if (appr) {
+      const targetCallId = (appr as { toolCallId?: string }).toolCallId;
+      bufferedRef.toolCalls = bufferedRef.toolCalls.map((t) =>
+        (targetCallId && t.id === targetCallId) ||
+        (resolvedId && t.approvalId === resolvedId)
+          ? {
+              ...t,
+              approvalId: resolvedId ?? t.approvalId,
+              approvalStatus: appr.status,
+              approvalScope: appr.scope ?? t.approvalScope,
+              approvalReason: appr.reason ?? t.approvalReason,
+              ...(appr.status === "denied"
+                ? { isError: true, status: "error" as const }
+                : appr.status === "cancelled"
+                  ? { status: "done" as const }
+                  : {}),
+            }
+          : t
+      );
+      if (!waitMode) {
+        setSteps((prev) =>
+          prev.map((s) =>
+            s._id === assistantStepId
+              ? { ...s, toolCalls: [...bufferedRef.toolCalls] }
+              : s
+          )
+        );
+      }
     }
   } else if (evt.type === "user_question_required" && evt.question) {
     const incomingId = evt.question.questionId || evt.question._id;

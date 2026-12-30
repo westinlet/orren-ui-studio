@@ -121,6 +121,9 @@ export interface OrrenStreamEvent {
   pendingApprovals?: OrrenToolApprovalRecord[];
   approvalId?: string;
   approvalStatus?: string;
+  approvalScope?: string;
+  approvalReason?: string;
+  approvalResolution?: string;
   question?: OrrenUserQuestionRecord;
   pendingQuestions?: OrrenUserQuestionRecord[];
   questionId?: string;
