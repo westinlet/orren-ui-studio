@@ -9,7 +9,14 @@ const { outputFiles } = buildSync({
   format: "esm",
   write: false,
 });
-const { artifactWidth, reviewThreads, centerReviewTarget } = await import(
+const {
+  artifactWidth,
+  reviewThreads,
+  centerReviewTarget,
+  shouldExpandArtifactForReview,
+  ARTIFACT_REVIEW_AUTO_EXPAND_MAX_PANEL_WIDTH,
+  ARTIFACT_SPLIT_MIN_SHELL_WIDTH,
+} = await import(
   "data:text/javascript;base64," + Buffer.from(outputFiles[0].contents).toString("base64")
 );
 
@@ -50,4 +57,107 @@ test("navigation centers short targets, aligns long threads and tolerates missin
   result = null;
   centerReviewTarget(pane, null, "smooth");
   assert.equal(result, null);
+});
+
+test("review auto-expand triggers only for narrow split page panels on split-capable shells", () => {
+  assert.equal(ARTIFACT_SPLIT_MIN_SHELL_WIDTH, 710);
+  assert.equal(ARTIFACT_REVIEW_AUTO_EXPAND_MAX_PANEL_WIDTH, 900);
+
+  // Narrow split Page panel on desktop shell -> expands
+  assert.equal(
+    shouldExpandArtifactForReview({
+      layout: "split",
+      artifactType: "page",
+      panelWidth: 620,
+      shellWidth: 1200,
+    }),
+    true
+  );
+  assert.equal(
+    shouldExpandArtifactForReview({
+      layout: "split",
+      artifactType: "page",
+      panelWidth: 899,
+      shellWidth: 1700,
+    }),
+    true
+  );
+
+  // Already wide split panel (>= 900px) -> stays split
+  assert.equal(
+    shouldExpandArtifactForReview({
+      layout: "split",
+      artifactType: "page",
+      panelWidth: 900,
+      shellWidth: 1700,
+    }),
+    false
+  );
+  assert.equal(
+    shouldExpandArtifactForReview({
+      layout: "split",
+      artifactType: "page",
+      panelWidth: 1120,
+      shellWidth: 2100,
+    }),
+    false
+  );
+
+  // Mobile / single-pane shell (<= 710px) -> does not switch layout
+  assert.equal(
+    shouldExpandArtifactForReview({
+      layout: "split",
+      artifactType: "page",
+      panelWidth: 390,
+      shellWidth: 390,
+    }),
+    false
+  );
+  assert.equal(
+    shouldExpandArtifactForReview({
+      layout: "split",
+      artifactType: "page",
+      panelWidth: 710,
+      shellWidth: 710,
+    }),
+    false
+  );
+
+  // Already expanded, minimized, image artifact, or zero width -> false
+  assert.equal(
+    shouldExpandArtifactForReview({
+      layout: "expanded",
+      artifactType: "page",
+      panelWidth: 620,
+      shellWidth: 1200,
+    }),
+    false
+  );
+  assert.equal(
+    shouldExpandArtifactForReview({
+      layout: "minimized",
+      artifactType: "page",
+      panelWidth: 620,
+      shellWidth: 1200,
+    }),
+    false
+  );
+  assert.equal(
+    shouldExpandArtifactForReview({
+      layout: "split",
+      artifactType: "image",
+      panelWidth: 620,
+      shellWidth: 1200,
+    }),
+    false
+  );
+  assert.equal(
+    shouldExpandArtifactForReview({
+      layout: "split",
+      artifactType: "page",
+      panelWidth: 0,
+      shellWidth: 1200,
+    }),
+    false
+  );
 });

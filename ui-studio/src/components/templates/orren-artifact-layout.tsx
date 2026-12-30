@@ -3,7 +3,10 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { ChevronUp, FileText, Image as ImageIcon, Maximize2, Minimize2, Minus, X } from "lucide-react";
 import { useOrren } from "../../context/orren-provider";
-import { artifactWidth } from "../../lib/artifact-layout";
+import {
+  artifactWidth,
+  shouldExpandArtifactForReview,
+} from "../../lib/artifact-layout";
 import { cn } from "../../lib/utils";
 import type { OrrenArtifactDetail } from "../../types";
 import { OrrenArtifactPanel } from "../primitives/orren-artifact-panel";
@@ -160,6 +163,25 @@ export function OrrenArtifactLayout({ children, className, composer, footer }: {
   const details = summary?._id === id ? summary : null;
   const expandLabel = expanded ? "Return to split view" : "Expand artifact";
 
+  const handleRequestExpandForReview = useCallback(() => {
+    const dockEl = dock.current;
+    const shellEl = dockEl?.parentElement;
+    if (!dockEl || !shellEl) return;
+    const panelEl = dockEl.querySelector<HTMLElement>(".orren-artifact-panel");
+    const panelWidth = panelEl?.offsetWidth ?? dockEl.offsetWidth;
+    const shellWidth = shellEl.clientWidth;
+    if (
+      shouldExpandArtifactForReview({
+        layout,
+        artifactType: details?.type ?? "page",
+        panelWidth,
+        shellWidth,
+      })
+    ) {
+      setLayout("expanded");
+    }
+  }, [details?.type, layout]);
+
   return (
     <div
       className={cn("orren-chat-panel-shell", hasAnyPanel && "has-artifact-panel", className)}
@@ -203,6 +225,7 @@ export function OrrenArtifactLayout({ children, className, composer, footer }: {
             refreshSignal={artifactRefreshSignal}
             onSendCommentsToAgent={sendArtifactCommentsToAgent}
             onClose={close}
+            onRequestExpand={handleRequestExpandForReview}
             onSummaryChange={handleSummaryChange}
             windowControls={
               <>

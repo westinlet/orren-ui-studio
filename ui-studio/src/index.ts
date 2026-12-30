@@ -198,6 +198,19 @@ export {
   sanitizeMarkdownHtml,
 } from "./lib/artifact-markdown";
 export {
+  MARKDOWN_INDENT_SPACES,
+  applyMarkdownTextareaIndent,
+  handleMarkdownTextareaTabKeyDown,
+  type TextareaIndentInput,
+  type TextareaIndentResult,
+  type MarkdownTextareaLike,
+  type MarkdownTextareaKeyEventLike,
+} from "./lib/markdown-textarea-indent";
+export {
+  handleCommentTextareaSubmitKeyDown,
+  type CommentTextareaKeyEventLike,
+} from "./lib/comment-textarea-submit";
+export {
   OrrenChatInput,
   type OrrenChatInputProps,
 } from "./components/primitives/orren-chat-input";

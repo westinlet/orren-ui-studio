@@ -56,6 +56,8 @@ export interface OrrenArtifactPanelProps {
   onClose?: () => void;
   /** Controls supplied by a host that can minimize or expand this panel. */
   windowControls?: React.ReactNode;
+  /** Optional host callback invoked when opening Review / Review comments on a Page benefits from expanding a narrow split panel. */
+  onRequestExpand?: () => void;
   onSummaryChange?: (
     summary: Pick<OrrenArtifactDetail, "_id" | "type" | "title" | "revision">
   ) => void;
@@ -338,6 +340,7 @@ export function OrrenArtifactPanel({
   onArtifactChanged,
   onClose,
   windowControls,
+  onRequestExpand,
   onSummaryChange,
   refreshSignal = 0,
   className,
@@ -435,7 +438,10 @@ export function OrrenArtifactPanel({
         mode={mode}
         onSetMode={(nextMode) => {
           setMode(nextMode);
-          if (nextMode === "review") setShowComments(true);
+          if (nextMode === "review") {
+            setShowComments(true);
+            if (artifact.type === "page") onRequestExpand?.();
+          }
         }}
         openCommentBadgeCount={
           comments.openComments.length + comments.addressedComments.length
@@ -445,9 +451,11 @@ export function OrrenArtifactPanel({
         showShare={showShare}
         showTags={showTags}
         onToggleComments={() => {
-          setShowComments((v) => !v);
+          const opening = !showComments;
+          setShowComments(opening);
           setShowHistory(false);
           setShowShare(false);
+          if (opening && artifact.type === "page") onRequestExpand?.();
         }}
         onToggleHistory={() => {
           setShowHistory((v) => !v);
@@ -493,7 +501,10 @@ export function OrrenArtifactPanel({
         resolveArtifactImageUrl={resolveArtifactImageUrl}
         showComments={showComments}
         hasSendToAgent={Boolean(onSendCommentsToAgent)}
-        onOpenComments={() => setShowComments(true)}
+        onOpenComments={() => {
+          setShowComments(true);
+          if (artifact.type === "page") onRequestExpand?.();
+        }}
       />
     </div>
   );

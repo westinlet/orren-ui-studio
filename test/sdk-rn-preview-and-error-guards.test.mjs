@@ -1715,8 +1715,10 @@ async function loadWebSessionHeader(hooksGlobalName, ctxGetterName) {
           export const Menu = icon("Menu");
           export const Paperclip = icon("Paperclip");
           export const Plus = icon("Plus");
+          export const Search = icon("Search");
           export const Sparkles = icon("Sparkles");
           export const Users = icon("Users");
+          export const X = icon("X");
         `,
         "context/orren-provider$": `export const useOrren = () => globalThis.${ctxGetterName}();`,
         "orren-token-badge$": `export const OrrenTokenBadge = () => null;`,

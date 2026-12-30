@@ -11,6 +11,7 @@ import {
   Send,
   X,
 } from "lucide-react";
+import { handleCommentTextareaSubmitKeyDown } from "../../../lib/comment-textarea-submit";
 import { cn } from "../../../lib/utils";
 import type {
   OrrenArtifactComment,
@@ -193,10 +194,17 @@ function ArtifactCommentCard({
             onSubmitReply();
           }}
         >
-          <input
-            type="text"
+          <textarea
+            rows={1}
             placeholder="Reply…"
             value={replyDraft}
+            onClick={(e) => e.stopPropagation()}
+            onKeyDown={(e) => {
+              handleCommentTextareaSubmitKeyDown(e, {
+                value: replyDraft,
+                onSubmit: onSubmitReply,
+              });
+            }}
             onChange={(e) => onReplyDraftChange(e.target.value)}
           />
         </form>
@@ -328,6 +336,12 @@ export function ArtifactCommentsSidebar({
                 : "Add a review comment (or select text in Review mode)…"
             }
             value={newCommentBody}
+            onKeyDown={(e) => {
+              handleCommentTextareaSubmitKeyDown(e, {
+                value: newCommentBody,
+                onSubmit: onCreateComment,
+              });
+            }}
             onChange={(e) => onNewCommentBodyChange(e.target.value)}
           />
           <div className="orren-comment-composer-actions">

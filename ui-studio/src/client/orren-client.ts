@@ -2248,6 +2248,7 @@ export class OrrenRestClient {
     folderId?: string;
     folderPath?: string;
     tags?: string[];
+    sessionId?: string;
   }): Promise<{ artifact: OrrenArtifactDetail }> {
     return this.requestJson<{ artifact: OrrenArtifactDetail }>(
       `/artifacts/pages${this.artifactUserQuery()}`,

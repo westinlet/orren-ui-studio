@@ -2369,8 +2369,10 @@ test("OrrenSessionHeader handles createArtifactPage rejection cleanly and respec
           export const Menu = Icon;
           export const Paperclip = Icon;
           export const Plus = Icon;
+          export const Search = Icon;
           export const Sparkles = Icon;
           export const Users = Icon;
+          export const X = Icon;
         `,
         "orren-provider$": "export const useOrren = () => globalThis.__sessionHdrCtx.current;",
         "orren-token-badge$": "export const OrrenTokenBadge = () => null;",

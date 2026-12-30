@@ -18,6 +18,7 @@ import {
 } from "lucide-react";
 import { isSafeExternalUrl } from "@westinlet/orren-core";
 import { sanitizeMarkdownHtml } from "../../../lib/artifact-markdown";
+import { handleMarkdownTextareaTabKeyDown } from "../../../lib/markdown-textarea-indent";
 import { cn } from "../../../lib/utils";
 import type { OrrenArtifactCommentAnchor } from "../../../types";
 import type {
@@ -364,6 +365,9 @@ export function DocumentEditorSurface({
         value={rawText}
         readOnly={!isEditable}
         spellCheck={false}
+        onKeyDown={(e) => {
+          handleMarkdownTextareaTabKeyDown(e, onRawTextChange);
+        }}
         onChange={(e) => onRawTextChange(e.target.value)}
       />
     );

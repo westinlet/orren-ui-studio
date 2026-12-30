@@ -1004,6 +1004,8 @@ interface ArtifactCommentActionsParams {
   mountedRef: React.MutableRefObject<boolean>;
   authIdentityKeyRef: React.MutableRefObject<string>;
   commentReqSeqRef: React.MutableRefObject<number>;
+  creatingCommentRef: React.MutableRefObject<boolean>;
+  replyingParentIdsRef: React.MutableRefObject<Set<string>>;
   pendingAnchor: OrrenArtifactCommentAnchor | null;
   newCommentBody: string;
   replyDrafts: Record<string, string>;
@@ -1042,9 +1044,18 @@ function createArtifactCommentActions(p: ArtifactCommentActionsParams) {
   };
 
   const handleCreateComment = async () => {
-    if (!p.artifact || !p.newCommentBody.trim() || isBlocked() || !p.client) return;
+    if (
+      !p.artifact ||
+      !p.newCommentBody.trim() ||
+      p.creatingCommentRef.current ||
+      isBlocked() ||
+      !p.client
+    ) {
+      return;
+    }
     const authKey = p.authIdentityKeyRef.current;
     const reqSeq = p.commentReqSeqRef.current;
+    p.creatingCommentRef.current = true;
     try {
       const res = await p.client.createArtifactComment(p.artifact._id, {
         body: p.newCommentBody.trim(),
@@ -1060,14 +1071,30 @@ function createArtifactCommentActions(p: ArtifactCommentActionsParams) {
       await p.loadArtifact({ silent: true });
     } catch (err) {
       reportIfFresh(authKey, reqSeq, err, "Failed to post comment.");
+    } finally {
+      if (
+        p.authIdentityKeyRef.current === authKey &&
+        p.commentReqSeqRef.current === reqSeq
+      ) {
+        p.creatingCommentRef.current = false;
+      }
     }
   };
 
   const handleReplyComment = async (parentId: string) => {
     const body = (p.replyDrafts[parentId] || "").trim();
-    if (!p.artifact || !body || isBlocked() || !p.client) return;
+    if (
+      !p.artifact ||
+      !body ||
+      p.replyingParentIdsRef.current.has(parentId) ||
+      isBlocked() ||
+      !p.client
+    ) {
+      return;
+    }
     const authKey = p.authIdentityKeyRef.current;
     const reqSeq = p.commentReqSeqRef.current;
+    p.replyingParentIdsRef.current.add(parentId);
     try {
       await p.client.createArtifactComment(p.artifact._id, { parentCommentId: parentId, body });
       if (isStale(authKey, reqSeq)) return;
@@ -1075,6 +1102,13 @@ function createArtifactCommentActions(p: ArtifactCommentActionsParams) {
       await p.loadArtifact({ silent: true });
     } catch {
       // ignore
+    } finally {
+      if (
+        p.authIdentityKeyRef.current === authKey &&
+        p.commentReqSeqRef.current === reqSeq
+      ) {
+        p.replyingParentIdsRef.current.delete(parentId);
+      }
     }
   };
 
@@ -1192,6 +1226,8 @@ export function useArtifactPanelComments(params: {
   const designPreviewRef = useRef(designPreview);
   designPreviewRef.current = designPreview;
   const commentReqSeqRef = useRef(0);
+  const creatingCommentRef = useRef(false);
+  const replyingParentIdsRef = useRef(new Set<string>());
 
   useEffect(() => {
     mountedRef.current = true;
@@ -1202,6 +1238,8 @@ export function useArtifactPanelComments(params: {
 
   useEffect(() => {
     commentReqSeqRef.current += 1;
+    creatingCommentRef.current = false;
+    replyingParentIdsRef.current.clear();
     setPendingAnchor(null);
     setActiveCommentId(null);
     setJump(null);
@@ -1237,6 +1275,8 @@ export function useArtifactPanelComments(params: {
     mountedRef,
     authIdentityKeyRef,
     commentReqSeqRef,
+    creatingCommentRef,
+    replyingParentIdsRef,
     pendingAnchor,
     newCommentBody,
     replyDrafts,
