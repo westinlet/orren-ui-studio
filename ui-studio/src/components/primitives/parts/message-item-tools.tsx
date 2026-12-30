@@ -3,6 +3,7 @@
 import React from "react";
 import { Waypoints } from "lucide-react";
 import {
+  isArtifactCardToolName,
   parseArtifactToolResult,
   parseFeedbackRequestToolResult,
   parseFeedbackSubmittedToolResult,
@@ -25,12 +26,6 @@ import { OrrenArtifactCard } from "../orren-artifact-card";
 import { OrrenDatabaseCard } from "../orren-databases";
 import { OrrenSubagentTraceCard } from "./message-item-subagent";
 import type { OrrenToolCallDescriptor } from "./message-item-types";
-
-const ARTIFACT_CARD_TOOLS = new Set([
-  "artifact_create_page",
-  "artifact_edit_page",
-  "artifact_save_image",
-]);
 
 const DATABASE_CARD_TOOLS = new Set([
   "db_create_database",
@@ -161,12 +156,20 @@ function renderRegularToolBatch(
 function renderArtifactCardNode(
   tool: OrrenToolCallDescriptor,
   orrenCtx: OrrenContextValue | null
-): React.ReactNode {
-  const parsedArtifact = parseArtifactToolResult(tool.result, tool.toolName);
+): React.ReactNode | null {
+  const isComplete = Boolean(tool.done || tool.result !== undefined);
+  const parsedArtifact = parseArtifactToolResult(
+    tool.result,
+    tool.toolName,
+    tool.args
+  );
+  if (isComplete && !parsedArtifact) {
+    return null;
+  }
   const rawArgsObj = parseJsonRecord(tool.args);
   const pendingTitle =
-    typeof rawArgsObj.title === "string"
-      ? rawArgsObj.title
+    typeof rawArgsObj.title === "string" && rawArgsObj.title.trim()
+      ? rawArgsObj.title.trim()
       : tool.toolName === "artifact_save_image"
         ? "Saving image…"
         : "Updating page…";
@@ -176,7 +179,7 @@ function renderArtifactCardNode(
       artifact={parsedArtifact}
       title={pendingTitle}
       artifactType={tool.toolName === "artifact_save_image" ? "image" : "page"}
-      status={tool.done || tool.result !== undefined ? "complete" : "running"}
+      status={isComplete ? "complete" : "running"}
       isActive={Boolean(
         parsedArtifact?.artifactId &&
           orrenCtx?.activeArtifactId === parsedArtifact.artifactId
@@ -444,11 +447,14 @@ function resolveSpecialToolNode(
     };
   }
 
-  if (ARTIFACT_CARD_TOOLS.has(tool.toolName) && !tool.isError) {
-    return {
-      kind: "special",
-      node: renderArtifactCardNode(tool, params.orrenCtx),
-    };
+  if (isArtifactCardToolName(tool.toolName) && !tool.isError) {
+    const artifactNode = renderArtifactCardNode(tool, params.orrenCtx);
+    if (artifactNode) {
+      return {
+        kind: "special",
+        node: artifactNode,
+      };
+    }
   }
 
   if (DATABASE_CARD_TOOLS.has(tool.toolName) && !tool.isError) {

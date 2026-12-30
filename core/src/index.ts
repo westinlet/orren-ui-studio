@@ -17,6 +17,14 @@ export {
   type OrrenTrustedOAuthOriginsParams,
 } from "./url-safety";
 
+// Artifact tool call result parsing
+export {
+  isArtifactCardToolName,
+  parseArtifactToolResult,
+  type OrrenArtifactCardPayload,
+  type OrrenCoreArtifactType,
+} from "./artifact-tool-result";
+
 // Shared wire protocol types & limit classification
 export {
   ORREN_LIMIT_ERROR_CODES,

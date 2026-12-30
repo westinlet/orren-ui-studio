@@ -35,13 +35,22 @@ export interface OrrenAgentInfo {
 }
 
 import {
+  isArtifactCardToolName,
   isSafeExternalUrl as coreIsSafeExternalUrl,
   isSafeMcpConnectUrl as coreIsSafeMcpConnectUrl,
+  parseArtifactToolResult,
   parseMcpConnectToolResult as coreParseMcpConnectToolResult,
+  type OrrenArtifactCardPayload,
   type OrrenMcpConnectPayload,
 } from "@westinlet/orren-core";
 
-export { coreIsSafeExternalUrl as isSafeExternalUrl, type OrrenMcpConnectPayload };
+export {
+  coreIsSafeExternalUrl as isSafeExternalUrl,
+  isArtifactCardToolName,
+  parseArtifactToolResult,
+  type OrrenArtifactCardPayload,
+  type OrrenMcpConnectPayload,
+};
 
 export function isSafeMcpConnectUrl(
   rawUrl: string,
@@ -190,56 +199,6 @@ export interface OrrenArtifactWorkspace {
   sharedWithMe: OrrenArtifactSummary[];
   trashedArtifacts: OrrenArtifactSummary[];
   tags: Array<{ tag: string; count: number }>;
-}
-
-export interface OrrenArtifactCardPayload {
-  type: "orren_artifact";
-  event: "created" | "updated" | "comment_replied";
-  artifactId: string;
-  artifactType: OrrenArtifactType;
-  title: string;
-  path: string;
-  revision: number;
-}
-
-export function parseArtifactToolResult(
-  raw: string | undefined,
-  toolName?: string
-): OrrenArtifactCardPayload | null {
-  if (!raw) return null;
-  if (
-    toolName &&
-    toolName !== "artifact_create_page" &&
-    toolName !== "artifact_edit_page" &&
-    toolName !== "artifact_save_image"
-  ) {
-    return null;
-  }
-  try {
-    const parsed = JSON.parse(raw) as Partial<OrrenArtifactCardPayload>;
-    if (
-      parsed &&
-      parsed.type === "orren_artifact" &&
-      typeof parsed.artifactId === "string" &&
-      typeof parsed.title === "string"
-    ) {
-      return {
-        type: "orren_artifact",
-        event:
-          parsed.event === "updated" || parsed.event === "comment_replied"
-            ? parsed.event
-            : "created",
-        artifactId: parsed.artifactId,
-        artifactType: parsed.artifactType === "image" ? "image" : "page",
-        title: parsed.title,
-        path: typeof parsed.path === "string" ? parsed.path : `/${parsed.title}`,
-        revision: typeof parsed.revision === "number" ? parsed.revision : 1,
-      };
-    }
-    return null;
-  } catch {
-    return null;
-  }
 }
 
 export function resolveOrrenMidRunConfig(

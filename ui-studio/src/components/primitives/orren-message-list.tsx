@@ -4,6 +4,7 @@ import React, { useLayoutEffect, useMemo, useRef, useState } from "react";
 import { AlertTriangle, ArrowDown, Layers, Loader2, Sparkles, X } from "lucide-react";
 import { useOrren } from "../../context/orren-provider";
 import {
+  parseArtifactToolResult,
   parseFeedbackRequestToolResult,
   parseFeedbackSubmittedToolResult,
   parseMcpConnectToolResult,
@@ -487,7 +488,8 @@ function AssistantTurnRow({
       t.toolName === "generate_image" ||
       Boolean(parseFeedbackRequestToolResult(t.result)) ||
       Boolean(parseFeedbackSubmittedToolResult(t.result)) ||
-      Boolean(parseGeneratedImagesToolResult(t.result, t.toolName))
+      Boolean(parseGeneratedImagesToolResult(t.result, t.toolName)) ||
+      Boolean(parseArtifactToolResult(t.result, t.toolName, t.args))
   );
   const subagentDisplay = behavior.subagentDisplay ?? "hidden";
   const visibleToolsCount = item.tools.filter((t) => {

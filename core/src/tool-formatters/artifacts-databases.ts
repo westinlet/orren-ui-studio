@@ -166,12 +166,51 @@ function formatDatabaseTool(
   };
 }
 
+const STATIC_BLOG_TOOLS: Record<
+  string,
+  readonly [present: string, past: string, icon: "file" | "file-edit" | "image"]
+> = {
+  blog_list_posts: ["Listing blog posts", "Listed blog posts", "file"],
+  blog_get_post: ["Reading blog post", "Read blog post", "file"],
+  blog_create_post: ["Creating blog post", "Created blog post", "file-edit"],
+  blog_update_post: ["Updating blog post", "Updated blog post", "file-edit"],
+  blog_publish_post: ["Publishing blog post", "Published blog post", "file-edit"],
+  blog_unpublish_post: ["Unpublishing blog post", "Unpublished blog post", "file-edit"],
+  blog_delete_post: ["Deleting blog post", "Deleted blog post", "file-edit"],
+  blog_upload_image: ["Uploading blog image", "Uploaded blog image", "image"],
+  blog_list_media: ["Listing blog media", "Listed blog media", "image"],
+};
+
+function formatBlogTool(
+  toolName: string,
+  args: Record<string, unknown> | null
+): VerbSpec | null {
+  const entry = STATIC_BLOG_TOOLS[toolName];
+  if (!entry) return null;
+  const detail =
+    typeof args?.title === "string"
+      ? args.title
+      : typeof args?.slug === "string"
+        ? args.slug
+        : typeof args?.filename === "string"
+          ? args.filename
+          : undefined;
+  return {
+    present: entry[0],
+    past: entry[1],
+    detail,
+    icon: entry[2],
+    kind: "builtin",
+  };
+}
+
 export function formatArtifactOrDatabaseTool(
   toolName: string,
   ctx: ToolLookupContext
 ): VerbSpec | null {
   return (
     formatArtifactTool(toolName, ctx.args) ??
-    formatDatabaseTool(toolName, ctx.args)
+    formatDatabaseTool(toolName, ctx.args) ??
+    formatBlogTool(toolName, ctx.args)
   );
 }
