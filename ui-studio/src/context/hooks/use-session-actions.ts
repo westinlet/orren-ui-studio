@@ -441,7 +441,16 @@ export function useSessionActions(
   );
 
   const selectAgent = useCallback(
-    async (targetAgentId: string) => {
+    async (
+      targetAgentId: string,
+      target?: {
+        environmentId?: string;
+        environment?: string;
+        branchId?: string;
+        versionId?: string;
+        targetMode?: "latest";
+      }
+    ) => {
       const p = paramsRef.current;
       if (p.readOnly || !targetAgentId) return;
       p.setError(null);
@@ -452,7 +461,7 @@ export function useSessionActions(
       }
       if (p.isRunning) {
         p.setError(
-          "Wait for the current response to finish or stop it before switching agents."
+          "Wait for the current response to finish or stop it before switching."
         );
         return;
       }
@@ -478,11 +487,13 @@ export function useSessionActions(
       try {
         const res = await guard.client.switchSessionAgent(targetSessionId, {
           agentId: targetAgentId,
+          ...target,
         });
         if (guard.isStale()) return;
         p.setSelectedAgentId(targetAgentId);
         p.onAgentChange?.(targetAgentId);
         if (res.session) {
+          p.setActiveSessionDoc(res.session);
           p.setSessions((prev) =>
             prev.map((s) => (s._id === res.session!._id ? res.session! : s))
           );
@@ -491,7 +502,11 @@ export function useSessionActions(
       } catch (err) {
         if (!guard.isStale() && !isAbortError(err)) {
           p.setError(
-            err instanceof Error ? err.message : "Failed to switch active agent."
+            err instanceof Error
+              ? err.message
+              : target
+                ? "Failed to switch session target."
+                : "Failed to switch active agent."
           );
         }
       } finally {

@@ -1101,6 +1101,7 @@ export class OrrenRestClient {
       environment?: string;
       branchId?: string;
       versionId?: string;
+      targetMode?: "latest";
     }
   ): Promise<{ ok: boolean; session: OrrenSession | null; agentName: string }> {
     return this.requestJson(

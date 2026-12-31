@@ -185,7 +185,16 @@ export interface OrrenContextValue {
   refreshSessions: () => Promise<void>;
   refreshActiveSession: () => Promise<void>;
   selectSession: (sessionId: string) => Promise<void>;
-  selectAgent: (agentId: string) => Promise<void>;
+  selectAgent: (
+    agentId: string,
+    target?: {
+      environmentId?: string;
+      environment?: string;
+      branchId?: string;
+      versionId?: string;
+      targetMode?: "latest";
+    }
+  ) => Promise<void>;
   createNewSession: (
     overrides?: CreateSessionOverrides
   ) => Promise<OrrenSession | null>;

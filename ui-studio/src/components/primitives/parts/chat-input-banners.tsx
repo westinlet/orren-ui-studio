@@ -8,7 +8,6 @@ import {
   Loader2,
   Paperclip,
   Pencil,
-  ShieldAlert,
   X,
 } from "lucide-react";
 import type {
@@ -26,7 +25,6 @@ import {
 } from "../orren-image-gallery";
 
 export interface ChatInputBannersProps {
-  hasPendingApproval: boolean;
   isArchived: boolean;
   activeSession: OrrenSession | null;
   readOnly: boolean;
@@ -47,7 +45,6 @@ export interface ChatInputBannersProps {
 }
 
 export function ChatInputBanners({
-  hasPendingApproval,
   isArchived,
   activeSession,
   readOnly,
@@ -68,18 +65,6 @@ export function ChatInputBanners({
 }: ChatInputBannersProps) {
   return (
     <>
-      {hasPendingApproval && !isArchived && (
-        <div className="orren-approval-lock-banner" role="status">
-          <div className="orren-archived-banner-text">
-            <ShieldAlert size={13} />
-            <span>
-              Tool approval required — approve or deny the request above to
-              continue, or click Stop to cancel.
-            </span>
-          </div>
-        </div>
-      )}
-
       {isArchived && activeSession && (
         <div className="orren-archived-banner" role="status">
           <div className="orren-archived-banner-text">

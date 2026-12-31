@@ -91,7 +91,6 @@ export function OrrenChatInput({
       )}
     >
       <ChatInputBanners
-        hasPendingApproval={c.hasPendingApproval}
         isArchived={c.isArchived}
         activeSession={orren.activeSession}
         readOnly={orren.readOnly}
