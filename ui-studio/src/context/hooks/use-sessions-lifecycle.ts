@@ -59,7 +59,12 @@ export interface UseSessionsLifecycleParams {
   sessionContextRef: React.MutableRefObject<OrrenCustomContext | null | undefined>;
   previewQueueMapRef: React.MutableRefObject<Record<string, OrrenMessageQueueState>>;
   loadSessionStepsRef: React.MutableRefObject<
-    ((sessionId: string, attachIfRunning?: boolean, keepInitialSteps?: boolean) => Promise<void>) | null
+    ((
+      sessionId: string,
+      attachIfRunning?: boolean,
+      keepInitialSteps?: boolean,
+      forceCheckActiveRun?: boolean
+    ) => Promise<void>) | null
   >;
   refreshSessionsRef: React.MutableRefObject<(() => Promise<void>) | null>;
   setSelectedAgentId: React.Dispatch<React.SetStateAction<string | null>>;
@@ -591,7 +596,12 @@ function useLoadSessionSteps(
   sessionArchiveFilter: OrrenSessionArchiveFilter
 ) {
   const loadSessionSteps = useCallback(
-    async (sessionId: string, attachIfRunning = true, keepInitialSteps = false) => {
+    async (
+      sessionId: string,
+      attachIfRunning = true,
+      keepInitialSteps = false,
+      forceCheckActiveRun = false
+    ) => {
       const p = paramsRef.current;
       if (p.mode === "preview") {
         p.setSteps(p.previewStepsMap[sessionId] ?? []);
@@ -654,7 +664,8 @@ function useLoadSessionSteps(
 
         if (
           attachIfRunning &&
-          (res.session?.status === "running" ||
+          (forceCheckActiveRun ||
+            res.session?.status === "running" ||
             res.session?.status === "waiting_for_approval" ||
             res.session?.status === "waiting_for_input")
         ) {
@@ -1171,12 +1182,16 @@ export function useSessionsLifecycle(params: UseSessionsLifecycleParams) {
     archived.loadArchivedSessions
   );
 
-  const refreshActiveSession = useCallback(async () => {
-    const sid = paramsRef.current.activeSessionId;
-    if (!sid) return;
-    await loadSessionSteps(sid, false);
-    void refreshSessions();
-  }, [loadSessionSteps, refreshSessions]);
+  const refreshActiveSession = useCallback(
+    async (options?: { attachIfRunning?: boolean }) => {
+      const sid = paramsRef.current.activeSessionId;
+      if (!sid) return;
+      const attach = options?.attachIfRunning === true;
+      await loadSessionSteps(sid, attach, true, attach);
+      void refreshSessions();
+    },
+    [loadSessionSteps, refreshSessions]
+  );
 
   const actions = useSessionActions(
     paramsRef,

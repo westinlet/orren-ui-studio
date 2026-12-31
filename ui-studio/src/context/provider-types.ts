@@ -183,7 +183,7 @@ export interface OrrenContextValue {
   error: string | null;
   clearError: () => void;
   refreshSessions: () => Promise<void>;
-  refreshActiveSession: () => Promise<void>;
+  refreshActiveSession: (options?: { attachIfRunning?: boolean }) => Promise<void>;
   selectSession: (sessionId: string) => Promise<void>;
   selectAgent: (
     agentId: string,

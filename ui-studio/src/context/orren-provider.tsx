@@ -43,7 +43,7 @@ export const OrrenContext = createContext<OrrenContextValue | null>(null);
 function useBridgeRefs() {
   return {
     loadSessionStepsRef: useRef<
-      ((sid: string, attach?: boolean, keepInitial?: boolean) => Promise<void>) | null
+      ((sid: string, attach?: boolean, keepInitial?: boolean, forceCheckActiveRun?: boolean) => Promise<void>) | null
     >(null),
     refreshSessionsRef: useRef<(() => Promise<void>) | null>(null),
     createNewSessionRef: useRef<

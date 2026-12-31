@@ -50,7 +50,12 @@ export interface UseSessionStreamParams extends StreamEventSetters {
   abortRef: React.MutableRefObject<AbortController | null>;
   sessionEpoch: React.MutableRefObject<number>;
   loadSessionStepsRef: React.MutableRefObject<
-    ((sessionId: string, attachIfRunning?: boolean, keepInitialSteps?: boolean) => Promise<void>) | null
+    ((
+      sessionId: string,
+      attachIfRunning?: boolean,
+      keepInitialSteps?: boolean,
+      forceCheckActiveRun?: boolean
+    ) => Promise<void>) | null
   >;
   refreshSessionsRef: React.MutableRefObject<(() => Promise<void>) | null>;
   setActiveSessionId: React.Dispatch<React.SetStateAction<string | null>>;
