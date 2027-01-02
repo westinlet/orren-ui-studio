@@ -1,9 +1,10 @@
 "use client";
 
-import React from "react";
+import React, { useState } from "react";
 import {
   Download,
   Filter,
+  Hash,
   Loader2,
   Plus,
   RefreshCw,
@@ -238,6 +239,7 @@ export interface OrrenDatabaseDataGridProps {
   onCommitEdit?: () => void;
   onCancelEdit?: () => void;
   onDeleteRow?: (rowId: string) => void;
+  defaultShowRowId?: boolean;
   topSlot?: React.ReactNode;
 }
 
@@ -246,6 +248,8 @@ function DatabaseDataFilterBar({
   permissions,
   filters,
   filterJoin,
+  showRowId,
+  onToggleRowId,
   onChangeFilters,
   onChangeFilterJoin,
   onRunQuery,
@@ -258,6 +262,8 @@ function DatabaseDataFilterBar({
   permissions?: OrrenDatabaseGridPermissions;
   filters: OrrenDatabaseFilterRow[];
   filterJoin: "and" | "or";
+  showRowId: boolean;
+  onToggleRowId: () => void;
   onChangeFilters: (next: OrrenDatabaseFilterRow[]) => void;
   onChangeFilterJoin: (join: "and" | "or") => void;
   onRunQuery: () => void;
@@ -316,6 +322,21 @@ function DatabaseDataFilterBar({
             title="Refresh rows"
           >
             <RefreshCw className="size-3.5" />
+          </button>
+          <button
+            type="button"
+            className={
+              showRowId
+                ? "orren-db-grid-btn orren-db-grid-btn-outline inline-flex h-7 items-center gap-1 rounded-md border bg-muted px-2 font-mono text-[11px] font-medium transition"
+                : "orren-db-grid-btn orren-db-grid-btn-ghost inline-flex h-7 items-center gap-1 rounded-md px-2 font-mono text-[11px] transition hover:bg-muted"
+            }
+            onClick={onToggleRowId}
+            aria-pressed={showRowId}
+            aria-label={showRowId ? "Hide row IDs" : "Show row IDs"}
+            title={showRowId ? "Hide row IDs" : "Show row IDs"}
+          >
+            <Hash className="size-3" />
+            <span>ID</span>
           </button>
         </div>
 
@@ -420,6 +441,7 @@ function DatabaseDataGridRow({
   row,
   columns,
   permissions,
+  showRowId,
   editingCell,
   onStartEdit,
   onChangeEditValue,
@@ -430,6 +452,7 @@ function DatabaseDataGridRow({
   row: Record<string, unknown>;
   columns: ReadonlyArray<OrrenDatabaseGridColumn>;
   permissions?: OrrenDatabaseGridPermissions;
+  showRowId: boolean;
   editingCell: OrrenDatabaseEditingCell | null;
   onStartEdit?: (cell: OrrenDatabaseEditingCell) => void;
   onChangeEditValue?: (value: string) => void;
@@ -441,9 +464,11 @@ function DatabaseDataGridRow({
 
   return (
     <tr className="orren-db-grid-row hover:bg-muted/30">
-      <td className="orren-db-grid-cell orren-db-grid-id-cell whitespace-nowrap border-r px-3 py-1.5 font-mono text-[11px] text-muted-foreground">
-        {rowId.slice(0, 14)}…
-      </td>
+      {showRowId && (
+        <td className="orren-db-grid-cell orren-db-grid-id-cell whitespace-nowrap border-r px-3 py-1.5 font-mono text-[11px] text-muted-foreground">
+          {rowId.slice(0, 14)}…
+        </td>
+      )}
       {columns.map((col) => {
         const rawVal = row[col.name];
         const displayVal =
@@ -555,10 +580,14 @@ export function OrrenDatabaseDataGrid({
   onCommitEdit,
   onCancelEdit,
   onDeleteRow,
+  defaultShowRowId = false,
   topSlot,
 }: OrrenDatabaseDataGridProps) {
+  const [showRowId, setShowRowId] = useState(defaultShowRowId);
   const rows = rowsResult?.rows ?? [];
   const rowsShown = rowsResult?.rowsReturned ?? rows.length;
+  const totalColSpan =
+    columns.length + (showRowId ? 1 : 0) + (permissions?.delete && onDeleteRow ? 1 : 0);
 
   return (
     <div className="orren-db-grid flex h-full min-h-0 flex-1 flex-col">
@@ -567,6 +596,8 @@ export function OrrenDatabaseDataGrid({
         permissions={permissions}
         filters={filters}
         filterJoin={filterJoin}
+        showRowId={showRowId}
+        onToggleRowId={() => setShowRowId((v) => !v)}
         onChangeFilters={onChangeFilters}
         onChangeFilterJoin={onChangeFilterJoin}
         onRunQuery={onRunQuery}
@@ -588,20 +619,22 @@ export function OrrenDatabaseDataGrid({
           <table className="orren-db-grid-table w-full border-collapse text-left text-xs">
             <thead className="orren-db-grid-thead sticky top-0 z-10 border-b bg-muted/60 backdrop-blur">
               <tr>
-                <th
-                  className="orren-db-grid-th cursor-pointer whitespace-nowrap border-r px-3 py-2 font-mono text-[11px] text-muted-foreground hover:bg-muted"
-                  onClick={() => onSortColumn("_id")}
-                  aria-sort={
-                    sortCol === "_id"
-                      ? sortDir === "asc"
-                        ? "ascending"
-                        : "descending"
-                      : "none"
-                  }
-                >
-                  _id
-                  {sortCol === "_id" ? (sortDir === "asc" ? " ↑" : " ↓") : ""}
-                </th>
+                {showRowId && (
+                  <th
+                    className="orren-db-grid-th cursor-pointer whitespace-nowrap border-r px-3 py-2 font-mono text-[11px] text-muted-foreground hover:bg-muted"
+                    onClick={() => onSortColumn("_id")}
+                    aria-sort={
+                      sortCol === "_id"
+                        ? sortDir === "asc"
+                          ? "ascending"
+                          : "descending"
+                        : "none"
+                    }
+                  >
+                    _id
+                    {sortCol === "_id" ? (sortDir === "asc" ? " ↑" : " ↓") : ""}
+                  </th>
+                )}
                 {columns.map((col) => (
                   <th
                     key={col.columnId}
@@ -635,7 +668,7 @@ export function OrrenDatabaseDataGrid({
               {rows.length === 0 ? (
                 <tr>
                   <td
-                    colSpan={columns.length + 2}
+                    colSpan={Math.max(1, totalColSpan)}
                     className="orren-db-grid-empty px-4 py-10 text-center text-muted-foreground"
                   >
                     No matching rows.
@@ -648,6 +681,7 @@ export function OrrenDatabaseDataGrid({
                     row={row}
                     columns={columns}
                     permissions={permissions}
+                    showRowId={showRowId}
                     editingCell={editingCell}
                     onStartEdit={onStartEdit}
                     onChangeEditValue={onChangeEditValue}

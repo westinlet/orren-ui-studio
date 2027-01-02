@@ -347,7 +347,7 @@ test("OrrenDatabaseDataGrid helpers resolve sortable columns and typed filter tr
             namespace: "grid-stub",
           }));
           b.onLoad({ filter: /.*/, namespace: "grid-stub" }, () => ({
-            contents: `export const jsx=(t,p)=>({type:t,props:p}),jsxs=(t,p)=>({type:t,props:p}),Fragment="Fragment",Download=()=>null,Filter=()=>null,Loader2=()=>null,Plus=()=>null,RefreshCw=()=>null,Trash2=()=>null,Upload=()=>null;export default {Fragment};`,
+            contents: `export const jsx=(t,p)=>({type:t,props:p}),jsxs=(t,p)=>({type:t,props:p}),Fragment="Fragment",useState=(v)=>[v,()=>{}],Download=()=>null,Filter=()=>null,Hash=()=>null,Loader2=()=>null,Plus=()=>null,RefreshCw=()=>null,Trash2=()=>null,Upload=()=>null;export default {Fragment};`,
             loader: "js",
           }));
         },

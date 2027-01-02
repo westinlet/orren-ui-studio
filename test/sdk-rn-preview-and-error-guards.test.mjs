@@ -1034,6 +1034,7 @@ async function loadWebDatabasePrimitives(hooksGlobalName, ctxGetterName) {
           export const Database = icon("Database");
           export const Download = icon("Download");
           export const Filter = icon("Filter");
+          export const Hash = icon("Hash");
           export const Loader2 = icon("Loader2");
           export const Plus = icon("Plus");
           export const RefreshCw = icon("RefreshCw");
