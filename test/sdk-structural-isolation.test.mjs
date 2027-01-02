@@ -2371,6 +2371,7 @@ test("OrrenSessionHeader handles createArtifactPage rejection cleanly and respec
           export const Plus = Icon;
           export const Search = Icon;
           export const Sparkles = Icon;
+          export const Table2 = Icon;
           export const Users = Icon;
           export const X = Icon;
         `,

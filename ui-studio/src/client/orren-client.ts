@@ -2734,8 +2734,12 @@ export class OrrenRestClient {
 
   async listDatabases(opts?: {
     scope?: "all" | "personal" | "organization";
+    includeTables?: boolean;
   }): Promise<{ databases: import("../types").OrrenDatabaseSummary[] }> {
-    const qs = opts?.scope ? `?scope=${encodeURIComponent(opts.scope)}` : "";
+    const params = new URLSearchParams();
+    if (opts?.scope) params.set("scope", opts.scope);
+    if (opts?.includeTables) params.set("includeTables", "true");
+    const qs = params.toString() ? `?${params.toString()}` : "";
     return this.requestJson(`/databases${qs}`, { method: "GET" });
   }
 

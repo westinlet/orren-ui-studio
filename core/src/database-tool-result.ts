@@ -13,6 +13,8 @@ export interface OrrenDatabaseToolCallLike {
   args?: string | Record<string, unknown>;
   result?: string;
   isError?: boolean;
+  createdAt?: number;
+  finishedAt?: number;
 }
 
 export interface OrrenDatabaseTableMeta {
@@ -628,4 +630,237 @@ export function collectTurnDatabaseCards(
   }
 
   return summaries;
+}
+
+export interface OrrenSessionDatabaseTable {
+  key: string;
+  databaseId: string;
+  databaseName?: string;
+  tableId?: string;
+  tableName?: string;
+  tableSlug?: string;
+  action?: OrrenDatabaseCardAction;
+  actions: OrrenDatabaseCardAction[];
+  subtitle: string;
+  rowsReturned?: number;
+  lastTouchedAt?: number;
+  wasModified: boolean;
+}
+
+const MUTATION_ACTIONS_SET = new Set<OrrenDatabaseCardAction>(MUTATION_ACTION_ORDER);
+
+function extractDeletionTarget(
+  tool: OrrenDatabaseToolCallLike,
+  index: OrrenDatabaseMetadataIndex
+): { kind: "database" | "table"; databaseId: string; tableRefs: Set<string> } | null {
+  if (tool.isError || !tool.result) return null;
+  if (tool.toolName !== "db_delete_database" && tool.toolName !== "db_delete_table") {
+    return null;
+  }
+  const parsed = parseJsonObject(tool.result);
+  const rawArgs = parseJsonObject(tool.args) ?? {};
+  const databaseId =
+    (parsed
+      ? nonEmptyString(parsed.databaseId)
+      : extractJsonStringField(tool.result, "databaseId")) ??
+    nonEmptyString(rawArgs.databaseId);
+  if (!databaseId) return null;
+
+  if (tool.toolName === "db_delete_database") {
+    return { kind: "database", databaseId, tableRefs: new Set() };
+  }
+
+  const refs = new Set<string>();
+  const rawTableId =
+    (parsed
+      ? nonEmptyString(parsed.tableId)
+      : extractJsonStringField(tool.result, "tableId")) ??
+    nonEmptyString(rawArgs.tableId);
+  const rawTableSlug = parsed
+    ? nonEmptyString(parsed.tableSlug) ?? nonEmptyString(parsed.slug)
+    : extractJsonStringField(tool.result, "tableSlug") ??
+      extractJsonStringField(tool.result, "slug");
+  if (rawTableId) refs.add(rawTableId);
+  if (rawTableSlug) refs.add(rawTableSlug);
+  for (const ref of [...refs]) {
+    const meta = index.tablesByKey.get(tableLookupKey(databaseId, ref));
+    if (meta?.tableId) refs.add(meta.tableId);
+    if (meta?.tableSlug) refs.add(meta.tableSlug);
+  }
+  return refs.size > 0 ? { kind: "table", databaseId, tableRefs: refs } : null;
+}
+
+interface MutableSessionTableEntry {
+  key: string;
+  databaseId: string;
+  databaseName?: string;
+  tableId?: string;
+  tableName?: string;
+  tableSlug?: string;
+  actions: OrrenDatabaseCardAction[];
+  lastAction?: OrrenDatabaseCardAction;
+  rowsReturned?: number;
+  lastTouchedAt?: number;
+  touchOrder: number;
+  wasModified: boolean;
+}
+
+function applySessionDeletion(
+  entries: Map<string, MutableSessionTableEntry>,
+  target: { kind: "database" | "table"; databaseId: string; tableRefs: Set<string> }
+): void {
+  for (const [key, entry] of entries.entries()) {
+    if (entry.databaseId !== target.databaseId) continue;
+    if (target.kind === "database") {
+      entries.delete(key);
+      continue;
+    }
+    if (
+      (entry.tableId && target.tableRefs.has(entry.tableId)) ||
+      (entry.tableSlug && target.tableRefs.has(entry.tableSlug))
+    ) {
+      entries.delete(key);
+    }
+  }
+}
+
+/**
+ * Collects every database table touched across an entire chat session (both modified
+ * and queried tables, matching `OrrenDatabaseCard` semantics), drops tables/databases
+ * deleted later in the session, and optionally includes the currently open panel table.
+ */
+export function collectSessionDatabaseTables(
+  tools: readonly OrrenDatabaseToolCallLike[],
+  opts?: {
+    activeDatabaseId?: string | null;
+    activeTableId?: string | null;
+  }
+): OrrenSessionDatabaseTable[] {
+  const index = buildDatabaseMetadataIndex(tools);
+  const entries = new Map<string, MutableSessionTableEntry>();
+  let order = 0;
+
+  for (const tool of tools) {
+    const deletion = extractDeletionTarget(tool, index);
+    if (deletion) {
+      applySessionDeletion(entries, deletion);
+      continue;
+    }
+    const hit = parseSingleDatabaseCardHit(tool, index);
+    if (!hit) continue;
+
+    order += 1;
+    const key = hit.tableId ? `${hit.databaseId}\0${hit.tableId}` : `${hit.databaseId}\0`;
+    const ts =
+      typeof tool.finishedAt === "number" && Number.isFinite(tool.finishedAt)
+        ? tool.finishedAt
+        : typeof tool.createdAt === "number" && Number.isFinite(tool.createdAt)
+          ? tool.createdAt
+          : undefined;
+    const isMutation = MUTATION_ACTIONS_SET.has(hit.action);
+
+    const existing = entries.get(key);
+    if (existing) {
+      existing.actions.push(hit.action);
+      existing.lastAction = hit.action;
+      existing.touchOrder = order;
+      if (isMutation) existing.wasModified = true;
+      if (ts !== undefined && (existing.lastTouchedAt === undefined || ts >= existing.lastTouchedAt)) {
+        existing.lastTouchedAt = ts;
+      }
+      if (hit.databaseName) existing.databaseName = hit.databaseName;
+      if (hit.tableName) existing.tableName = hit.tableName;
+      if (hit.tableSlug) existing.tableSlug = hit.tableSlug;
+      if (hit.rowsReturned !== undefined) existing.rowsReturned = hit.rowsReturned;
+    } else {
+      entries.set(key, {
+        key,
+        databaseId: hit.databaseId,
+        databaseName: hit.databaseName ?? index.databaseNames.get(hit.databaseId),
+        tableId: hit.tableId,
+        tableName: hit.tableName,
+        tableSlug: hit.tableSlug,
+        actions: [hit.action],
+        lastAction: hit.action,
+        rowsReturned: hit.rowsReturned,
+        lastTouchedAt: ts,
+        touchOrder: order,
+        wasModified: isMutation,
+      });
+    }
+  }
+
+  const activeDbId = nonEmptyString(opts?.activeDatabaseId);
+  const activeTblRef = nonEmptyString(opts?.activeTableId);
+  if (activeDbId) {
+    const activeMeta = activeTblRef
+      ? index.tablesByKey.get(tableLookupKey(activeDbId, activeTblRef))
+      : undefined;
+    const canonicalActiveTableId = activeMeta?.tableId ?? activeTblRef ?? undefined;
+    const hasMatch = [...entries.values()].some(
+      (e) =>
+        e.databaseId === activeDbId &&
+        (canonicalActiveTableId
+          ? e.tableId === canonicalActiveTableId || e.tableSlug === activeTblRef
+          : true)
+    );
+    if (!hasMatch) {
+      const key = canonicalActiveTableId
+        ? `${activeDbId}\0${canonicalActiveTableId}`
+        : `${activeDbId}\0`;
+      order += 1;
+      entries.set(key, {
+        key,
+        databaseId: activeDbId,
+        databaseName: index.databaseNames.get(activeDbId),
+        tableId: canonicalActiveTableId,
+        tableName: activeMeta?.tableName,
+        tableSlug: activeMeta?.tableSlug,
+        actions: [],
+        lastAction: undefined,
+        touchOrder: order,
+        wasModified: false,
+      });
+    }
+  }
+
+  const dbsWithTables = new Set<string>();
+  for (const entry of entries.values()) {
+    if (entry.tableId) dbsWithTables.add(entry.databaseId);
+  }
+
+  const results: Array<{ item: OrrenSessionDatabaseTable; touchOrder: number }> = [];
+  for (const entry of entries.values()) {
+    if (!entry.tableId && dbsWithTables.has(entry.databaseId)) continue;
+    const subtitle = entry.lastAction
+      ? (formatDatabaseCardActionLabel(entry.lastAction, entry.rowsReturned) ??
+          formatTurnDatabaseCardSubtitle(entry.actions, entry.rowsReturned))
+      : "";
+    results.push({
+      touchOrder: entry.touchOrder,
+      item: {
+        key: entry.key,
+        databaseId: entry.databaseId,
+        databaseName: entry.databaseName ?? index.databaseNames.get(entry.databaseId),
+        tableId: entry.tableId,
+        tableName: entry.tableName,
+        tableSlug: entry.tableSlug,
+        action: entry.lastAction,
+        actions: entry.actions,
+        subtitle,
+        rowsReturned: entry.rowsReturned,
+        lastTouchedAt: entry.lastTouchedAt,
+        wasModified: entry.wasModified,
+      },
+    });
+  }
+
+  results.sort((a, b) => {
+    const ta = a.item.lastTouchedAt ?? 0;
+    const tb = b.item.lastTouchedAt ?? 0;
+    if (tb !== ta) return tb - ta;
+    return b.touchOrder - a.touchOrder;
+  });
+
+  return results.map((r) => r.item);
 }

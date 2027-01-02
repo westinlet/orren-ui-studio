@@ -33,6 +33,7 @@ export interface OrrenAgentInfo {
 
 export {
   buildDatabaseMetadataIndex,
+  collectSessionDatabaseTables,
   collectTurnDatabaseCards,
   formatDatabaseCardActionLabel,
   formatTurnDatabaseCardSubtitle,
@@ -47,6 +48,7 @@ export {
   type OrrenDatabaseCardSummary,
   type OrrenDatabaseMetadataIndex,
   type OrrenMcpConnectPayload,
+  type OrrenSessionDatabaseTable,
 } from "@westinlet/orren-core";
 
 export interface OrrenThemeColors {
@@ -248,6 +250,21 @@ export interface OrrenDatabasePermissions {
   allowSqlQuery: boolean;
 }
 
+export interface OrrenDatabaseTableSummary {
+  _id: string;
+  tableId?: string;
+  databaseId: string;
+  name: string;
+  slug: string;
+  description?: string;
+  schemaVersion: number;
+  rowCountEstimate: number;
+  storageBytes: number;
+  permissions?: OrrenDatabasePermissions;
+  createdAt?: number;
+  updatedAt?: number;
+}
+
 export interface OrrenDatabaseSummary {
   _id: string;
   name: string;
@@ -257,6 +274,7 @@ export interface OrrenDatabaseSummary {
   tableCount: number;
   totalStorageBytes: number;
   permissions?: OrrenDatabasePermissions;
+  tables?: OrrenDatabaseTableSummary[];
   createdAt?: number;
   updatedAt?: number;
 }

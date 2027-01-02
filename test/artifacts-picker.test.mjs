@@ -18,8 +18,10 @@ const { outputFiles } = buildSync({
 
 const {
   collectSessionReferencedArtifactIds,
+  collectSessionReferencedDatabaseTables,
   isArtifactInSession,
   formatArtifactFolder,
+  formatDatabaseRowCount,
   formatRelativeArtifactTime,
   formatArtifactImageDims,
   partitionArtifactsForPicker,
@@ -293,6 +295,307 @@ test("formatting helpers produce clean folder, time, and image dimension labels"
     isArtifactInSession(makeArtifact({ _id: "x", sourceSessionId: "s1" }), "s1", new Set()),
     true
   );
+  assert.equal(formatDatabaseRowCount(1), "1 row");
+  assert.equal(formatDatabaseRowCount(1250), "1,250 rows");
+  assert.equal(formatDatabaseRowCount(undefined), null);
+});
+
+test("collectSessionReferencedDatabaseTables collects modified and queried tables, drops deleted ones, and supports recreate", () => {
+  const tables = collectSessionReferencedDatabaseTables({
+    steps: [
+      {
+        _id: "s0",
+        kind: "tool_call",
+        toolName: "db_describe_database",
+        toolArgs: { databaseId: "db_gtm" },
+        toolResult: JSON.stringify({
+          database: { _id: "db_gtm", name: "GTM Pipeline" },
+          tables: [
+            { _id: "tbl_leads", name: "Leads", slug: "leads" },
+            { _id: "tbl_temp", name: "Temp", slug: "temp" },
+          ],
+        }),
+        createdAt: 1000,
+      },
+      {
+        _id: "s1",
+        kind: "tool_call",
+        toolName: "db_alter_table",
+        toolArgs: { databaseId: "db_gtm", tableId: "leads", dryRun: true },
+        toolResult: JSON.stringify({ dryRun: true }),
+        createdAt: 1500,
+      },
+      {
+        _id: "s2",
+        kind: "tool_call",
+        toolName: "db_bulk_upsert",
+        toolArgs: { databaseId: "db_gtm", tableId: "leads" },
+        toolResult: JSON.stringify({
+          databaseId: "db_gtm",
+          tableId: "tbl_leads",
+          insertedCount: 4,
+        }),
+        createdAt: 2000,
+      },
+      {
+        _id: "s3",
+        kind: "tool_call",
+        toolName: "db_create_table",
+        toolArgs: { databaseId: "db_gtm", name: "Temp" },
+        toolResult: JSON.stringify({
+          databaseId: "db_gtm",
+          tableId: "tbl_temp",
+          name: "Temp",
+          slug: "temp",
+        }),
+        createdAt: 2500,
+      },
+      {
+        _id: "s4",
+        kind: "tool_call",
+        toolName: "db_delete_table",
+        toolArgs: { databaseId: "db_gtm", tableId: "temp" },
+        toolResult: JSON.stringify({ deleted: true }),
+        createdAt: 3000,
+      },
+      {
+        _id: "s5",
+        kind: "tool_call",
+        toolName: "db_query",
+        toolArgs: { databaseId: "db_gtm", tableId: "tbl_accounts" },
+        toolResult: JSON.stringify({
+          databaseId: "db_gtm",
+          databaseName: "GTM Pipeline",
+          tableId: "tbl_accounts",
+          tableName: "Accounts",
+          rowsReturned: 3,
+        }),
+        createdAt: 3500,
+      },
+    ],
+    liveTools: [
+      {
+        toolCallId: "tc_live_recreate",
+        toolName: "db_create_table",
+        args: { databaseId: "db_gtm", name: "Temp" },
+        result: JSON.stringify({
+          databaseId: "db_gtm",
+          tableId: "tbl_temp_v2",
+          name: "Temp",
+          slug: "temp",
+        }),
+        startedAt: 4000,
+        finishedAt: 4500,
+        done: true,
+      },
+    ],
+  });
+
+  assert.deepEqual(
+    tables.map((t) => ({
+      databaseId: t.databaseId,
+      tableId: t.tableId,
+      tableName: t.tableName,
+      subtitle: t.subtitle,
+      wasModified: t.wasModified,
+    })),
+    [
+      {
+        databaseId: "db_gtm",
+        tableId: "tbl_temp_v2",
+        tableName: "Temp",
+        subtitle: "Created table",
+        wasModified: true,
+      },
+      {
+        databaseId: "db_gtm",
+        tableId: "tbl_accounts",
+        tableName: "Accounts",
+        subtitle: "Queried · 3 rows",
+        wasModified: false,
+      },
+      {
+        databaseId: "db_gtm",
+        tableId: "tbl_leads",
+        tableName: "Leads",
+        subtitle: "Updated rows",
+        wasModified: true,
+      },
+    ]
+  );
+
+  // Active panel table not yet touched by a tool is included without a fake action subtitle
+  const withActive = collectSessionReferencedDatabaseTables({
+    steps: [],
+    activeDatabaseId: "db_org",
+    activeTableId: "tbl_open",
+  });
+  assert.equal(withActive.length, 1);
+  assert.equal(withActive[0].databaseId, "db_org");
+  assert.equal(withActive[0].tableId, "tbl_open");
+  assert.equal(withActive[0].subtitle, "");
+});
+
+test("partitionArtifactsForPicker merges session and workspace DB tables across This chat, All, search, and feature flags", () => {
+  const pageInSession = makeArtifact({
+    _id: "p_1",
+    title: "Q4 Plan",
+    sourceSessionId: "sess_1",
+    updatedAt: 5000,
+  });
+
+  const databases = [
+    {
+      _id: "db_gtm",
+      name: "GTM Pipeline",
+      slug: "gtm_pipeline",
+      scope: "personal",
+      tableCount: 2,
+      totalStorageBytes: 4096,
+      updatedAt: 6000,
+      tables: [
+        {
+          _id: "tbl_leads",
+          databaseId: "db_gtm",
+          name: "Leads",
+          slug: "leads",
+          schemaVersion: 2,
+          rowCountEstimate: 42,
+          storageBytes: 2048,
+          updatedAt: 6000,
+        },
+        {
+          _id: "tbl_other",
+          databaseId: "db_gtm",
+          name: "Archive Deals",
+          slug: "archive_deals",
+          schemaVersion: 1,
+          rowCountEstimate: 10,
+          storageBytes: 2048,
+          updatedAt: 4000,
+        },
+      ],
+    },
+    {
+      _id: "db_org",
+      name: "Org Analytics",
+      slug: "org_analytics",
+      scope: "organization",
+      tableCount: 1,
+      totalStorageBytes: 8192,
+      updatedAt: 7000,
+      tables: [
+        {
+          _id: "tbl_audit",
+          databaseId: "db_org",
+          name: "Audit Events",
+          slug: "audit_events",
+          schemaVersion: 1,
+          rowCountEstimate: 500,
+          storageBytes: 8192,
+          updatedAt: 7000,
+        },
+      ],
+    },
+  ];
+
+  const sessionTables = [
+    {
+      key: "db_gtm\0tbl_leads",
+      databaseId: "db_gtm",
+      databaseName: "GTM Pipeline",
+      tableId: "tbl_leads",
+      tableName: "Leads",
+      tableSlug: "leads",
+      action: "rows_changed",
+      actions: ["rows_changed"],
+      subtitle: "Updated rows",
+      lastTouchedAt: 6500,
+      wasModified: true,
+    },
+  ];
+
+  const sessionView = partitionArtifactsForPicker({
+    artifacts: [pageInSession],
+    shared: [],
+    databases,
+    sessionTables,
+    scope: "session",
+    query: "",
+    activeSessionId: "sess_1",
+    referencedIds: new Set(),
+  });
+
+  assert.equal(sessionView.sessionTotalCount, 2);
+  assert.equal(sessionView.allTotalCount, 4);
+  assert.equal(sessionView.tables.length, 1);
+  assert.equal(sessionView.tables[0].tableId, "tbl_leads");
+  assert.equal(sessionView.tables[0].rowCountEstimate, 42);
+  assert.equal(sessionView.tables[0].sessionSubtitle, "Updated rows");
+  assert.equal(sessionView.tables[0].inSession, true);
+
+  const allView = partitionArtifactsForPicker({
+    artifacts: [pageInSession],
+    shared: [],
+    databases,
+    sessionTables,
+    scope: "all",
+    query: "",
+    activeSessionId: "sess_1",
+    referencedIds: new Set(),
+  });
+  assert.deepEqual(
+    allView.tables.map((t) => t.tableId),
+    ["tbl_audit", "tbl_leads", "tbl_other"]
+  );
+
+  const searched = partitionArtifactsForPicker({
+    artifacts: [pageInSession],
+    shared: [],
+    databases,
+    sessionTables,
+    scope: "all",
+    query: "analytics",
+    activeSessionId: "sess_1",
+    referencedIds: new Set(),
+  });
+  assert.equal(searched.pages.length, 0);
+  assert.deepEqual(
+    searched.tables.map((t) => t.tableId),
+    ["tbl_audit"]
+  );
+
+  // Respects allowArtifacts: false (tables-only mode) and allowDatabases: false
+  const tablesOnly = partitionArtifactsForPicker({
+    artifacts: [pageInSession],
+    shared: [],
+    databases,
+    sessionTables,
+    allowArtifacts: false,
+    allowDatabases: true,
+    scope: "session",
+    query: "",
+    activeSessionId: "sess_1",
+    referencedIds: new Set(),
+  });
+  assert.equal(tablesOnly.pages.length, 0);
+  assert.equal(tablesOnly.tables.length, 1);
+  assert.equal(tablesOnly.sessionTotalCount, 1);
+
+  const artifactsOnly = partitionArtifactsForPicker({
+    artifacts: [pageInSession],
+    shared: [],
+    databases,
+    sessionTables,
+    allowArtifacts: true,
+    allowDatabases: false,
+    scope: "all",
+    query: "",
+    activeSessionId: "sess_1",
+    referencedIds: new Set(),
+  });
+  assert.equal(artifactsOnly.tables.length, 0);
+  assert.equal(artifactsOnly.allTotalCount, 1);
 });
 
 test("artifacts picker popover uses opaque surface backgrounds even when host sets --orren-bg transparent", () => {

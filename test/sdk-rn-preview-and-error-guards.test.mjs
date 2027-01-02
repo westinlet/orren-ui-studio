@@ -1722,6 +1722,7 @@ async function loadWebSessionHeader(hooksGlobalName, ctxGetterName) {
           export const Plus = icon("Plus");
           export const Search = icon("Search");
           export const Sparkles = icon("Sparkles");
+          export const Table2 = icon("Table2");
           export const Users = icon("Users");
           export const X = icon("X");
         `,

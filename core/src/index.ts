@@ -28,6 +28,7 @@ export {
 // Database tool call result parsing & per-turn card deduplication
 export {
   buildDatabaseMetadataIndex,
+  collectSessionDatabaseTables,
   collectTurnDatabaseCards,
   createDatabaseMetadataIndex,
   formatDatabaseCardActionLabel,
@@ -39,6 +40,7 @@ export {
   type OrrenDatabaseMetadataIndex,
   type OrrenDatabaseTableMeta,
   type OrrenDatabaseToolCallLike,
+  type OrrenSessionDatabaseTable,
 } from "./database-tool-result";
 
 // Shared wire protocol types & limit classification

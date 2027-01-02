@@ -8194,6 +8194,14 @@
   overflow: hidden;
 }
 
+.orren-ui .orren-artifacts-shelf-cols.is-single-col {
+  grid-template-columns: 1fr;
+}
+
+.orren-ui .orren-artifacts-shelf-cols.is-single-col .orren-artifacts-shelf-col.is-pages {
+  border-right: 0;
+}
+
 .orren-ui .orren-artifacts-shelf-col {
   display: flex;
   flex-direction: column;
@@ -8291,6 +8299,17 @@
 .orren-ui .orren-artifacts-type-badge.is-page {
   background: color-mix(in srgb, var(--orren-primary) 14%, transparent);
   color: var(--orren-primary);
+}
+
+.orren-ui .orren-artifacts-type-badge.is-table {
+  background: color-mix(in srgb, #10b981 16%, transparent);
+  color: #059669;
+}
+
+.orren-ui.orren-dark .orren-artifacts-type-badge.is-table,
+.orren-ui[data-theme="dark"] .orren-artifacts-type-badge.is-table {
+  background: color-mix(in srgb, #34d399 18%, transparent);
+  color: #34d399;
 }
 
 .orren-ui .orren-artifacts-type-badge.is-lg {

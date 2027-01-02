@@ -11,13 +11,15 @@ import {
   Paperclip,
   Plus,
   Sparkles,
+  Table2,
 } from "lucide-react";
 import type { OrrenRestClient } from "../../client/orren-client";
-import type { OrrenArtifactSummary } from "../../types";
+import type { OrrenArtifactSummary, OrrenDatabaseSummary } from "../../types";
 import { useOrren } from "../../context/orren-provider";
 import { cn } from "../../lib/utils";
 import {
   collectSessionReferencedArtifactIds,
+  collectSessionReferencedDatabaseTables,
   partitionArtifactsForPicker,
   type ArtifactPickerScope,
 } from "../../lib/artifacts-picker";
@@ -179,25 +181,175 @@ function useArtifactPopoverViewport(
 
 interface SessionArtifactsPopoverProps {
   client: OrrenRestClient | null | undefined;
+  allowArtifacts: boolean;
+  allowDatabases: boolean;
   activeArtifactId: string | null;
   openArtifact: (id: string) => void;
   closeArtifact: () => void;
+  activeDatabaseId: string | null;
+  activeTableId: string | null;
+  openDatabase: (databaseId: string, tableId?: string | null) => void;
+  closeDatabase: () => void;
+}
+
+async function fetchDatabasesWithTables(
+  client: OrrenRestClient
+): Promise<OrrenDatabaseSummary[]> {
+  const res = await client.listDatabases({ includeTables: true });
+  const list = Array.isArray(res.databases) ? res.databases : [];
+  const needsFallback = list.filter(
+    (db) => db.tables === undefined && db.tableCount > 0
+  );
+  if (needsFallback.length === 0) return list;
+
+  const hydrated = new Map<string, OrrenDatabaseSummary>();
+  await Promise.all(
+    needsFallback.slice(0, 12).map(async (db) => {
+      try {
+        const detail = await client.getDatabase(db._id);
+        hydrated.set(db._id, {
+          ...db,
+          tables: (detail.tables ?? []).map((t) => ({
+            _id: t._id,
+            databaseId: t.databaseId,
+            name: t.name,
+            slug: t.slug,
+            description: t.description,
+            schemaVersion: t.schemaVersion,
+            rowCountEstimate: t.rowCountEstimate,
+            storageBytes: t.storageBytes,
+            permissions: t.permissions,
+          })),
+        });
+      } catch {
+        // Keep base database metadata if single DB detail fails.
+      }
+    })
+  );
+  return list.map((db) => hydrated.get(db._id) ?? db);
+}
+
+async function runLoadPickerResources(params: {
+  client: OrrenRestClient;
+  allowArtifacts: boolean;
+  allowDatabases: boolean;
+  isCurrent: () => boolean;
+  setArtifactsList: (items: OrrenArtifactSummary[]) => void;
+  setSharedList: (items: OrrenArtifactSummary[]) => void;
+  setDatabasesList: (items: OrrenDatabaseSummary[]) => void;
+  setLoadingArtifacts: (loading: boolean) => void;
+}): Promise<void> {
+  const {
+    client,
+    allowArtifacts,
+    allowDatabases,
+    isCurrent,
+    setArtifactsList,
+    setSharedList,
+    setDatabasesList,
+    setLoadingArtifacts,
+  } = params;
+  setLoadingArtifacts(true);
+  try {
+    const [wsRes, dbRes] = await Promise.allSettled([
+      allowArtifacts ? client.listArtifactsWorkspace() : Promise.resolve(null),
+      allowDatabases ? fetchDatabasesWithTables(client) : Promise.resolve(null),
+    ]);
+    if (!isCurrent()) return;
+    if (wsRes.status === "fulfilled" && wsRes.value) {
+      setArtifactsList(
+        Array.isArray(wsRes.value.artifacts) ? wsRes.value.artifacts : []
+      );
+      setSharedList(
+        Array.isArray(wsRes.value.sharedWithMe) ? wsRes.value.sharedWithMe : []
+      );
+    }
+    if (dbRes.status === "fulfilled" && Array.isArray(dbRes.value)) {
+      setDatabasesList(dbRes.value);
+    }
+  } catch (err) {
+    if (!isCurrent() || isAbortError(err)) return;
+  } finally {
+    if (isCurrent()) setLoadingArtifacts(false);
+  }
+}
+
+async function runCreateArtifactPage(params: {
+  client: OrrenRestClient;
+  activeSessionId: string | null;
+  isStillValid: () => boolean;
+  setArtifactsOpen: (open: boolean) => void;
+  closeDatabase?: () => void;
+  openArtifact: (id: string) => void;
+}): Promise<void> {
+  try {
+    const created = await params.client.createArtifactPage({
+      title: "Untitled Page",
+      content: "# Untitled Page\n\n",
+      ...(params.activeSessionId ? { sessionId: params.activeSessionId } : {}),
+    });
+    if (!params.isStillValid()) return;
+    params.setArtifactsOpen(false);
+    params.closeDatabase?.();
+    params.openArtifact(created.artifact._id);
+  } catch (err) {
+    if (isAbortError(err)) return;
+  }
+}
+
+function SessionArtifactsTriggerButton({
+  allowArtifacts,
+  open,
+  hasOpenPanel,
+  sessionBadgeCount,
+  onClick,
+}: {
+  allowArtifacts: boolean;
+  open: boolean;
+  hasOpenPanel: boolean;
+  sessionBadgeCount: number;
+  onClick: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      className={cn("orren-subtle-btn", (open || hasOpenPanel) && "is-active")}
+      onClick={onClick}
+      aria-expanded={open}
+      aria-haspopup="dialog"
+      title={allowArtifacts ? "Open Artifacts side panel" : "Open Tables side panel"}
+      data-testid="session-artifacts-trigger"
+    >
+      {allowArtifacts ? <FolderOpen size={13} /> : <Table2 size={13} />}
+      <span>{allowArtifacts ? "Artifacts" : "Tables"}</span>
+      {sessionBadgeCount > 0 && (
+        <span className="orren-artifacts-count-badge" data-testid="session-artifacts-count">
+          {sessionBadgeCount}
+        </span>
+      )}
+    </button>
+  );
 }
 
 function SessionArtifactsPopover({
   client,
+  allowArtifacts,
+  allowDatabases,
   activeArtifactId,
   openArtifact,
   closeArtifact,
+  activeDatabaseId,
+  activeTableId,
+  openDatabase,
+  closeDatabase,
 }: SessionArtifactsPopoverProps) {
   const { authIdentityKey, mode, activeSession, steps, liveTools } = useOrren();
   const activeSessionId = activeSession?._id ?? null;
   const designPreview = mode === "preview";
   const [artifactsOpen, setArtifactsOpen] = useState(false);
-  const [artifactsList, setArtifactsList] = useState<OrrenArtifactSummary[]>(
-    []
-  );
+  const [artifactsList, setArtifactsList] = useState<OrrenArtifactSummary[]>([]);
   const [sharedList, setSharedList] = useState<OrrenArtifactSummary[]>([]);
+  const [databasesList, setDatabasesList] = useState<OrrenDatabaseSummary[]>([]);
   const [loadingArtifacts, setLoadingArtifacts] = useState(false);
   const defaultScope: ArtifactPickerScope = activeSessionId ? "session" : "all";
   const [scope, setScope] = useState<ArtifactPickerScope>(defaultScope);
@@ -224,6 +376,7 @@ function SessionArtifactsPopover({
     setArtifactsOpen(false);
     setArtifactsList([]);
     setSharedList([]);
+    setDatabasesList([]);
     setLoadingArtifacts(false);
     setScope(defaultScope);
     setSearchQuery("");
@@ -235,12 +388,7 @@ function SessionArtifactsPopover({
   }, [activeSessionId, defaultScope]);
 
   const closeMenu = useMemo(() => () => setArtifactsOpen(false), []);
-  const shiftX = useArtifactPopoverViewport(
-    artifactsOpen,
-    anchorRef,
-    popoverRef,
-    closeMenu
-  );
+  const shiftX = useArtifactPopoverViewport(artifactsOpen, anchorRef, popoverRef, closeMenu);
 
   const loadArtifactsPicker = async () => {
     if (!client || designPreview || isClientAuthInvalidated(client)) {
@@ -256,67 +404,70 @@ function SessionArtifactsPopover({
       loadSeqRef.current === seq &&
       authIdentityKeyRef.current === expectedIdentity &&
       !isClientAuthInvalidated(capturedClient);
-    setLoadingArtifacts(true);
-    try {
-      const ws = await capturedClient.listArtifactsWorkspace();
-      if (!isCurrent()) return;
-      setArtifactsList(Array.isArray(ws.artifacts) ? ws.artifacts : []);
-      setSharedList(Array.isArray(ws.sharedWithMe) ? ws.sharedWithMe : []);
-    } catch (err) {
-      if (!isCurrent() || isAbortError(err)) return;
-    } finally {
-      if (isCurrent()) setLoadingArtifacts(false);
-    }
+    await runLoadPickerResources({
+      client: capturedClient,
+      allowArtifacts,
+      allowDatabases,
+      isCurrent,
+      setArtifactsList,
+      setSharedList,
+      setDatabasesList,
+      setLoadingArtifacts,
+    });
   };
 
   const handleCreatePage = async () => {
-    if (!client || designPreview || isClientAuthInvalidated(client)) return;
+    if (!allowArtifacts || !client || designPreview || isClientAuthInvalidated(client)) return;
     const capturedClient = client;
     const expectedIdentity = authIdentityKeyRef.current;
-    const isCurrent = () =>
-      mountedRef.current &&
-      !designPreviewRef.current &&
-      authIdentityKeyRef.current === expectedIdentity &&
-      !isClientAuthInvalidated(capturedClient);
-    try {
-      const created = await capturedClient.createArtifactPage({
-        title: "Untitled Page",
-        content: "# Untitled Page\n\n",
-        ...(activeSessionId ? { sessionId: activeSessionId } : {}),
-      });
-      if (!isCurrent()) return;
-      setArtifactsOpen(false);
-      openArtifact(created.artifact._id);
-    } catch (err) {
-      if (!isCurrent() || isAbortError(err)) return;
-    }
+    await runCreateArtifactPage({
+      client: capturedClient,
+      activeSessionId,
+      isStillValid: () =>
+        mountedRef.current &&
+        !designPreviewRef.current &&
+        authIdentityKeyRef.current === expectedIdentity &&
+        !isClientAuthInvalidated(capturedClient),
+      setArtifactsOpen,
+      closeDatabase,
+      openArtifact,
+    });
   };
 
   const referencedIds = useMemo(
-    () => collectSessionReferencedArtifactIds({ steps, liveTools, activeArtifactId }),
-    [activeArtifactId, liveTools, steps]
+    () => (allowArtifacts ? collectSessionReferencedArtifactIds({ steps, liveTools, activeArtifactId }) : new Set<string>()),
+    [activeArtifactId, allowArtifacts, liveTools, steps]
   );
-
+  const sessionTables = useMemo(
+    () => (allowDatabases ? collectSessionReferencedDatabaseTables({ steps, liveTools, activeDatabaseId, activeTableId }) : []),
+    [activeDatabaseId, activeTableId, allowDatabases, liveTools, steps]
+  );
   const partition = useMemo(
     () =>
       partitionArtifactsForPicker({
         artifacts: artifactsList,
         shared: sharedList,
+        databases: databasesList,
+        sessionTables,
+        allowArtifacts,
+        allowDatabases,
         scope,
         query: searchQuery,
         activeSessionId,
         referencedIds,
       }),
-    [activeSessionId, artifactsList, referencedIds, scope, searchQuery, sharedList]
+    [activeSessionId, allowArtifacts, allowDatabases, artifactsList, databasesList, referencedIds, scope, searchQuery, sessionTables, sharedList]
   );
-
-  const sessionBadgeCount = Math.max(partition.sessionTotalCount, referencedIds.size);
+  const sessionBadgeCount = Math.max(partition.sessionTotalCount, referencedIds.size + sessionTables.length);
+  const hasOpenPanel = Boolean(activeArtifactId || activeDatabaseId);
 
   return (
     <div ref={anchorRef} className="orren-files-anchor">
-      <button
-        type="button"
-        className={cn("orren-subtle-btn", (artifactsOpen || activeArtifactId) && "is-active")}
+      <SessionArtifactsTriggerButton
+        allowArtifacts={allowArtifacts}
+        open={artifactsOpen}
+        hasOpenPanel={hasOpenPanel}
+        sessionBadgeCount={sessionBadgeCount}
         onClick={() => {
           const next = !artifactsOpen;
           setArtifactsOpen(next);
@@ -326,24 +477,12 @@ function SessionArtifactsPopover({
             void loadArtifactsPicker();
           }
         }}
-        aria-expanded={artifactsOpen}
-        aria-haspopup="dialog"
-        title="Open Artifacts side panel"
-        data-testid="session-artifacts-trigger"
-      >
-        <FolderOpen size={13} />
-        <span>Artifacts</span>
-        {sessionBadgeCount > 0 && (
-          <span className="orren-artifacts-count-badge" data-testid="session-artifacts-count">
-            {sessionBadgeCount}
-          </span>
-        )}
-      </button>
+      />
       {artifactsOpen && (
         <div
           ref={popoverRef}
           role="dialog"
-          aria-label="Artifacts"
+          aria-label={allowArtifacts ? "Artifacts" : "Tables"}
           className="orren-files-popover orren-artifacts-picker"
           data-testid="session-artifacts-popover"
           style={shiftX ? { transform: `translateX(${shiftX}px)` } : undefined}
@@ -353,18 +492,29 @@ function SessionArtifactsPopover({
             partition={partition}
             scope={scope}
             query={searchQuery}
+            allowArtifacts={allowArtifacts}
+            allowDatabases={allowDatabases}
             activeSessionId={activeSessionId}
             activeArtifactId={activeArtifactId}
+            activeDatabaseId={activeDatabaseId}
+            activeTableId={activeTableId}
             referencedIds={referencedIds}
             onScopeChange={setScope}
             onQueryChange={setSearchQuery}
             onSelect={(id) => {
+              closeDatabase?.();
               openArtifact(id);
+              setArtifactsOpen(false);
+            }}
+            onSelectDatabaseTable={(databaseId, tableId) => {
+              closeArtifact?.();
+              openDatabase?.(databaseId, tableId);
               setArtifactsOpen(false);
             }}
             onCreatePage={handleCreatePage}
             onClosePanel={() => {
-              closeArtifact();
+              closeArtifact?.();
+              closeDatabase?.();
               setArtifactsOpen(false);
             }}
           />
@@ -414,6 +564,10 @@ function SessionHeaderActions({
     activeArtifactId,
     openArtifact,
     closeArtifact,
+    activeDatabaseId,
+    activeTableId,
+    openDatabase,
+    closeDatabase,
   } = useOrren();
 
   const [filesOpenState, setFilesOpenState] = useState<{
@@ -478,14 +632,21 @@ function SessionHeaderActions({
 
       <OrrenMemoryButton showLabel={compact} />
 
-      {config.behavior.allowArtifacts !== false &&
+      {(config.behavior.allowArtifacts !== false ||
+        config.behavior.allowDatabases !== false) &&
         !isAnonymousUser &&
         client && (
           <SessionArtifactsPopover
             client={client}
+            allowArtifacts={config.behavior.allowArtifacts !== false}
+            allowDatabases={config.behavior.allowDatabases !== false}
             activeArtifactId={activeArtifactId}
             openArtifact={openArtifact}
             closeArtifact={closeArtifact}
+            activeDatabaseId={activeDatabaseId}
+            activeTableId={activeTableId}
+            openDatabase={openDatabase}
+            closeDatabase={closeDatabase}
           />
         )}
 
