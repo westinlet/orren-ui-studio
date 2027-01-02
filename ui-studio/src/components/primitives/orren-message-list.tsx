@@ -5,10 +5,13 @@ import { AlertTriangle, ArrowDown, Layers, Loader2, Sparkles, X } from "lucide-r
 import { isPendingToolApproval } from "@westinlet/orren-core";
 import { useOrren } from "../../context/orren-provider";
 import {
+  buildDatabaseMetadataIndex,
+  collectTurnDatabaseCards,
   parseArtifactToolResult,
   parseFeedbackRequestToolResult,
   parseFeedbackSubmittedToolResult,
   parseMcpConnectToolResult,
+  type OrrenDatabaseMetadataIndex,
   type OrrenStep,
 } from "../../types";
 import { syncTranscriptScroll, type TranscriptPosition } from "../../lib/transcript-scroll";
@@ -455,6 +458,7 @@ interface AssistantTurnRowProps {
   resolvedAgent: { name: string; avatarUrl?: string };
   layout: ReturnType<typeof useOrren>["config"]["layout"];
   behavior: ReturnType<typeof useOrren>["config"]["behavior"];
+  databaseMetadata?: OrrenDatabaseMetadataIndex;
   renderToolCall?: (tool: OrrenToolCallDescriptor) => React.ReactNode;
   renderToolApprovalCard?: (tool: OrrenToolCallDescriptor) => React.ReactNode;
   renderUserQuestionCard?: (tool: OrrenToolCallDescriptor) => React.ReactNode;
@@ -468,6 +472,7 @@ function AssistantTurnRow({
   resolvedAgent,
   layout,
   behavior,
+  databaseMetadata,
   renderToolCall,
   renderToolApprovalCard,
   renderUserQuestionCard,
@@ -492,7 +497,7 @@ function AssistantTurnRow({
       Boolean(parseFeedbackSubmittedToolResult(t.result)) ||
       Boolean(parseGeneratedImagesToolResult(t.result, t.toolName)) ||
       Boolean(parseArtifactToolResult(t.result, t.toolName, t.args))
-  );
+  ) || collectTurnDatabaseCards(item.tools, databaseMetadata).length > 0;
   const subagentDisplay = behavior.subagentDisplay ?? "hidden";
   const visibleToolsCount = item.tools.filter((t) => {
     if (t.toolName === "update_plan") {
@@ -546,6 +551,7 @@ function AssistantTurnRow({
       feedbackStepId={item.feedbackStepId}
       layout={layout}
       behavior={behavior}
+      databaseMetadata={databaseMetadata}
       renderToolCall={renderToolCall}
       renderToolApprovalCard={renderToolApprovalCard}
       renderUserQuestionCard={renderUserQuestionCard}
@@ -602,6 +608,22 @@ function filterEffectiveLiveTools(
     : deduped;
 }
 
+function buildSessionDatabaseMetadata(
+  steps: readonly OrrenStep[]
+): OrrenDatabaseMetadataIndex {
+  return buildDatabaseMetadataIndex(
+    steps
+      .filter((s) => s.kind === "tool_call")
+      .map((s) => ({
+        toolCallId: s.toolCallId || s._id,
+        toolName: s.toolName,
+        args: s.toolArgs,
+        result: s.toolResult,
+        isError: s.isError ?? s.toolIsError,
+      }))
+  );
+}
+
 export function OrrenMessageList({
   className,
   emptyState,
@@ -648,6 +670,10 @@ export function OrrenMessageList({
   );
 
   const grouped = useMemo(() => groupStepsIntoTurns(steps), [steps]);
+  const sessionDatabaseMetadata = useMemo(
+    () => buildSessionDatabaseMetadata(steps),
+    [steps]
+  );
 
   const effectiveLiveTools = useMemo(
     () =>
@@ -703,6 +729,7 @@ export function OrrenMessageList({
                   }
                   layout={config.layout}
                   behavior={config.behavior}
+                  databaseMetadata={sessionDatabaseMetadata}
                   renderToolCall={renderToolCall}
                   renderToolApprovalCard={renderToolApprovalCard}
                   renderUserQuestionCard={renderUserQuestionCard}
@@ -770,6 +797,7 @@ export function OrrenMessageList({
                 resolvedAgent={resolvedAgent}
                 layout={config.layout}
                 behavior={config.behavior}
+                databaseMetadata={sessionDatabaseMetadata}
                 renderToolCall={renderToolCall}
                 renderToolApprovalCard={renderToolApprovalCard}
                 renderUserQuestionCard={renderUserQuestionCard}

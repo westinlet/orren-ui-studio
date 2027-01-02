@@ -6542,14 +6542,14 @@
   transition: width 380ms var(--panel-ease), padding 380ms var(--panel-ease),
     transform 420ms cubic-bezier(.18,.91,.26,1.04), clip-path 360ms var(--panel-ease), opacity 200ms, visibility 0s;
 }
-.orren-ui .orren-chat-artifact-dock > .orren-artifact-panel {
+.orren-ui .orren-chat-artifact-dock > :is(.orren-artifact-panel, .orren-database-panel) {
   background: var(--orren-bg);
   border: 1px solid var(--orren-border);
   border-radius: clamp(16px, calc(var(--orren-radius) + 8px), 26px);
   overflow: hidden;
   box-shadow: 0 18px 40px -19px #071d1845, 0 4px 14px #071d1810, 0 1px 3px #071d1812;
 }
-.orren-ui .orren-chat-artifact-dock .orren-artifact-panel-header {
+.orren-ui .orren-chat-artifact-dock :is(.orren-artifact-panel-header, .orren-database-panel-header) {
   background: linear-gradient(180deg, var(--orren-surface), color-mix(in srgb, var(--orren-surface) 55%, var(--orren-bg)));
   padding: 12px 15px;
 }
@@ -6734,14 +6734,112 @@
   flex-shrink: 0;
 }
 
-/* Artifacts Panel */
-.orren-ui .orren-artifact-panel {
+/* Artifacts & Database Panels */
+.orren-ui .orren-artifact-panel,
+.orren-ui .orren-database-panel {
   display: flex;
   flex-direction: column;
   height: 100%;
   min-height: 0;
   background: var(--orren-bg);
   color: var(--orren-text);
+}
+
+.orren-ui .orren-database-panel .orren-artifact-mode-btn {
+  text-transform: capitalize;
+}
+
+.orren-ui .orren-db-grid {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  flex: 1 1 auto;
+  color: var(--orren-text);
+  background: var(--orren-bg);
+}
+
+.orren-ui .orren-db-grid-toolbar {
+  border-bottom: 1px solid var(--orren-border);
+  background: color-mix(in srgb, var(--orren-surface) 60%, var(--orren-bg));
+}
+
+.orren-ui .orren-db-grid-btn,
+.orren-ui .orren-db-grid-select,
+.orren-ui .orren-db-grid-input {
+  border-color: var(--orren-border);
+  color: var(--orren-text);
+}
+
+.orren-ui .orren-db-grid-btn-outline,
+.orren-ui .orren-db-grid-select,
+.orren-ui .orren-db-grid-input {
+  background: var(--orren-bg);
+}
+
+.orren-ui .orren-db-grid-btn-primary {
+  background: var(--orren-primary);
+  color: var(--orren-primary-fg);
+  border-color: transparent;
+}
+
+.orren-ui .orren-db-grid-btn-ghost {
+  background: transparent;
+  color: var(--orren-muted);
+}
+
+.orren-ui .orren-db-grid-btn-outline:hover,
+.orren-ui .orren-db-grid-btn-ghost:hover {
+  background: var(--orren-surface);
+  color: var(--orren-text);
+}
+
+.orren-ui .orren-db-grid-thead {
+  background: color-mix(in srgb, var(--orren-surface) 88%, var(--orren-bg));
+  border-bottom: 1px solid var(--orren-border);
+}
+
+.orren-ui .orren-db-grid-th {
+  border-right: 1px solid var(--orren-border);
+  user-select: none;
+}
+
+.orren-ui .orren-db-grid-th:hover {
+  background: var(--orren-surface);
+}
+
+.orren-ui .orren-db-grid-col-type,
+.orren-ui .orren-db-grid-id-cell,
+.orren-ui .orren-db-grid-empty,
+.orren-ui .orren-db-grid-footer {
+  color: var(--orren-muted);
+}
+
+.orren-ui .orren-db-grid-row {
+  border-bottom: 1px solid var(--orren-border);
+}
+
+.orren-ui .orren-db-grid-row:hover {
+  background: color-mix(in srgb, var(--orren-surface) 55%, transparent);
+}
+
+.orren-ui .orren-db-grid-cell {
+  border-right: 1px solid var(--orren-border);
+}
+
+.orren-ui .orren-db-grid-link {
+  color: var(--orren-primary, var(--orren-accent));
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.orren-ui .orren-db-grid-link:hover {
+  opacity: 0.8;
+}
+
+.orren-ui .orren-db-grid-footer {
+  border-top: 1px solid var(--orren-border);
+  background: var(--orren-bg);
 }
 
 .orren-ui .orren-artifact-panel-loading,
@@ -8577,7 +8675,8 @@
 }
 
 /* Keep window commands beside the title when the editing tools wrap. */
-.orren-ui .orren-artifact-panel { container: orren-artifact / inline-size; }
+.orren-ui .orren-artifact-panel,
+.orren-ui .orren-database-panel { container: orren-artifact / inline-size; }
 .orren-ui .orren-artifact-window-controls, .orren-ui .orren-comment-navigation {
   display: inline-flex;
   flex: none;
@@ -8589,7 +8688,8 @@
   margin-left: 4px;
   border-left: 1px solid var(--orren-border);
 }
-.orren-ui .orren-artifact-panel .orren-icon-btn { padding: 0; }
+.orren-ui .orren-artifact-panel .orren-icon-btn,
+.orren-ui .orren-database-panel .orren-icon-btn { padding: 0; }
 .orren-ui .orren-comment-navigation .orren-icon-btn[aria-disabled="true"] {
   opacity: .35;
   cursor: default;

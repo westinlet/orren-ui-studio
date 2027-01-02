@@ -1032,11 +1032,15 @@ async function loadWebDatabasePrimitives(hooksGlobalName, ctxGetterName) {
           const h = globalThis.${hooksGlobalName};
           const icon = (name) => (props) => h.jsx(name, props);
           export const Database = icon("Database");
+          export const Download = icon("Download");
+          export const Filter = icon("Filter");
+          export const Loader2 = icon("Loader2");
           export const Plus = icon("Plus");
           export const RefreshCw = icon("RefreshCw");
           export const RotateCcw = icon("RotateCcw");
           export const Table2 = icon("Table2");
           export const Trash2 = icon("Trash2");
+          export const Upload = icon("Upload");
           export const X = icon("X");
         `,
         "context/orren-provider$": `export const useOptionalOrren = () => globalThis.${ctxGetterName}();`,

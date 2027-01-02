@@ -4,12 +4,14 @@ import React from "react";
 import { Waypoints } from "lucide-react";
 import { isPendingToolApproval } from "@westinlet/orren-core";
 import {
+  collectTurnDatabaseCards,
   isArtifactCardToolName,
   parseArtifactToolResult,
   parseFeedbackRequestToolResult,
   parseFeedbackSubmittedToolResult,
   parseMcpConnectToolResult,
   type OrrenBehaviorConfig,
+  type OrrenDatabaseMetadataIndex,
   type OrrenLiveToolCall,
 } from "../../../types";
 import type { OrrenContextValue } from "../../../context/orren-provider";
@@ -27,16 +29,6 @@ import { OrrenArtifactCard } from "../orren-artifact-card";
 import { OrrenDatabaseCard } from "../orren-databases";
 import { OrrenSubagentTraceCard } from "./message-item-subagent";
 import type { OrrenToolCallDescriptor } from "./message-item-types";
-
-const DATABASE_CARD_TOOLS = new Set([
-  "db_create_database",
-  "db_create_table",
-  "db_alter_table",
-  "db_query",
-  "db_sql_query",
-  "db_insert_row",
-  "db_bulk_upsert",
-]);
 
 export function mapLiveToolsToDescriptors(
   tools?: OrrenToolCallDescriptor[],
@@ -193,61 +185,13 @@ function renderArtifactCardNode(
   );
 }
 
-function renderDatabaseCardNode(
-  tool: OrrenToolCallDescriptor,
-  orrenCtx: OrrenContextValue | null
-): React.ReactNode | null {
-  if (!tool.result) return null;
-  const parsedDb = parseJsonRecord(tool.result);
-  const rawArgs = parseJsonRecord(tool.args);
-  const dbId =
-    (typeof parsedDb.databaseId === "string" && parsedDb.databaseId) ||
-    (typeof rawArgs.databaseId === "string" && rawArgs.databaseId) ||
-    null;
-  if (!dbId) return null;
-
-  const tblId =
-    (typeof parsedDb.tableId === "string" && parsedDb.tableId) ||
-    (typeof rawArgs.tableId === "string" && rawArgs.tableId) ||
-    undefined;
-  const dbName =
-    (typeof parsedDb.name === "string" &&
-      tool.toolName === "db_create_database" &&
-      parsedDb.name) ||
-    "Database";
-  const tblName =
-    (typeof parsedDb.name === "string" &&
-      tool.toolName === "db_create_table" &&
-      parsedDb.name) ||
-    (typeof parsedDb.slug === "string" ? parsedDb.slug : undefined);
-
-  return (
-    <OrrenDatabaseCard
-      key={tool.toolCallId}
-      databaseId={dbId}
-      databaseName={dbName}
-      tableId={tblId}
-      tableName={tblName}
-      action={tool.toolName.replace(/^db_/, "")}
-      rowsReturned={
-        typeof parsedDb.rowsReturned === "number"
-          ? parsedDb.rowsReturned
-          : undefined
-      }
-      onOpen={(dId, tId) => {
-        orrenCtx?.closeArtifact();
-        orrenCtx?.openDatabase(dId, tId ?? null);
-      }}
-    />
-  );
-}
-
 export interface BuildVisibleToolNodesParams {
   allTools: OrrenToolCallDescriptor[];
   behavior: OrrenBehaviorConfig;
   subagentDisplay: "hidden" | "badge" | "detailed";
   shouldGroupTools: boolean;
   orrenCtx: OrrenContextValue | null;
+  databaseMetadata?: OrrenDatabaseMetadataIndex;
   renderToolCall?: (tool: OrrenToolCallDescriptor) => React.ReactNode;
   renderToolApprovalCard?: (tool: OrrenToolCallDescriptor) => React.ReactNode;
   renderUserQuestionCard?: (tool: OrrenToolCallDescriptor) => React.ReactNode;
@@ -461,11 +405,6 @@ function resolveSpecialToolNode(
     }
   }
 
-  if (DATABASE_CARD_TOOLS.has(tool.toolName) && !tool.isError) {
-    const dbNode = renderDatabaseCardNode(tool, params.orrenCtx);
-    if (dbNode) return { kind: "special", node: dbNode };
-  }
-
   return { kind: "regular" };
 }
 
@@ -519,5 +458,27 @@ export function buildVisibleToolNodes(
   }
 
   flush();
+
+  const databaseCards = collectTurnDatabaseCards(allTools, params.databaseMetadata);
+  for (const card of databaseCards) {
+    nodes.push(
+      <OrrenDatabaseCard
+        key={`db-card:${card.databaseId}:${card.tableId ?? "db"}`}
+        databaseId={card.databaseId}
+        databaseName={card.databaseName}
+        tableId={card.tableId}
+        tableName={card.tableName}
+        tableSlug={card.tableSlug}
+        action={card.action}
+        subtitle={card.subtitle}
+        rowsReturned={card.rowsReturned}
+        onOpen={(dId, tId) => {
+          params.orrenCtx?.closeArtifact();
+          params.orrenCtx?.openDatabase(dId, tId ?? null);
+        }}
+      />
+    );
+  }
+
   return nodes;
 }

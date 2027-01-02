@@ -1,20 +1,73 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Database, Plus, RefreshCw, RotateCcw, Table2, Trash2, X } from "lucide-react";
+import { Database, RotateCcw, Table2, X } from "lucide-react";
+import { formatDatabaseCardActionLabel } from "@westinlet/orren-core";
 import type { OrrenRestClient } from "../../client/orren-client";
 import { useOptionalOrren } from "../../context/orren-provider";
+import { cn } from "../../lib/utils";
 import type {
   OrrenDatabaseQueryResult,
   OrrenDatabaseSnapshot,
   OrrenDatabaseSummary,
   OrrenDatabaseTable,
 } from "../../types";
+import {
+  OrrenDatabaseDataGrid,
+  buildDatabaseWhereClause,
+  resolveDatabaseSortColumn,
+  type OrrenDatabaseEditingCell,
+  type OrrenDatabaseFilterRow,
+} from "./orren-database-data-grid";
+
+interface CachedDatabaseMeta {
+  databaseName?: string;
+  tables: Array<{ _id: string; name: string; slug: string }>;
+}
+
+const dbMetaCacheByClient = new WeakMap<
+  OrrenRestClient,
+  Map<string, Promise<CachedDatabaseMeta | null>>
+>();
+
+function fetchCachedDatabaseMeta(
+  client: OrrenRestClient,
+  authIdentityKey: string,
+  databaseId: string
+): Promise<CachedDatabaseMeta | null> {
+  let byKey = dbMetaCacheByClient.get(client);
+  if (!byKey) {
+    byKey = new Map();
+    dbMetaCacheByClient.set(client, byKey);
+  }
+  const cacheKey = `${authIdentityKey}\0${databaseId}`;
+  const existing = byKey.get(cacheKey);
+  if (existing) return existing;
+
+  const promise = client
+    .getDatabase(databaseId)
+    .then((res) => ({
+      databaseName: res.database?.name,
+      tables: (res.tables ?? []).map((t) => ({
+        _id: t._id,
+        name: t.name,
+        slug: t.slug,
+      })),
+    }))
+    .catch(() => {
+      byKey?.delete(cacheKey);
+      return null;
+    });
+  byKey.set(cacheKey, promise);
+  return promise;
+}
 
 export interface OrrenDatabaseCardProps {
   databaseId: string;
-  databaseName: string;
+  databaseName?: string;
   tableId?: string;
   tableName?: string;
+  tableSlug?: string;
   action?: string;
+  subtitle?: string;
   rowsReturned?: number;
   onOpen?: (databaseId: string, tableId?: string) => void;
   className?: string;
@@ -25,28 +78,89 @@ export function OrrenDatabaseCard({
   databaseName,
   tableId,
   tableName,
+  tableSlug,
   action,
+  subtitle,
   rowsReturned,
   onOpen,
   className,
 }: OrrenDatabaseCardProps) {
+  const orrenCtx = useOptionalOrren();
+  const client = orrenCtx?.client ?? null;
+  const authIdentityKey = orrenCtx?.authIdentityKey ?? "";
+  const designPreview = isPreviewContext(orrenCtx);
+
+  const trimmedDbName = databaseName?.trim() || "";
+  const hasExplicitDbName =
+    Boolean(trimmedDbName) && trimmedDbName !== "Database";
+  const trimmedTableName = tableName?.trim() || "";
+  const needsMetaLookup =
+    !hasExplicitDbName || (Boolean(tableId) && !trimmedTableName);
+
+  const lookupScopeKey = `${authIdentityKey}\0${databaseId}`;
+  const [fetchedMeta, setFetchedMeta] = useScopedState<CachedDatabaseMeta | null>(
+    lookupScopeKey,
+    null
+  );
+
+  useEffect(() => {
+    if (
+      !needsMetaLookup ||
+      !client ||
+      designPreview ||
+      isClientAuthInvalidated(client)
+    ) {
+      return;
+    }
+    let cancelled = false;
+    void fetchCachedDatabaseMeta(client, authIdentityKey, databaseId).then(
+      (meta) => {
+        if (cancelled || !meta || isClientAuthInvalidated(client)) return;
+        setFetchedMeta(meta);
+      }
+    );
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    authIdentityKey,
+    client,
+    databaseId,
+    designPreview,
+    needsMetaLookup,
+    setFetchedMeta,
+  ]);
+
+  const matchedTable = useMemo(() => {
+    if (!tableId || !fetchedMeta) return null;
+    return (
+      fetchedMeta.tables.find((t) => t._id === tableId || t.slug === tableId) ??
+      null
+    );
+  }, [fetchedMeta, tableId]);
+
+  const resolvedDbName =
+    (hasExplicitDbName ? trimmedDbName : fetchedMeta?.databaseName?.trim()) ||
+    trimmedDbName ||
+    "";
+  const resolvedTableName =
+    trimmedTableName || matchedTable?.name?.trim() || tableSlug?.trim() || "";
+  const resolvedTableId = matchedTable?._id ?? tableId;
+
+  const titleLabel =
+    resolvedDbName && resolvedTableName
+      ? `${resolvedDbName} / ${resolvedTableName}`
+      : resolvedDbName || resolvedTableName || "Database";
+
   const actionLabel =
-    action === "table_created"
-      ? "Created table"
-      : action === "table_altered"
-        ? "Updated schema"
-        : action === "rows_changed"
-          ? "Updated rows"
-          : action === "sql_query"
-            ? `SQL query${rowsReturned !== undefined ? ` · ${rowsReturned} rows` : ""}`
-            : action === "query"
-              ? `Queried${rowsReturned !== undefined ? ` · ${rowsReturned} rows` : ""}`
-              : "Database";
+    subtitle?.trim() ||
+    formatDatabaseCardActionLabel(action, rowsReturned) ||
+    null;
 
   return (
     <button
       type="button"
-      onClick={() => onOpen?.(databaseId, tableId)}
+      onClick={() => onOpen?.(databaseId, resolvedTableId)}
       className={
         className ??
         "flex w-full items-center justify-between gap-3 rounded-xl border px-3 py-2.5 text-left transition hover:opacity-90"
@@ -61,15 +175,16 @@ export function OrrenDatabaseCard({
         <Database className="size-4 shrink-0" style={{ color: "var(--orren-accent)" }} />
         <span className="min-w-0">
           <span className="block truncate text-xs font-semibold">
-            {databaseName}
-            {tableName ? ` / ${tableName}` : ""}
+            {titleLabel}
           </span>
-          <span
-            className="block truncate text-[11px]"
-            style={{ color: "var(--orren-muted-text)" }}
-          >
-            {actionLabel}
-          </span>
+          {actionLabel && (
+            <span
+              className="block truncate text-[11px]"
+              style={{ color: "var(--orren-muted-text)" }}
+            >
+              {actionLabel}
+            </span>
+          )}
         </span>
       </span>
       <span
@@ -88,172 +203,6 @@ export interface OrrenDatabaseTableGridProps {
   table: OrrenDatabaseTable;
   refreshSignal?: number;
   authIdentityKey?: string;
-}
-
-interface DatabaseGridToolbarProps {
-  columns: OrrenDatabaseTable["columns"];
-  searchCol: string;
-  searchText: string;
-  canInsert: boolean;
-  onChangeSearchCol: (col: string) => void;
-  onChangeSearchText: (text: string) => void;
-  onRefresh: () => void;
-  onToggleAddRow: () => void;
-}
-
-function DatabaseGridToolbar({
-  columns,
-  searchCol,
-  searchText,
-  canInsert,
-  onChangeSearchCol,
-  onChangeSearchText,
-  onRefresh,
-  onToggleAddRow,
-}: DatabaseGridToolbarProps) {
-  return (
-    <div
-      className="flex flex-wrap items-center justify-between gap-2 border-b px-3 py-2"
-      style={{ borderColor: "var(--orren-border)" }}
-    >
-      <div className="flex items-center gap-1.5">
-        <select
-          className="h-7 rounded border bg-transparent px-1.5 font-mono text-[11px]"
-          style={{ borderColor: "var(--orren-border)" }}
-          value={searchCol}
-          onChange={(e) => onChangeSearchCol(e.target.value)}
-        >
-          {columns.map((c) => (
-            <option key={c.columnId} value={c.name}>
-              {c.name}
-            </option>
-          ))}
-        </select>
-        <input
-          className="h-7 w-36 rounded border bg-transparent px-2 text-xs"
-          style={{ borderColor: "var(--orren-border)" }}
-          placeholder="Filter…"
-          value={searchText}
-          onChange={(e) => onChangeSearchText(e.target.value)}
-          onKeyDown={(e) => {
-            if (e.key === "Enter") onRefresh();
-          }}
-        />
-        <button
-          type="button"
-          onClick={onRefresh}
-          className="inline-flex h-7 items-center rounded border px-2"
-          style={{ borderColor: "var(--orren-border)" }}
-        >
-          <RefreshCw className="size-3" />
-        </button>
-      </div>
-
-      {canInsert && (
-        <button
-          type="button"
-          onClick={onToggleAddRow}
-          className="inline-flex h-7 items-center gap-1 rounded border px-2 font-medium"
-          style={{ borderColor: "var(--orren-border)" }}
-        >
-          <Plus className="size-3" /> Row
-        </button>
-      )}
-    </div>
-  );
-}
-
-interface DatabaseGridTableProps {
-  table: OrrenDatabaseTable;
-  loading: boolean;
-  rows: Array<Record<string, unknown>>;
-  onDeleteRow: (rowId: string) => void;
-}
-
-function DatabaseGridTable({
-  table,
-  loading,
-  rows,
-  onDeleteRow,
-}: DatabaseGridTableProps) {
-  return (
-    <div className="min-h-0 flex-1 overflow-auto">
-      <table className="w-full border-collapse text-left text-xs">
-        <thead>
-          <tr
-            className="border-b"
-            style={{ borderColor: "var(--orren-border)" }}
-          >
-            <th className="px-2.5 py-1.5 font-mono text-[10px] opacity-60">
-              _id
-            </th>
-            {table.columns.map((col) => (
-              <th key={col.columnId} className="whitespace-nowrap px-2.5 py-1.5 font-medium">
-                {col.displayName}
-              </th>
-            ))}
-            {table.permissions?.delete && <th className="w-8" />}
-          </tr>
-        </thead>
-        <tbody>
-          {loading ? (
-            <tr>
-              <td colSpan={table.columns.length + 2} className="p-6 text-center opacity-60">
-                Loading…
-              </td>
-            </tr>
-          ) : rows.length === 0 ? (
-            <tr>
-              <td colSpan={table.columns.length + 2} className="p-6 text-center opacity-60">
-                No rows
-              </td>
-            </tr>
-          ) : (
-            rows.map((row) => {
-              const id = String(row._id);
-              return (
-                <tr
-                  key={id}
-                  className="border-b"
-                  style={{ borderColor: "var(--orren-border)" }}
-                >
-                  <td className="whitespace-nowrap px-2.5 py-1.5 font-mono text-[10px] opacity-60">
-                    {id.slice(0, 12)}…
-                  </td>
-                  {table.columns.map((col) => {
-                    const val = row[col.name];
-                    return (
-                      <td
-                        key={col.columnId}
-                        className="max-w-[200px] truncate px-2.5 py-1.5"
-                      >
-                        {val === null || val === undefined
-                          ? "—"
-                          : typeof val === "object"
-                            ? JSON.stringify(val)
-                            : String(val)}
-                      </td>
-                    );
-                  })}
-                  {table.permissions?.delete && (
-                    <td className="px-2 py-1 text-right">
-                      <button
-                        type="button"
-                        onClick={() => onDeleteRow(id)}
-                        className="opacity-60 hover:opacity-100"
-                      >
-                        <Trash2 className="size-3" />
-                      </button>
-                    </td>
-                  )}
-                </tr>
-              );
-            })
-          )}
-        </tbody>
-      </table>
-    </div>
-  );
 }
 
 function DatabaseInsertRowForm({
@@ -299,6 +248,8 @@ const EMPTY_TABLES: OrrenDatabaseTable[] = [];
 const EMPTY_SNAPSHOTS: OrrenDatabaseSnapshot[] = [];
 const EMPTY_DRAFT_ROW: Record<string, string> = {};
 const EMPTY_DATABASES: OrrenDatabaseSummary[] = [];
+const EMPTY_FILTERS: OrrenDatabaseFilterRow[] = [];
+const INITIAL_CURSORS: Array<string | undefined> = [undefined];
 
 function isClientAuthInvalidated(
   client: OrrenRestClient | null | undefined
@@ -366,113 +317,32 @@ function useScopedState<T>(
   return [value, setScopedValue];
 }
 
-function useDatabaseTableGridState(params: {
+function useDatabaseTableGridMutations(params: {
   client: OrrenRestClient;
   databaseId: string;
   table: OrrenDatabaseTable;
-  refreshSignal: number;
-  authIdentityKey: string;
-  designPreview: boolean;
+  draftRow: Record<string, string>;
+  editingCell: OrrenDatabaseEditingCell | null;
+  cursorHistory: Array<string | undefined>;
+  pageIdx: number;
+  setAddingRow: React.Dispatch<React.SetStateAction<boolean>>;
+  setDraftRow: React.Dispatch<React.SetStateAction<Record<string, string>>>;
+  setCursorHistory: React.Dispatch<React.SetStateAction<Array<string | undefined>>>;
+  setPageIdx: React.Dispatch<React.SetStateAction<number>>;
+  setEditingCell: React.Dispatch<React.SetStateAction<OrrenDatabaseEditingCell | null>>;
+  setError: React.Dispatch<React.SetStateAction<string | null>>;
+  load: (cursor?: string) => Promise<void>;
+  mountedRef: React.RefObject<boolean>;
+  authIdentityKeyRef: React.RefObject<string>;
+  scopeSeqRef: React.RefObject<number>;
+  tableScopeRef: React.RefObject<{ databaseId: string; tableId: string }>;
+  designPreviewRef: React.RefObject<boolean>;
 }) {
-  const { client, databaseId, table, refreshSignal, authIdentityKey, designPreview } = params;
-  const gridScopeKey = `${authIdentityKey}\0${databaseId}\0${table._id}`;
-  const [result, setResult] = useScopedState<OrrenDatabaseQueryResult | null>(gridScopeKey, null);
-  const [loading, setLoading] = useScopedState<boolean>(gridScopeKey, false);
-  const [error, setError] = useScopedState<string | null>(gridScopeKey, null);
-  const [searchText, setSearchText] = useScopedState<string>(gridScopeKey, "");
-  const [debouncedSearchText, setDebouncedSearchText] = useScopedState<string>(gridScopeKey, "");
-  const [searchCol, setSearchCol] = useScopedState<string>(gridScopeKey, () => table.columns[0]?.name ?? "_id");
-  const [addingRow, setAddingRow] = useScopedState<boolean>(gridScopeKey, false);
-  const [draftRow, setDraftRow] = useScopedState<Record<string, string>>(gridScopeKey, EMPTY_DRAFT_ROW);
-  const loadSeqRef = useRef(0);
-  const scopeSeqRef = useRef(0);
-  const mountedRef = useRef(true);
-  const authIdentityKeyRef = useRef(authIdentityKey);
-  authIdentityKeyRef.current = authIdentityKey;
-  const designPreviewRef = useRef(designPreview);
-  designPreviewRef.current = designPreview;
-  const tableScopeRef = useRef({ databaseId, tableId: table._id });
-  tableScopeRef.current = { databaseId, tableId: table._id };
-
-  const validColumnNames = useMemo(
-    () => new Set(["_id", ...table.columns.map((c) => c.name)]),
-    [table.columns]
-  );
-  const effectiveSearchCol = validColumnNames.has(searchCol)
-    ? searchCol
-    : (table.columns[0]?.name ?? "_id");
-
-  useEffect(() => {
-    mountedRef.current = true;
-    return () => {
-      mountedRef.current = false;
-      scopeSeqRef.current += 1;
-      loadSeqRef.current += 1;
-    };
-  }, []);
-
-  useEffect(() => {
-    scopeSeqRef.current += 1;
-    loadSeqRef.current += 1;
-  }, [authIdentityKey, databaseId, table._id, designPreview]);
-
-  useEffect(() => {
-    const trimmed = searchText.trim();
-    if (!trimmed) { setDebouncedSearchText(""); return; }
-    const timer = setTimeout(() => setDebouncedSearchText(trimmed), 250);
-    return () => clearTimeout(timer);
-  }, [searchText, setDebouncedSearchText]);
-
-  const load = useCallback(
-    async (cursor?: string) => {
-      const capturedClient = client;
-      if (!capturedClient || designPreviewRef.current || isClientAuthInvalidated(capturedClient)) {
-        setLoading(false);
-        return;
-      }
-      const seq = ++loadSeqRef.current;
-      const expectedIdentity = authIdentityKeyRef.current;
-      const capturedScopeSeq = scopeSeqRef.current;
-      const capturedDbId = databaseId;
-      const capturedTableId = table._id;
-      const isStale = () =>
-        !mountedRef.current ||
-        loadSeqRef.current !== seq ||
-        scopeSeqRef.current !== capturedScopeSeq ||
-        expectedIdentity !== authIdentityKeyRef.current ||
-        tableScopeRef.current.databaseId !== capturedDbId ||
-        tableScopeRef.current.tableId !== capturedTableId ||
-        designPreviewRef.current ||
-        isClientAuthInvalidated(capturedClient);
-      setLoading(true);
-      setError(null);
-      try {
-        const where = debouncedSearchText.length > 0
-          ? { column: effectiveSearchCol, op: "icontains", value: debouncedSearchText }
-          : undefined;
-        const res = await capturedClient.queryDatabaseTable(capturedDbId, capturedTableId, {
-          where, limit: 50, cursor, includeTotalCount: true,
-        });
-        if (isStale()) return;
-        setResult(res);
-      } catch (err) {
-        if (isStale() || isAbortError(err)) return;
-        setError(err instanceof Error ? err.message : "Failed to load rows.");
-      } finally {
-        if (!isStale()) setLoading(false);
-      }
-    },
-    [client, databaseId, table._id, effectiveSearchCol, debouncedSearchText, setError, setLoading, setResult]
-  );
-
-  useEffect(() => {
-    if (!client || designPreview || isClientAuthInvalidated(client)) {
-      setLoading(false);
-      return;
-    }
-    void load(undefined);
-    return () => { loadSeqRef.current += 1; };
-  }, [authIdentityKey, client, designPreview, load, refreshSignal, setLoading]);
+  const {
+    client, databaseId, table, draftRow, editingCell, cursorHistory, pageIdx,
+    setAddingRow, setDraftRow, setCursorHistory, setPageIdx, setEditingCell, setError,
+    load, mountedRef, authIdentityKeyRef, scopeSeqRef, tableScopeRef, designPreviewRef,
+  } = params;
 
   const isMutationStale = (
     capturedClient: OrrenRestClient,
@@ -506,10 +376,34 @@ function useDatabaseTableGridState(params: {
       if (isMutationStale(capturedClient, expectedIdentity, capturedScopeSeq, capturedDbId, capturedTableId)) return;
       setAddingRow(false);
       setDraftRow(EMPTY_DRAFT_ROW);
+      setCursorHistory(INITIAL_CURSORS);
+      setPageIdx(0);
       await load(undefined);
     } catch (err) {
       if (isMutationStale(capturedClient, expectedIdentity, capturedScopeSeq, capturedDbId, capturedTableId) || isAbortError(err)) return;
       setError(err instanceof Error ? err.message : "Failed to insert row.");
+    }
+  };
+
+  const handleCommitEdit = async () => {
+    if (!editingCell) return;
+    const capturedClient = client;
+    if (!capturedClient || designPreviewRef.current || isClientAuthInvalidated(capturedClient)) return;
+    const { rowId, column, value } = editingCell;
+    setEditingCell(null);
+    const expectedIdentity = authIdentityKeyRef.current;
+    const capturedScopeSeq = scopeSeqRef.current;
+    const capturedDbId = databaseId;
+    const capturedTableId = table._id;
+    try {
+      await capturedClient.updateDatabaseRow(capturedDbId, capturedTableId, rowId, {
+        [column]: value === "" ? null : value,
+      });
+      if (isMutationStale(capturedClient, expectedIdentity, capturedScopeSeq, capturedDbId, capturedTableId)) return;
+      await load(cursorHistory[pageIdx]);
+    } catch (err) {
+      if (isMutationStale(capturedClient, expectedIdentity, capturedScopeSeq, capturedDbId, capturedTableId) || isAbortError(err)) return;
+      setError(err instanceof Error ? err.message : "Failed to update cell.");
     }
   };
 
@@ -524,7 +418,7 @@ function useDatabaseTableGridState(params: {
       .deleteDatabaseRow(capturedDbId, capturedTableId, id)
       .then(() => {
         if (isMutationStale(capturedClient, expectedIdentity, capturedScopeSeq, capturedDbId, capturedTableId)) return;
-        return load(undefined);
+        return load(cursorHistory[pageIdx]);
       })
       .catch((err) => {
         if (isMutationStale(capturedClient, expectedIdentity, capturedScopeSeq, capturedDbId, capturedTableId) || isAbortError(err)) return;
@@ -532,9 +426,180 @@ function useDatabaseTableGridState(params: {
       });
   };
 
+  return { handleInsert, handleCommitEdit, handleDeleteRow };
+}
+
+function useDatabaseTableGridState(params: {
+  client: OrrenRestClient;
+  databaseId: string;
+  table: OrrenDatabaseTable;
+  refreshSignal: number;
+  authIdentityKey: string;
+  designPreview: boolean;
+}) {
+  const { client, databaseId, table, refreshSignal, authIdentityKey, designPreview } = params;
+  const gridScopeKey = `${authIdentityKey}\0${databaseId}\0${table._id}`;
+  const [result, setResult] = useScopedState<OrrenDatabaseQueryResult | null>(gridScopeKey, null);
+  const [loading, setLoading] = useScopedState<boolean>(gridScopeKey, false);
+  const [error, setError] = useScopedState<string | null>(gridScopeKey, null);
+  const [filters, setFilters] = useScopedState<OrrenDatabaseFilterRow[]>(gridScopeKey, EMPTY_FILTERS);
+  const [filterJoin, setFilterJoin] = useScopedState<"and" | "or">(gridScopeKey, "and");
+  const [appliedFilters, setAppliedFilters] = useScopedState<OrrenDatabaseFilterRow[]>(gridScopeKey, EMPTY_FILTERS);
+  const [appliedFilterJoin, setAppliedFilterJoin] = useScopedState<"and" | "or">(gridScopeKey, "and");
+  const [sortCol, setSortCol] = useScopedState<string>(gridScopeKey, "_created_at");
+  const [sortDir, setSortDir] = useScopedState<"asc" | "desc">(gridScopeKey, "desc");
+  const [cursorHistory, setCursorHistory] = useScopedState<Array<string | undefined>>(gridScopeKey, INITIAL_CURSORS);
+  const [pageIdx, setPageIdx] = useScopedState<number>(gridScopeKey, 0);
+  const [editingCell, setEditingCell] = useScopedState<OrrenDatabaseEditingCell | null>(gridScopeKey, null);
+  const [addingRow, setAddingRow] = useScopedState<boolean>(gridScopeKey, false);
+  const [draftRow, setDraftRow] = useScopedState<Record<string, string>>(gridScopeKey, EMPTY_DRAFT_ROW);
+  const loadSeqRef = useRef(0);
+  const scopeSeqRef = useRef(0);
+  const mountedRef = useRef(true);
+  const authIdentityKeyRef = useRef(authIdentityKey);
+  authIdentityKeyRef.current = authIdentityKey;
+  const designPreviewRef = useRef(designPreview);
+  designPreviewRef.current = designPreview;
+  const tableScopeRef = useRef({ databaseId, tableId: table._id });
+  tableScopeRef.current = { databaseId, tableId: table._id };
+  const tableColumnsRef = useRef(table.columns);
+  tableColumnsRef.current = table.columns;
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      scopeSeqRef.current += 1;
+      loadSeqRef.current += 1;
+    };
+  }, []);
+
+  useEffect(() => {
+    scopeSeqRef.current += 1;
+    loadSeqRef.current += 1;
+  }, [authIdentityKey, databaseId, table._id, designPreview]);
+
+  const effectiveSortCol = useMemo(
+    () => resolveDatabaseSortColumn(table.columns, sortCol),
+    [table.columns, sortCol]
+  );
+
+  const load = useCallback(
+    async (
+      cursor?: string,
+      overrides?: {
+        filters?: OrrenDatabaseFilterRow[];
+        filterJoin?: "and" | "or";
+        sortCol?: string;
+        sortDir?: "asc" | "desc";
+      }
+    ) => {
+      const capturedClient = client;
+      if (!capturedClient || designPreviewRef.current || isClientAuthInvalidated(capturedClient)) {
+        setLoading(false);
+        return;
+      }
+      const seq = ++loadSeqRef.current;
+      const expectedIdentity = authIdentityKeyRef.current;
+      const capturedScopeSeq = scopeSeqRef.current;
+      const capturedDbId = databaseId;
+      const capturedTableId = table._id;
+      const isStale = () =>
+        !mountedRef.current ||
+        loadSeqRef.current !== seq ||
+        scopeSeqRef.current !== capturedScopeSeq ||
+        expectedIdentity !== authIdentityKeyRef.current ||
+        tableScopeRef.current.databaseId !== capturedDbId ||
+        tableScopeRef.current.tableId !== capturedTableId ||
+        designPreviewRef.current ||
+        isClientAuthInvalidated(capturedClient);
+      setLoading(true);
+      setError(null);
+      try {
+        const cols = tableColumnsRef.current;
+        const activeFilters = overrides?.filters ?? appliedFilters;
+        const activeJoin = overrides?.filterJoin ?? appliedFilterJoin;
+        const activeSortCol = resolveDatabaseSortColumn(
+          cols,
+          overrides?.sortCol ?? effectiveSortCol
+        );
+        const activeSortDir = overrides?.sortDir ?? sortDir;
+        const where = buildDatabaseWhereClause(activeFilters, activeJoin, cols);
+        const res = await capturedClient.queryDatabaseTable(capturedDbId, capturedTableId, {
+          where,
+          orderBy: [{ column: activeSortCol, direction: activeSortDir }],
+          limit: 50,
+          cursor,
+          includeTotalCount: true,
+        });
+        if (isStale()) return;
+        setResult(res);
+      } catch (err) {
+        if (isStale() || isAbortError(err)) return;
+        setError(err instanceof Error ? err.message : "Failed to load rows.");
+      } finally {
+        if (!isStale()) setLoading(false);
+      }
+    },
+    [
+      appliedFilterJoin, appliedFilters, client, databaseId, effectiveSortCol,
+      setError, setLoading, setResult, sortDir, table._id,
+    ]
+  );
+
+  useEffect(() => {
+    if (!client || designPreview || isClientAuthInvalidated(client)) {
+      setLoading(false);
+      return;
+    }
+    void load(undefined);
+    return () => { loadSeqRef.current += 1; };
+  }, [authIdentityKey, client, designPreview, load, refreshSignal, setLoading]);
+
+  const handleSortColumn = (colName: string) => {
+    const nextDir: "asc" | "desc" =
+      sortCol === colName ? (sortDir === "asc" ? "desc" : "asc") : "asc";
+    setSortCol(colName);
+    setSortDir(nextDir);
+    setCursorHistory(INITIAL_CURSORS);
+    setPageIdx(0);
+  };
+
+  const handleRunQuery = () => {
+    setAppliedFilters(filters);
+    setAppliedFilterJoin(filterJoin);
+    setCursorHistory(INITIAL_CURSORS);
+    setPageIdx(0);
+    void load(undefined, { filters, filterJoin });
+  };
+
+  const handlePrevPage = () => {
+    const prevIdx = Math.max(0, pageIdx - 1);
+    setPageIdx(prevIdx);
+    void load(cursorHistory[prevIdx]);
+  };
+
+  const handleNextPage = () => {
+    if (!result?.nextCursor) return;
+    const nextHist = [...cursorHistory.slice(0, pageIdx + 1), result.nextCursor];
+    setCursorHistory(nextHist);
+    setPageIdx(nextHist.length - 1);
+    void load(result.nextCursor);
+  };
+
+  const { handleInsert, handleCommitEdit, handleDeleteRow } =
+    useDatabaseTableGridMutations({
+      client, databaseId, table, draftRow, editingCell, cursorHistory, pageIdx,
+      setAddingRow, setDraftRow, setCursorHistory, setPageIdx, setEditingCell, setError,
+      load, mountedRef, authIdentityKeyRef, scopeSeqRef, tableScopeRef, designPreviewRef,
+    });
+
   return {
-    result, loading, error, searchText, setSearchText, searchCol, setSearchCol,
-    addingRow, setAddingRow, draftRow, setDraftRow, load, handleInsert, handleDeleteRow,
+    result, loading, error, filters, setFilters, filterJoin, setFilterJoin,
+    sortCol, sortDir, pageIdx, cursorHistory, editingCell, setEditingCell,
+    addingRow, setAddingRow, draftRow, setDraftRow, load,
+    handleSortColumn, handleRunQuery, handlePrevPage, handleNextPage,
+    handleInsert, handleCommitEdit, handleDeleteRow,
   };
 }
 
@@ -552,16 +617,27 @@ export function OrrenDatabaseTableGrid({
     result,
     loading,
     error,
-    searchText,
-    setSearchText,
-    searchCol,
-    setSearchCol,
+    filters,
+    setFilters,
+    filterJoin,
+    setFilterJoin,
+    sortCol,
+    sortDir,
+    pageIdx,
+    cursorHistory,
+    editingCell,
+    setEditingCell,
     addingRow,
     setAddingRow,
     draftRow,
     setDraftRow,
     load,
+    handleSortColumn,
+    handleRunQuery,
+    handlePrevPage,
+    handleNextPage,
     handleInsert,
+    handleCommitEdit,
     handleDeleteRow,
   } = useDatabaseTableGridState({
     client,
@@ -573,60 +649,59 @@ export function OrrenDatabaseTableGrid({
   });
 
   return (
-    <div className="flex h-full min-h-0 flex-col text-xs">
-      <DatabaseGridToolbar
-        columns={table.columns}
-        searchCol={searchCol}
-        searchText={searchText}
-        canInsert={Boolean(table.permissions?.insert)}
-        onChangeSearchCol={setSearchCol}
-        onChangeSearchText={setSearchText}
-        onRefresh={() => void load(undefined)}
-        onToggleAddRow={() => setAddingRow((v) => !v)}
-      />
-
-      {addingRow && (
-        <DatabaseInsertRowForm
-          columns={table.columns}
-          draftRow={draftRow}
-          onChangeField={(name, value) =>
-            setDraftRow((prev) => ({ ...prev, [name]: value }))
-          }
-          onSubmit={handleInsert}
-        />
-      )}
-
-      {error && (
-        <div className="px-3 py-2 text-xs text-red-500">{error}</div>
-      )}
-
-      <DatabaseGridTable
-        table={table}
-        loading={loading}
-        rows={result?.rows ?? []}
-        onDeleteRow={handleDeleteRow}
-      />
-
-      <div
-        className="flex items-center justify-between border-t px-3 py-1.5 text-[11px] opacity-70"
-        style={{ borderColor: "var(--orren-border)" }}
-      >
-        <span>
-          {result?.rowsReturned ?? 0}
-          {result?.totalCount !== undefined ? ` / ${result.totalCount}` : ""} rows
-        </span>
-        {result?.hasMore && result.nextCursor && (
-          <button
-            type="button"
-            onClick={() => void load(result.nextCursor ?? undefined)}
-            className="underline"
-          >
-            Next page
-          </button>
-        )}
-      </div>
-    </div>
+    <OrrenDatabaseDataGrid
+      columns={table.columns}
+      permissions={table.permissions}
+      rowsResult={result}
+      loadingRows={loading}
+      filters={filters}
+      filterJoin={filterJoin}
+      sortCol={sortCol}
+      sortDir={sortDir}
+      pageIdx={pageIdx}
+      editingCell={editingCell}
+      onChangeFilters={setFilters}
+      onChangeFilterJoin={setFilterJoin}
+      onSortColumn={handleSortColumn}
+      onRunQuery={handleRunQuery}
+      onRefresh={() => void load(cursorHistory[pageIdx])}
+      onPrevPage={handlePrevPage}
+      onNextPage={handleNextPage}
+      onOpenAddRow={() => setAddingRow((v) => !v)}
+      onStartEdit={setEditingCell}
+      onChangeEditValue={(value) =>
+        setEditingCell((prev) => (prev ? { ...prev, value } : null))
+      }
+      onCommitEdit={() => void handleCommitEdit()}
+      onCancelEdit={() => setEditingCell(null)}
+      onDeleteRow={handleDeleteRow}
+      topSlot={
+        <>
+          {addingRow && (
+            <DatabaseInsertRowForm
+              columns={table.columns}
+              draftRow={draftRow}
+              onChangeField={(name, value) =>
+                setDraftRow((prev) => ({ ...prev, [name]: value }))
+              }
+              onSubmit={handleInsert}
+            />
+          )}
+          {error && (
+            <div className="border-b px-3 py-2 text-xs text-red-500" style={{ borderColor: "var(--orren-border)" }}>
+              {error}
+            </div>
+          )}
+        </>
+      }
+    />
   );
+}
+
+export interface OrrenDatabasePanelSummary {
+  databaseId: string;
+  databaseName: string;
+  tableName?: string;
 }
 
 export interface OrrenDatabasePanelProps {
@@ -636,6 +711,9 @@ export interface OrrenDatabasePanelProps {
   refreshSignal?: number;
   authIdentityKey?: string;
   onClose?: () => void;
+  /** Controls supplied by a host that can minimize or expand this panel. */
+  windowControls?: React.ReactNode;
+  onSummaryChange?: (summary: OrrenDatabasePanelSummary) => void;
   className?: string;
 }
 
@@ -764,9 +842,13 @@ function useDatabasePanelState(params: {
       if (isStale()) return;
       setDatabase(res.database);
       setTables(res.tables);
-      setSelectedTableId((curr) =>
-        curr && res.tables.some((t) => t._id === curr) ? curr : (res.tables[0]?._id ?? null)
-      );
+      setSelectedTableId((curr) => {
+        if (curr) {
+          const match = res.tables.find((t) => t._id === curr || t.slug === curr);
+          if (match) return match._id;
+        }
+        return res.tables[0]?._id ?? null;
+      });
     } catch (err) {
       if (isStale() || isAbortError(err)) return;
       setError(err instanceof Error ? err.message : "Failed to load database.");
@@ -864,6 +946,8 @@ export function OrrenDatabasePanel({
   refreshSignal = 0,
   authIdentityKey: propAuthIdentityKey,
   onClose,
+  windowControls,
+  onSummaryChange,
   className,
 }: OrrenDatabasePanelProps) {
   const orrenCtx = useOptionalOrren();
@@ -890,54 +974,68 @@ export function OrrenDatabasePanel({
   });
 
   const activeTable =
-    tables.find((t) => t._id === selectedTableId) ?? tables[0] ?? null;
+    tables.find((t) => t._id === selectedTableId || t.slug === selectedTableId) ??
+    tables[0] ??
+    null;
+
+  useEffect(() => {
+    if (!onSummaryChange) return;
+    onSummaryChange({
+      databaseId,
+      databaseName: database?.name ?? "Database",
+      tableName: activeTable?.name,
+    });
+  }, [activeTable?.name, database?.name, databaseId, onSummaryChange]);
 
   return (
-    <div
-      className={
-        className ??
-        "flex h-full min-h-0 flex-col border-l"
-      }
-      style={{
-        borderColor: "var(--orren-border)",
-        backgroundColor: "var(--orren-bg)",
-        color: "var(--orren-text)",
-      }}
-    >
-      <div
-        className="flex items-center justify-between gap-2 border-b px-3 py-2.5"
-        style={{ borderColor: "var(--orren-border)" }}
-      >
-        <div className="flex min-w-0 items-center gap-2">
-          <Database className="size-4 shrink-0" style={{ color: "var(--orren-accent)" }} />
-          <span className="truncate text-xs font-semibold">
+    <div className={cn("orren-database-panel", className)}>
+      <div className="orren-artifact-panel-header orren-database-panel-header">
+        <div className="orren-artifact-panel-title-row">
+          <div className="orren-artifact-panel-type-icon">
+            <Database size={15} />
+          </div>
+          <h2 className="orren-artifact-title-static">
             {database?.name ?? "Database"}
-          </span>
+          </h2>
+          {activeTable && tables.length <= 1 && (
+            <span className="orren-artifact-rev-badge">{activeTable.name}</span>
+          )}
         </div>
-        <div className="flex items-center gap-1">
-          {(["data", "schema", "snapshots"] as const).map((t) => (
-            <button
-              key={t}
-              type="button"
-              onClick={() => setTab(t)}
-              className="rounded px-2 py-1 text-[11px] capitalize"
-              style={{
-                backgroundColor:
-                  tab === t ? "var(--orren-surface)" : "transparent",
-                fontWeight: tab === t ? 600 : 400,
-              }}
-            >
-              {t}
-            </button>
-          ))}
-          {onClose && (
-            <button
-              type="button"
-              onClick={onClose}
-              className="ml-1 rounded p-1 opacity-70 hover:opacity-100"
-            >
-              <X className="size-3.5" />
-            </button>
+
+        <div className="orren-artifact-panel-controls">
+          <div className="orren-artifact-mode-switch" role="tablist">
+            {(["data", "schema", "snapshots"] as const).map((t) => (
+              <button
+                key={t}
+                type="button"
+                role="tab"
+                aria-selected={tab === t}
+                onClick={() => setTab(t)}
+                className={cn(
+                  "orren-artifact-mode-btn capitalize",
+                  tab === t && "is-active"
+                )}
+              >
+                {t}
+              </button>
+            ))}
+          </div>
+
+          {(windowControls || onClose) && (
+            <div className="orren-artifact-window-controls">
+              {windowControls}
+              {onClose && (
+                <button
+                  type="button"
+                  onClick={onClose}
+                  className="orren-icon-btn"
+                  aria-label="Close database panel"
+                  title="Close database panel"
+                >
+                  <X size={15} />
+                </button>
+              )}
+            </div>
           )}
         </div>
       </div>
@@ -950,7 +1048,7 @@ export function OrrenDatabasePanel({
 
       {tables.length > 1 && (
         <div
-          className="flex gap-1 overflow-x-auto border-b px-3 py-1.5"
+          className="orren-database-table-tabs flex gap-1 overflow-x-auto border-b px-3 py-1.5"
           style={{ borderColor: "var(--orren-border)" }}
         >
           {tables.map((t) => (
@@ -962,7 +1060,7 @@ export function OrrenDatabasePanel({
               style={{
                 borderColor:
                   t._id === activeTable?._id
-                    ? "var(--orren-accent)"
+                    ? "var(--orren-primary, var(--orren-accent))"
                     : "var(--orren-border)",
               }}
             >
@@ -972,7 +1070,7 @@ export function OrrenDatabasePanel({
         </div>
       )}
 
-      <div className="min-h-0 flex-1 overflow-hidden">
+      <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
         {!activeTable ? (
           <div className="p-6 text-center text-xs opacity-60">
             No tables in this database.

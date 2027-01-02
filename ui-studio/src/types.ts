@@ -32,12 +32,20 @@ export interface OrrenAgentInfo {
 }
 
 export {
+  buildDatabaseMetadataIndex,
+  collectTurnDatabaseCards,
+  formatDatabaseCardActionLabel,
+  formatTurnDatabaseCardSubtitle,
   isArtifactCardToolName,
+  isDatabaseCardToolName,
   isSafeExternalUrl,
   isSafeMcpConnectUrl,
   parseArtifactToolResult,
   parseMcpConnectToolResult,
   type OrrenArtifactCardPayload,
+  type OrrenDatabaseCardAction,
+  type OrrenDatabaseCardSummary,
+  type OrrenDatabaseMetadataIndex,
   type OrrenMcpConnectPayload,
 } from "@westinlet/orren-core";
 

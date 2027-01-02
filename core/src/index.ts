@@ -25,6 +25,22 @@ export {
   type OrrenCoreArtifactType,
 } from "./artifact-tool-result";
 
+// Database tool call result parsing & per-turn card deduplication
+export {
+  buildDatabaseMetadataIndex,
+  collectTurnDatabaseCards,
+  createDatabaseMetadataIndex,
+  formatDatabaseCardActionLabel,
+  formatTurnDatabaseCardSubtitle,
+  isDatabaseCardToolName,
+  normalizeDatabaseCardAction,
+  type OrrenDatabaseCardAction,
+  type OrrenDatabaseCardSummary,
+  type OrrenDatabaseMetadataIndex,
+  type OrrenDatabaseTableMeta,
+  type OrrenDatabaseToolCallLike,
+} from "./database-tool-result";
+
 // Shared wire protocol types & limit classification
 export {
   ORREN_LIMIT_ERROR_CODES,

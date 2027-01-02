@@ -151,7 +151,7 @@ function makeStubPlugin(globalKey, extraVirtual = {}) {
         namespace: "icons-stub",
       }));
       b.onLoad({ filter: /.*/, namespace: "icons-stub" }, () => ({
-        contents: `const I = () => null; export { I as AlertTriangle, I as Archive, I as ArchiveRestore, I as ArrowUp, I as BookmarkPlus, I as Bot, I as Brain, I as Check, I as CheckCircle2, I as ChevronDown, I as ChevronLeft, I as ChevronRight, I as Clock, I as Copy, I as Database, I as Download, I as Edit3, I as EllipsisVertical, I as ExternalLink, I as Eye, I as FileText, I as Folder, I as FolderOpen, I as Globe, I as Hand, I as History, I as Image, I as KeyRound, I as Link2, I as Loader2, I as Maximize2, I as Menu, I as MessageSquare, I as MessageSquareHeart, I as Monitor, I as Paperclip, I as Pause, I as Play, I as Plug, I as Plus, I as RefreshCw, I as RotateCcw, I as Search, I as Share2, I as ShieldCheck, I as Sparkles, I as Table2, I as Tag, I as ThumbsDown, I as ThumbsUp, I as Trash2, I as Users, I as X };`,
+        contents: `const I = () => null; export { I as AlertTriangle, I as Archive, I as ArchiveRestore, I as ArrowUp, I as BookmarkPlus, I as Bot, I as Brain, I as Check, I as CheckCircle2, I as ChevronDown, I as ChevronLeft, I as ChevronRight, I as Clock, I as Copy, I as Database, I as Download, I as Edit3, I as EllipsisVertical, I as ExternalLink, I as Eye, I as FileText, I as Filter, I as Folder, I as FolderOpen, I as Globe, I as Hand, I as History, I as Image, I as KeyRound, I as Link2, I as Loader2, I as Maximize2, I as Menu, I as MessageSquare, I as MessageSquareHeart, I as Monitor, I as Paperclip, I as Pause, I as Play, I as Plug, I as Plus, I as RefreshCw, I as RotateCcw, I as Search, I as Share2, I as ShieldCheck, I as Sparkles, I as Table2, I as Tag, I as ThumbsDown, I as ThumbsUp, I as Trash2, I as Upload, I as Users, I as X };`,
         loader: "js",
       }));
       for (const [pattern, contents] of Object.entries(extraVirtual)) {
@@ -2352,9 +2352,10 @@ test("OrrenDatabaseTableGrid and OrrenDatabasePanel isolate inserts, deletes, an
     let gTree = renderGrid("db_1", "t1");
     await new Promise((r) => setTimeout(r, 5));
     gTree = renderGrid("db_1", "t1");
-    findElements(gTree, (n) => n.type?.name === "DatabaseGridToolbar")[0].props.onToggleAddRow();
+    findElements(gTree, (n) => n.type?.name === "OrrenDatabaseDataGrid")[0].props.onOpenAddRow();
     gTree = renderGrid("db_1", "t1");
-    const form = findElements(gTree, (n) => n.type?.name === "DatabaseInsertRowForm")[0];
+    const gridAfterOpen = findElements(gTree, (n) => n.type?.name === "OrrenDatabaseDataGrid")[0];
+    const form = findElements(gridAfterOpen.props.topSlot, (n) => n.type?.name === "DatabaseInsertRowForm")[0];
     const insertProm = form.props.onSubmit({ preventDefault() {} });
     renderGrid("db_1", "t2");
     await new Promise((r) => setTimeout(r, 5));
@@ -2363,10 +2364,16 @@ test("OrrenDatabaseTableGrid and OrrenDatabasePanel isolate inserts, deletes, an
     await insertProm;
     gTree = renderGrid("db_1", "t2");
     assert.equal(queryCalls.length, queriesBeforeStaleInsert);
-    assert.equal(findElements(gTree, (n) => String(n.props?.className ?? "").includes("text-red-500")).length, 0);
+    assert.equal(
+      findElements(
+        findElements(gTree, (n) => n.type?.name === "OrrenDatabaseDataGrid")[0].props.topSlot,
+        (n) => String(n.props?.className ?? "").includes("text-red-500")
+      ).length,
+      0
+    );
 
     // 2. Delete started on t2, then switch databaseId -> stale delete must not trigger reload or error
-    findElements(gTree, (n) => n.type?.name === "DatabaseGridTable")[0].props.onDeleteRow("r1");
+    findElements(gTree, (n) => n.type?.name === "OrrenDatabaseDataGrid")[0].props.onDeleteRow("r1");
     renderGrid("db_2", "t2");
     await new Promise((r) => setTimeout(r, 5));
     const queriesBeforeStaleDelete = queryCalls.length;
@@ -2374,7 +2381,13 @@ test("OrrenDatabaseTableGrid and OrrenDatabasePanel isolate inserts, deletes, an
     await new Promise((r) => setTimeout(r, 5));
     gTree = renderGrid("db_2", "t2");
     assert.equal(queryCalls.length, queriesBeforeStaleDelete);
-    assert.equal(findElements(gTree, (n) => String(n.props?.className ?? "").includes("text-red-500")).length, 0);
+    assert.equal(
+      findElements(
+        findElements(gTree, (n) => n.type?.name === "OrrenDatabaseDataGrid")[0].props.topSlot,
+        (n) => String(n.props?.className ?? "").includes("text-red-500")
+      ).length,
+      0
+    );
 
     // 3. OrrenDatabasePanel keys OrrenDatabaseTableGrid and guards snapshot restore across databaseId switch
     const getDbCalls = [];
@@ -2808,8 +2821,8 @@ test("OrrenDatabasePanel preserves tables on initialTableId switch and gates gri
     };
     renderGrid("user_a");
     await new Promise((r) => setTimeout(r, 5));
-    assert.equal(findElements(renderGrid("user_a"), (n) => n.type?.name === "DatabaseGridTable")[0].props.rows.length, 1);
-    assert.equal(findElements(renderGrid("user_b", false), (n) => n.type?.name === "DatabaseGridTable")[0].props.rows.length, 0);
+    assert.equal(findElements(renderGrid("user_a"), (n) => n.type?.name === "OrrenDatabaseDataGrid")[0].props.rowsResult?.rows.length ?? 0, 1);
+    assert.equal(findElements(renderGrid("user_b", false), (n) => n.type?.name === "OrrenDatabaseDataGrid")[0].props.rowsResult?.rows.length ?? 0, 0);
   } finally {
     panelRt.unmount(); gridRt.unmount();
     delete globalThis.__isoDbScopePanelHooks; delete globalThis.__isoDbScopeGridHooks;

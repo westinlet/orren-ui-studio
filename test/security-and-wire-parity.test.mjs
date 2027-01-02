@@ -2327,7 +2327,10 @@ test("Provider and collection selections derive null synchronously during render
     path.join(rootDir, "ui-studio", "src", "components", "templates", "orren-artifact-layout.tsx"),
     "utf8"
   );
-  assert.ok(webLayoutSrc.includes("key={`${authIdentityKey}:${dbId}`}"));
+  assert.ok(
+    webLayoutSrc.includes("key={`${authIdentityKey}:${dbId}`}") ||
+      webLayoutSrc.includes("key={`${authIdentityKey}:${mountedDbId}`}")
+  );
 
   const webArtColSrc = fs.readFileSync(
     path.join(rootDir, "ui-studio", "src", "components", "primitives", "orren-artifact-collection.tsx"),

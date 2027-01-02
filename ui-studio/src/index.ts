@@ -192,6 +192,20 @@ export {
   type OrrenDatabasePanelProps,
   type OrrenDatabaseCollectionProps,
 } from "./components/primitives/orren-databases";
+
+export {
+  OrrenDatabaseDataGrid,
+  ORREN_DATABASE_FILTER_OPERATORS,
+  buildDatabaseWhereClause,
+  resolveDatabaseSortColumn,
+  type OrrenDatabaseDataGridProps,
+  type OrrenDatabaseEditingCell,
+  type OrrenDatabaseFilterOperator,
+  type OrrenDatabaseFilterRow,
+  type OrrenDatabaseGridColumn,
+  type OrrenDatabaseGridPermissions,
+  type OrrenDatabaseGridRowsResult,
+} from "./components/primitives/orren-database-data-grid";
 export {
   artifactMarkdownToHtml,
   artifactHtmlToMarkdown,

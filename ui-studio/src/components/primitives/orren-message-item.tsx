@@ -4,6 +4,7 @@ import React from "react";
 import { Sparkles } from "lucide-react";
 import type {
   OrrenBehaviorConfig,
+  OrrenDatabaseMetadataIndex,
   OrrenLayoutConfig,
   OrrenLiveToolCall,
   OrrenStepAttachment,
@@ -58,6 +59,8 @@ export interface OrrenMessageItemProps {
   feedbackStepId?: string;
   layout: OrrenLayoutConfig;
   behavior: OrrenBehaviorConfig;
+  /** Optional session-wide database/table name lookup built from prior tool calls. */
+  databaseMetadata?: OrrenDatabaseMetadataIndex;
   /** Optional custom tool call renderer (return null/undefined to fall back to default card). */
   renderToolCall?: (tool: OrrenToolCallDescriptor) => React.ReactNode;
   /** Optional custom tool approval card renderer (return null/undefined to fall back to default card). */
@@ -97,6 +100,7 @@ export function OrrenMessageItem({
   feedbackStepId,
   layout,
   behavior,
+  databaseMetadata,
   renderToolCall,
   renderToolApprovalCard,
   renderUserQuestionCard,
@@ -119,6 +123,7 @@ export function OrrenMessageItem({
         subagentDisplay,
         shouldGroupTools: behavior.groupToolCalls !== false,
         orrenCtx,
+        databaseMetadata,
         renderToolCall,
         renderToolApprovalCard,
         renderUserQuestionCard,
