@@ -317,131 +317,28 @@ function useScopedState<T>(
   return [value, setScopedValue];
 }
 
-function useDatabaseTableGridMutations(params: {
-  client: OrrenRestClient;
-  databaseId: string;
-  table: OrrenDatabaseTable;
-  draftRow: Record<string, string>;
-  editingCell: OrrenDatabaseEditingCell | null;
-  cursorHistory: Array<string | undefined>;
-  pageIdx: number;
-  setAddingRow: React.Dispatch<React.SetStateAction<boolean>>;
-  setDraftRow: React.Dispatch<React.SetStateAction<Record<string, string>>>;
-  setCursorHistory: React.Dispatch<React.SetStateAction<Array<string | undefined>>>;
-  setPageIdx: React.Dispatch<React.SetStateAction<number>>;
-  setEditingCell: React.Dispatch<React.SetStateAction<OrrenDatabaseEditingCell | null>>;
-  setError: React.Dispatch<React.SetStateAction<string | null>>;
-  load: (cursor?: string) => Promise<void>;
-  mountedRef: React.RefObject<boolean>;
-  authIdentityKeyRef: React.RefObject<string>;
-  scopeSeqRef: React.RefObject<number>;
-  tableScopeRef: React.RefObject<{ databaseId: string; tableId: string }>;
-  designPreviewRef: React.RefObject<boolean>;
-}) {
-  const {
-    client, databaseId, table, draftRow, editingCell, cursorHistory, pageIdx,
-    setAddingRow, setDraftRow, setCursorHistory, setPageIdx, setEditingCell, setError,
-    load, mountedRef, authIdentityKeyRef, scopeSeqRef, tableScopeRef, designPreviewRef,
-  } = params;
-
-  const isMutationStale = (
-    capturedClient: OrrenRestClient,
-    expectedIdentity: string,
-    capturedScopeSeq: number,
-    capturedDbId: string,
-    capturedTableId: string
-  ) =>
-    !mountedRef.current ||
-    authIdentityKeyRef.current !== expectedIdentity ||
-    scopeSeqRef.current !== capturedScopeSeq ||
-    tableScopeRef.current.databaseId !== capturedDbId ||
-    tableScopeRef.current.tableId !== capturedTableId ||
-    designPreviewRef.current ||
-    isClientAuthInvalidated(capturedClient);
-
-  const handleInsert = async (e: React.FormEvent) => {
-    e.preventDefault();
-    const capturedClient = client;
-    if (!capturedClient || designPreviewRef.current || isClientAuthInvalidated(capturedClient)) return;
-    const expectedIdentity = authIdentityKeyRef.current;
-    const capturedScopeSeq = scopeSeqRef.current;
-    const capturedDbId = databaseId;
-    const capturedTableId = table._id;
-    try {
-      const data: Record<string, unknown> = {};
-      for (const col of table.columns) {
-        if (draftRow[col.name]) data[col.name] = draftRow[col.name];
-      }
-      await capturedClient.insertDatabaseRow(capturedDbId, capturedTableId, data);
-      if (isMutationStale(capturedClient, expectedIdentity, capturedScopeSeq, capturedDbId, capturedTableId)) return;
-      setAddingRow(false);
-      setDraftRow(EMPTY_DRAFT_ROW);
-      setCursorHistory(INITIAL_CURSORS);
-      setPageIdx(0);
-      await load(undefined);
-    } catch (err) {
-      if (isMutationStale(capturedClient, expectedIdentity, capturedScopeSeq, capturedDbId, capturedTableId) || isAbortError(err)) return;
-      setError(err instanceof Error ? err.message : "Failed to insert row.");
-    }
-  };
-
-  const handleCommitEdit = async () => {
-    if (!editingCell) return;
-    const capturedClient = client;
-    if (!capturedClient || designPreviewRef.current || isClientAuthInvalidated(capturedClient)) return;
-    const { rowId, column, value } = editingCell;
-    setEditingCell(null);
-    const expectedIdentity = authIdentityKeyRef.current;
-    const capturedScopeSeq = scopeSeqRef.current;
-    const capturedDbId = databaseId;
-    const capturedTableId = table._id;
-    try {
-      await capturedClient.updateDatabaseRow(capturedDbId, capturedTableId, rowId, {
-        [column]: value === "" ? null : value,
-      });
-      if (isMutationStale(capturedClient, expectedIdentity, capturedScopeSeq, capturedDbId, capturedTableId)) return;
-      await load(cursorHistory[pageIdx]);
-    } catch (err) {
-      if (isMutationStale(capturedClient, expectedIdentity, capturedScopeSeq, capturedDbId, capturedTableId) || isAbortError(err)) return;
-      setError(err instanceof Error ? err.message : "Failed to update cell.");
-    }
-  };
-
-  const handleDeleteRow = (id: string) => {
-    const capturedClient = client;
-    if (!capturedClient || designPreviewRef.current || isClientAuthInvalidated(capturedClient)) return;
-    const expectedIdentity = authIdentityKeyRef.current;
-    const capturedScopeSeq = scopeSeqRef.current;
-    const capturedDbId = databaseId;
-    const capturedTableId = table._id;
-    void capturedClient
-      .deleteDatabaseRow(capturedDbId, capturedTableId, id)
-      .then(() => {
-        if (isMutationStale(capturedClient, expectedIdentity, capturedScopeSeq, capturedDbId, capturedTableId)) return;
-        return load(cursorHistory[pageIdx]);
-      })
-      .catch((err) => {
-        if (isMutationStale(capturedClient, expectedIdentity, capturedScopeSeq, capturedDbId, capturedTableId) || isAbortError(err)) return;
-        setError(err instanceof Error ? err.message : "Failed to delete row.");
-      });
-  };
-
-  return { handleInsert, handleCommitEdit, handleDeleteRow };
-}
-
-function useDatabaseTableGridState(params: {
+function useDatabaseTableGridQuery(params: {
   client: OrrenRestClient;
   databaseId: string;
   table: OrrenDatabaseTable;
   refreshSignal: number;
   authIdentityKey: string;
   designPreview: boolean;
+  gridScopeKey: string;
+  mountedRef: React.RefObject<boolean>;
+  authIdentityKeyRef: React.RefObject<string>;
+  scopeSeqRef: React.RefObject<number>;
+  tableScopeRef: React.RefObject<{ databaseId: string; tableId: string }>;
+  designPreviewRef: React.RefObject<boolean>;
+  setError: React.Dispatch<React.SetStateAction<string | null>>;
 }) {
-  const { client, databaseId, table, refreshSignal, authIdentityKey, designPreview } = params;
-  const gridScopeKey = `${authIdentityKey}\0${databaseId}\0${table._id}`;
+  const {
+    client, databaseId, table, refreshSignal, authIdentityKey, designPreview,
+    gridScopeKey, mountedRef, authIdentityKeyRef, scopeSeqRef, tableScopeRef,
+    designPreviewRef, setError,
+  } = params;
   const [result, setResult] = useScopedState<OrrenDatabaseQueryResult | null>(gridScopeKey, null);
   const [loading, setLoading] = useScopedState<boolean>(gridScopeKey, false);
-  const [error, setError] = useScopedState<string | null>(gridScopeKey, null);
   const [filters, setFilters] = useScopedState<OrrenDatabaseFilterRow[]>(gridScopeKey, EMPTY_FILTERS);
   const [filterJoin, setFilterJoin] = useScopedState<"and" | "or">(gridScopeKey, "and");
   const [appliedFilters, setAppliedFilters] = useScopedState<OrrenDatabaseFilterRow[]>(gridScopeKey, EMPTY_FILTERS);
@@ -450,33 +347,13 @@ function useDatabaseTableGridState(params: {
   const [sortDir, setSortDir] = useScopedState<"asc" | "desc">(gridScopeKey, "desc");
   const [cursorHistory, setCursorHistory] = useScopedState<Array<string | undefined>>(gridScopeKey, INITIAL_CURSORS);
   const [pageIdx, setPageIdx] = useScopedState<number>(gridScopeKey, 0);
-  const [editingCell, setEditingCell] = useScopedState<OrrenDatabaseEditingCell | null>(gridScopeKey, null);
-  const [addingRow, setAddingRow] = useScopedState<boolean>(gridScopeKey, false);
-  const [draftRow, setDraftRow] = useScopedState<Record<string, string>>(gridScopeKey, EMPTY_DRAFT_ROW);
   const loadSeqRef = useRef(0);
-  const scopeSeqRef = useRef(0);
-  const mountedRef = useRef(true);
-  const authIdentityKeyRef = useRef(authIdentityKey);
-  authIdentityKeyRef.current = authIdentityKey;
-  const designPreviewRef = useRef(designPreview);
-  designPreviewRef.current = designPreview;
-  const tableScopeRef = useRef({ databaseId, tableId: table._id });
-  tableScopeRef.current = { databaseId, tableId: table._id };
   const tableColumnsRef = useRef(table.columns);
   tableColumnsRef.current = table.columns;
 
   useEffect(() => {
-    mountedRef.current = true;
-    return () => {
-      mountedRef.current = false;
-      scopeSeqRef.current += 1;
-      loadSeqRef.current += 1;
-    };
-  }, []);
-
-  useEffect(() => {
-    scopeSeqRef.current += 1;
     loadSeqRef.current += 1;
+    return () => { loadSeqRef.current += 1; };
   }, [authIdentityKey, databaseId, table._id, designPreview]);
 
   const effectiveSortCol = useMemo(
@@ -542,8 +419,9 @@ function useDatabaseTableGridState(params: {
       }
     },
     [
-      appliedFilterJoin, appliedFilters, client, databaseId, effectiveSortCol,
-      setError, setLoading, setResult, sortDir, table._id,
+      appliedFilterJoin, appliedFilters, authIdentityKeyRef, client, databaseId,
+      designPreviewRef, effectiveSortCol, mountedRef, scopeSeqRef, setError,
+      setLoading, setResult, sortDir, table._id, tableScopeRef,
     ]
   );
 
@@ -587,19 +465,148 @@ function useDatabaseTableGridState(params: {
     void load(result.nextCursor);
   };
 
-  const { handleInsert, handleCommitEdit, handleDeleteRow } =
-    useDatabaseTableGridMutations({
-      client, databaseId, table, draftRow, editingCell, cursorHistory, pageIdx,
-      setAddingRow, setDraftRow, setCursorHistory, setPageIdx, setEditingCell, setError,
-      load, mountedRef, authIdentityKeyRef, scopeSeqRef, tableScopeRef, designPreviewRef,
-    });
+  return {
+    result, loading, filters, setFilters, filterJoin, setFilterJoin,
+    sortCol, sortDir, cursorHistory, setCursorHistory, pageIdx, setPageIdx,
+    load, handleSortColumn, handleRunQuery, handlePrevPage, handleNextPage,
+  };
+}
+
+function useDatabaseTableGridState(params: {
+  client: OrrenRestClient;
+  databaseId: string;
+  table: OrrenDatabaseTable;
+  refreshSignal: number;
+  authIdentityKey: string;
+  designPreview: boolean;
+}) {
+  const { client, databaseId, table, refreshSignal, authIdentityKey, designPreview } = params;
+  const gridScopeKey = `${authIdentityKey}\0${databaseId}\0${table._id}`;
+  const [error, setError] = useScopedState<string | null>(gridScopeKey, null);
+  const [editingCell, setEditingCell] = useScopedState<OrrenDatabaseEditingCell | null>(gridScopeKey, null);
+  const [addingRow, setAddingRow] = useScopedState<boolean>(gridScopeKey, false);
+  const [draftRow, setDraftRow] = useScopedState<Record<string, string>>(gridScopeKey, EMPTY_DRAFT_ROW);
+  const scopeSeqRef = useRef(0);
+  const mountedRef = useRef(true);
+  const authIdentityKeyRef = useRef(authIdentityKey);
+  authIdentityKeyRef.current = authIdentityKey;
+  const designPreviewRef = useRef(designPreview);
+  designPreviewRef.current = designPreview;
+  const tableScopeRef = useRef({ databaseId, tableId: table._id });
+  tableScopeRef.current = { databaseId, tableId: table._id };
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      scopeSeqRef.current += 1;
+    };
+  }, []);
+
+  useEffect(() => {
+    scopeSeqRef.current += 1;
+  }, [authIdentityKey, databaseId, table._id, designPreview]);
+
+  const query = useDatabaseTableGridQuery({
+    client, databaseId, table, refreshSignal, authIdentityKey, designPreview,
+    gridScopeKey, mountedRef, authIdentityKeyRef, scopeSeqRef, tableScopeRef,
+    designPreviewRef, setError,
+  });
+
+  const isMutationStale = (
+    capturedClient: OrrenRestClient,
+    expectedIdentity: string,
+    capturedScopeSeq: number,
+    capturedDbId: string,
+    capturedTableId: string
+  ) =>
+    !mountedRef.current ||
+    authIdentityKeyRef.current !== expectedIdentity ||
+    scopeSeqRef.current !== capturedScopeSeq ||
+    tableScopeRef.current.databaseId !== capturedDbId ||
+    tableScopeRef.current.tableId !== capturedTableId ||
+    designPreviewRef.current ||
+    isClientAuthInvalidated(capturedClient);
+
+  const handleInsert = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const capturedClient = client;
+    if (!capturedClient || designPreviewRef.current || isClientAuthInvalidated(capturedClient)) return;
+    const expectedIdentity = authIdentityKeyRef.current;
+    const capturedScopeSeq = scopeSeqRef.current;
+    const capturedDbId = databaseId;
+    const capturedTableId = table._id;
+    try {
+      const data: Record<string, unknown> = {};
+      for (const col of table.columns) {
+        if (draftRow[col.name]) data[col.name] = draftRow[col.name];
+      }
+      await capturedClient.insertDatabaseRow(capturedDbId, capturedTableId, data);
+      if (isMutationStale(capturedClient, expectedIdentity, capturedScopeSeq, capturedDbId, capturedTableId)) return;
+      setAddingRow(false);
+      setDraftRow(EMPTY_DRAFT_ROW);
+      query.setCursorHistory(INITIAL_CURSORS);
+      query.setPageIdx(0);
+      await query.load(undefined);
+    } catch (err) {
+      if (isMutationStale(capturedClient, expectedIdentity, capturedScopeSeq, capturedDbId, capturedTableId) || isAbortError(err)) return;
+      setError(err instanceof Error ? err.message : "Failed to insert row.");
+    }
+  };
+
+  const handleCommitEdit = async () => {
+    if (!editingCell) return;
+    const capturedClient = client;
+    if (!capturedClient || designPreviewRef.current || isClientAuthInvalidated(capturedClient)) return;
+    const { rowId, column, value } = editingCell;
+    setEditingCell(null);
+    const expectedIdentity = authIdentityKeyRef.current;
+    const capturedScopeSeq = scopeSeqRef.current;
+    const capturedDbId = databaseId;
+    const capturedTableId = table._id;
+    try {
+      await capturedClient.updateDatabaseRow(capturedDbId, capturedTableId, rowId, {
+        [column]: value === "" ? null : value,
+      });
+      if (isMutationStale(capturedClient, expectedIdentity, capturedScopeSeq, capturedDbId, capturedTableId)) return;
+      await query.load(query.cursorHistory[query.pageIdx]);
+    } catch (err) {
+      if (isMutationStale(capturedClient, expectedIdentity, capturedScopeSeq, capturedDbId, capturedTableId) || isAbortError(err)) return;
+      setError(err instanceof Error ? err.message : "Failed to update cell.");
+    }
+  };
+
+  const handleDeleteRow = (id: string) => {
+    const capturedClient = client;
+    if (!capturedClient || designPreviewRef.current || isClientAuthInvalidated(capturedClient)) return;
+    const expectedIdentity = authIdentityKeyRef.current;
+    const capturedScopeSeq = scopeSeqRef.current;
+    const capturedDbId = databaseId;
+    const capturedTableId = table._id;
+    void capturedClient
+      .deleteDatabaseRow(capturedDbId, capturedTableId, id)
+      .then(() => {
+        if (isMutationStale(capturedClient, expectedIdentity, capturedScopeSeq, capturedDbId, capturedTableId)) return;
+        return query.load(query.cursorHistory[query.pageIdx]);
+      })
+      .catch((err) => {
+        if (isMutationStale(capturedClient, expectedIdentity, capturedScopeSeq, capturedDbId, capturedTableId) || isAbortError(err)) return;
+        setError(err instanceof Error ? err.message : "Failed to delete row.");
+      });
+  };
 
   return {
-    result, loading, error, filters, setFilters, filterJoin, setFilterJoin,
-    sortCol, sortDir, pageIdx, cursorHistory, editingCell, setEditingCell,
-    addingRow, setAddingRow, draftRow, setDraftRow, load,
-    handleSortColumn, handleRunQuery, handlePrevPage, handleNextPage,
-    handleInsert, handleCommitEdit, handleDeleteRow,
+    ...query,
+    error,
+    editingCell,
+    setEditingCell,
+    addingRow,
+    setAddingRow,
+    draftRow,
+    setDraftRow,
+    handleInsert,
+    handleCommitEdit,
+    handleDeleteRow,
   };
 }
 
