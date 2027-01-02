@@ -2,6 +2,7 @@ import Foundation
 import DeviceCheck
 import CryptoKit
 import Security
+import React
 
 @objc(OrrenAttestation)
 class OrrenAttestation: NSObject {
