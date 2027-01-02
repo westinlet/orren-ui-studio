@@ -50,13 +50,15 @@ function getCollapsedSummaryText(
 export function OrrenTaskPlanTray({ className }: OrrenTaskPlanTrayProps) {
   const { config, taskPlan, isRunning, activeSessionId } = useOrren();
   const [expanded, setExpanded] = useState(false);
-  const [dismissedKey, setDismissedKey] = useState<string | null>(null);
+  const [dismissedBySession, setDismissedBySession] = useState<
+    Record<string, number>
+  >({});
 
   if (config.behavior.showTaskPlan === false) return null;
   if (!taskPlan || taskPlan.steps.length === 0) return null;
 
-  const planKey = `${activeSessionId ?? "none"}:${taskPlan.updatedAt}`;
-  if (!isRunning && dismissedKey === planKey) return null;
+  const sessionKey = activeSessionId ?? "none";
+  if (dismissedBySession[sessionKey] === taskPlan.updatedAt) return null;
 
   const steps = taskPlan.steps;
   const totalCount = steps.length;
@@ -178,17 +180,21 @@ export function OrrenTaskPlanTray({ className }: OrrenTaskPlanTrayProps) {
           >
             {expanded ? <ChevronDown size={13} /> : <ChevronUp size={13} />}
           </button>
-          {!isRunning && (
-            <button
-              type="button"
-              className="orren-plan-icon-btn"
-              aria-label="Dismiss task plan"
-              title="Dismiss"
-              onClick={() => setDismissedKey(planKey)}
-            >
-              <X size={13} />
-            </button>
-          )}
+          <button
+            type="button"
+            className="orren-plan-icon-btn"
+            aria-label="Dismiss task plan"
+            title="Dismiss"
+            onClick={() => {
+              setDismissedBySession((prev) => ({
+                ...prev,
+                [sessionKey]: taskPlan.updatedAt,
+              }));
+              setExpanded(false);
+            }}
+          >
+            <X size={13} />
+          </button>
         </div>
       </div>
 

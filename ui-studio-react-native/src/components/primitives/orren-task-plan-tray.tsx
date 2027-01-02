@@ -133,17 +133,15 @@ function TaskPlanHeader({
         <Text style={{ fontSize: 11.5, color: theme.colors.mutedText }}>
           {expanded ? "Hide" : "Show"}
         </Text>
-        {!isStreaming && (
-          <Pressable
-            onPress={onDismiss}
-            accessibilityLabel="Dismiss task plan"
-            hitSlop={6}
-          >
-            <Text style={{ fontSize: 12, color: theme.colors.mutedText }}>
-              ✕
-            </Text>
-          </Pressable>
-        )}
+        <Pressable
+          onPress={onDismiss}
+          accessibilityLabel="Dismiss task plan"
+          hitSlop={6}
+        >
+          <Text style={{ fontSize: 12, color: theme.colors.mutedText }}>
+            ✕
+          </Text>
+        </Pressable>
       </View>
     </Pressable>
   );
@@ -246,13 +244,15 @@ function TaskPlanStepList({
 export function OrrenTaskPlanTray() {
   const { config, taskPlan, isStreaming, activeSessionId, theme } = useOrren();
   const [expanded, setExpanded] = useState(false);
-  const [dismissedKey, setDismissedKey] = useState<string | null>(null);
+  const [dismissedBySession, setDismissedBySession] = useState<
+    Record<string, number>
+  >({});
 
   if (config.behavior.showTaskPlan === false) return null;
   if (!taskPlan || taskPlan.steps.length === 0) return null;
 
-  const planKey = `${activeSessionId ?? "none"}:${taskPlan.updatedAt}`;
-  if (!isStreaming && dismissedKey === planKey) return null;
+  const sessionKey = activeSessionId ?? "none";
+  if (dismissedBySession[sessionKey] === taskPlan.updatedAt) return null;
 
   const steps = taskPlan.steps;
   const totalCount = steps.length;
@@ -293,7 +293,13 @@ export function OrrenTaskPlanTray() {
         summaryText={summaryText}
         expanded={expanded}
         onToggle={() => setExpanded((v) => !v)}
-        onDismiss={() => setDismissedKey(planKey)}
+        onDismiss={() => {
+          setDismissedBySession((prev) => ({
+            ...prev,
+            [sessionKey]: taskPlan.updatedAt,
+          }));
+          setExpanded(false);
+        }}
       />
 
       {expanded && (
