@@ -229,105 +229,64 @@ async function fetchDatabasesWithTables(
   return list.map((db) => hydrated.get(db._id) ?? db);
 }
 
-async function runLoadPickerResources(params: {
-  client: OrrenRestClient;
-  allowArtifacts: boolean;
-  allowDatabases: boolean;
-  isCurrent: () => boolean;
-  setArtifactsList: (items: OrrenArtifactSummary[]) => void;
-  setSharedList: (items: OrrenArtifactSummary[]) => void;
-  setDatabasesList: (items: OrrenDatabaseSummary[]) => void;
-  setLoadingArtifacts: (loading: boolean) => void;
-}): Promise<void> {
-  const {
-    client,
-    allowArtifacts,
-    allowDatabases,
-    isCurrent,
-    setArtifactsList,
-    setSharedList,
-    setDatabasesList,
-    setLoadingArtifacts,
-  } = params;
-  setLoadingArtifacts(true);
-  try {
-    const [wsRes, dbRes] = await Promise.allSettled([
-      allowArtifacts ? client.listArtifactsWorkspace() : Promise.resolve(null),
-      allowDatabases ? fetchDatabasesWithTables(client) : Promise.resolve(null),
-    ]);
-    if (!isCurrent()) return;
-    if (wsRes.status === "fulfilled" && wsRes.value) {
-      setArtifactsList(
-        Array.isArray(wsRes.value.artifacts) ? wsRes.value.artifacts : []
-      );
-      setSharedList(
-        Array.isArray(wsRes.value.sharedWithMe) ? wsRes.value.sharedWithMe : []
-      );
-    }
-    if (dbRes.status === "fulfilled" && Array.isArray(dbRes.value)) {
-      setDatabasesList(dbRes.value);
-    }
-  } catch (err) {
-    if (!isCurrent() || isAbortError(err)) return;
-  } finally {
-    if (isCurrent()) setLoadingArtifacts(false);
-  }
-}
-
-async function runCreateArtifactPage(params: {
-  client: OrrenRestClient;
-  activeSessionId: string | null;
-  isStillValid: () => boolean;
-  setArtifactsOpen: (open: boolean) => void;
-  closeDatabase?: () => void;
-  openArtifact: (id: string) => void;
-}): Promise<void> {
-  try {
-    const created = await params.client.createArtifactPage({
-      title: "Untitled Page",
-      content: "# Untitled Page\n\n",
-      ...(params.activeSessionId ? { sessionId: params.activeSessionId } : {}),
-    });
-    if (!params.isStillValid()) return;
-    params.setArtifactsOpen(false);
-    params.closeDatabase?.();
-    params.openArtifact(created.artifact._id);
-  } catch (err) {
-    if (isAbortError(err)) return;
-  }
-}
-
-function SessionArtifactsTriggerButton({
-  allowArtifacts,
-  open,
+function ArtifactsShelfDialogAnchor({
+  anchorRef,
+  popoverRef,
+  shiftX,
+  artifactsOpen,
   hasOpenPanel,
   sessionBadgeCount,
-  onClick,
+  onToggleOpen,
+  shelfProps,
 }: {
-  allowArtifacts: boolean;
-  open: boolean;
+  anchorRef: React.RefObject<HTMLDivElement | null>;
+  popoverRef: React.RefObject<HTMLDivElement | null>;
+  shiftX: number;
+  artifactsOpen: boolean;
   hasOpenPanel: boolean;
   sessionBadgeCount: number;
-  onClick: () => void;
+  onToggleOpen: () => void;
+  shelfProps: React.ComponentProps<typeof OrrenSessionArtifactsShelf>;
 }) {
+  const allowArtifacts = shelfProps.allowArtifacts !== false;
   return (
-    <button
-      type="button"
-      className={cn("orren-subtle-btn", (open || hasOpenPanel) && "is-active")}
-      onClick={onClick}
-      aria-expanded={open}
-      aria-haspopup="dialog"
-      title={allowArtifacts ? "Open Artifacts side panel" : "Open Tables side panel"}
-      data-testid="session-artifacts-trigger"
-    >
-      {allowArtifacts ? <FolderOpen size={13} /> : <Table2 size={13} />}
-      <span>{allowArtifacts ? "Artifacts" : "Tables"}</span>
-      {sessionBadgeCount > 0 && (
-        <span className="orren-artifacts-count-badge" data-testid="session-artifacts-count">
-          {sessionBadgeCount}
-        </span>
+    <div ref={anchorRef} className="orren-files-anchor">
+      <button
+        type="button"
+        className={cn(
+          "orren-subtle-btn",
+          (artifactsOpen || hasOpenPanel) && "is-active"
+        )}
+        onClick={onToggleOpen}
+        aria-expanded={artifactsOpen}
+        aria-haspopup="dialog"
+        title={allowArtifacts ? "Open Artifacts side panel" : "Open Tables side panel"}
+        data-testid="session-artifacts-trigger"
+      >
+        {allowArtifacts ? <FolderOpen size={13} /> : <Table2 size={13} />}
+        <span>{allowArtifacts ? "Artifacts" : "Tables"}</span>
+        {sessionBadgeCount > 0 && (
+          <span
+            className="orren-artifacts-count-badge"
+            data-testid="session-artifacts-count"
+          >
+            {sessionBadgeCount}
+          </span>
+        )}
+      </button>
+      {artifactsOpen && (
+        <div
+          ref={popoverRef}
+          role="dialog"
+          aria-label={allowArtifacts ? "Artifacts" : "Tables"}
+          className="orren-files-popover orren-artifacts-picker"
+          data-testid="session-artifacts-popover"
+          style={shiftX ? { transform: `translateX(${shiftX}px)` } : undefined}
+        >
+          <OrrenSessionArtifactsShelf {...shelfProps} />
+        </div>
       )}
-    </button>
+    </div>
   );
 }
 
@@ -404,34 +363,51 @@ function SessionArtifactsPopover({
       loadSeqRef.current === seq &&
       authIdentityKeyRef.current === expectedIdentity &&
       !isClientAuthInvalidated(capturedClient);
-    await runLoadPickerResources({
-      client: capturedClient,
-      allowArtifacts,
-      allowDatabases,
-      isCurrent,
-      setArtifactsList,
-      setSharedList,
-      setDatabasesList,
-      setLoadingArtifacts,
-    });
+    setLoadingArtifacts(true);
+    try {
+      const [wsRes, dbRes] = await Promise.allSettled([
+        allowArtifacts ? capturedClient.listArtifactsWorkspace() : Promise.resolve(null),
+        allowDatabases ? fetchDatabasesWithTables(capturedClient) : Promise.resolve(null),
+      ]);
+      if (!isCurrent()) return;
+      if (wsRes.status === "fulfilled" && wsRes.value) {
+        setArtifactsList(Array.isArray(wsRes.value.artifacts) ? wsRes.value.artifacts : []);
+        setSharedList(Array.isArray(wsRes.value.sharedWithMe) ? wsRes.value.sharedWithMe : []);
+      }
+      if (dbRes.status === "fulfilled" && Array.isArray(dbRes.value)) {
+        setDatabasesList(dbRes.value);
+      }
+    } catch (err) {
+      if (!isCurrent() || isAbortError(err)) return;
+    } finally {
+      if (isCurrent()) setLoadingArtifacts(false);
+    }
   };
 
   const handleCreatePage = async () => {
     if (!allowArtifacts || !client || designPreview || isClientAuthInvalidated(client)) return;
     const capturedClient = client;
     const expectedIdentity = authIdentityKeyRef.current;
-    await runCreateArtifactPage({
-      client: capturedClient,
-      activeSessionId,
-      isStillValid: () =>
-        mountedRef.current &&
-        !designPreviewRef.current &&
-        authIdentityKeyRef.current === expectedIdentity &&
-        !isClientAuthInvalidated(capturedClient),
-      setArtifactsOpen,
-      closeDatabase,
-      openArtifact,
-    });
+    try {
+      const created = await capturedClient.createArtifactPage({
+        title: "Untitled Page",
+        content: "# Untitled Page\n\n",
+        ...(activeSessionId ? { sessionId: activeSessionId } : {}),
+      });
+      if (
+        !mountedRef.current ||
+        designPreviewRef.current ||
+        authIdentityKeyRef.current !== expectedIdentity ||
+        isClientAuthInvalidated(capturedClient)
+      ) {
+        return;
+      }
+      setArtifactsOpen(false);
+      closeDatabase?.();
+      openArtifact(created.artifact._id);
+    } catch (err) {
+      if (isAbortError(err)) return;
+    }
   };
 
   const referencedIds = useMemo(
@@ -458,69 +434,56 @@ function SessionArtifactsPopover({
       }),
     [activeSessionId, allowArtifacts, allowDatabases, artifactsList, databasesList, referencedIds, scope, searchQuery, sessionTables, sharedList]
   );
-  const sessionBadgeCount = Math.max(partition.sessionTotalCount, referencedIds.size + sessionTables.length);
-  const hasOpenPanel = Boolean(activeArtifactId || activeDatabaseId);
 
   return (
-    <div ref={anchorRef} className="orren-files-anchor">
-      <SessionArtifactsTriggerButton
-        allowArtifacts={allowArtifacts}
-        open={artifactsOpen}
-        hasOpenPanel={hasOpenPanel}
-        sessionBadgeCount={sessionBadgeCount}
-        onClick={() => {
-          const next = !artifactsOpen;
-          setArtifactsOpen(next);
-          if (next) {
-            setScope(defaultScope);
-            setSearchQuery("");
-            void loadArtifactsPicker();
-          }
-        }}
-      />
-      {artifactsOpen && (
-        <div
-          ref={popoverRef}
-          role="dialog"
-          aria-label={allowArtifacts ? "Artifacts" : "Tables"}
-          className="orren-files-popover orren-artifacts-picker"
-          data-testid="session-artifacts-popover"
-          style={shiftX ? { transform: `translateX(${shiftX}px)` } : undefined}
-        >
-          <OrrenSessionArtifactsShelf
-            loading={loadingArtifacts}
-            partition={partition}
-            scope={scope}
-            query={searchQuery}
-            allowArtifacts={allowArtifacts}
-            allowDatabases={allowDatabases}
-            activeSessionId={activeSessionId}
-            activeArtifactId={activeArtifactId}
-            activeDatabaseId={activeDatabaseId}
-            activeTableId={activeTableId}
-            referencedIds={referencedIds}
-            onScopeChange={setScope}
-            onQueryChange={setSearchQuery}
-            onSelect={(id) => {
-              closeDatabase?.();
-              openArtifact(id);
-              setArtifactsOpen(false);
-            }}
-            onSelectDatabaseTable={(databaseId, tableId) => {
-              closeArtifact?.();
-              openDatabase?.(databaseId, tableId);
-              setArtifactsOpen(false);
-            }}
-            onCreatePage={handleCreatePage}
-            onClosePanel={() => {
-              closeArtifact?.();
-              closeDatabase?.();
-              setArtifactsOpen(false);
-            }}
-          />
-        </div>
-      )}
-    </div>
+    <ArtifactsShelfDialogAnchor
+      anchorRef={anchorRef}
+      popoverRef={popoverRef}
+      shiftX={shiftX}
+      artifactsOpen={artifactsOpen}
+      hasOpenPanel={Boolean(activeArtifactId || activeDatabaseId)}
+      sessionBadgeCount={Math.max(partition.sessionTotalCount, referencedIds.size + sessionTables.length)}
+      onToggleOpen={() => {
+        const next = !artifactsOpen;
+        setArtifactsOpen(next);
+        if (next) {
+          setScope(defaultScope);
+          setSearchQuery("");
+          void loadArtifactsPicker();
+        }
+      }}
+      shelfProps={{
+        loading: loadingArtifacts,
+        partition,
+        scope,
+        query: searchQuery,
+        allowArtifacts,
+        allowDatabases,
+        activeSessionId,
+        activeArtifactId,
+        activeDatabaseId,
+        activeTableId,
+        referencedIds,
+        onScopeChange: setScope,
+        onQueryChange: setSearchQuery,
+        onSelect: (id) => {
+          closeDatabase?.();
+          openArtifact(id);
+          setArtifactsOpen(false);
+        },
+        onSelectDatabaseTable: (databaseId, tableId) => {
+          closeArtifact?.();
+          openDatabase?.(databaseId, tableId);
+          setArtifactsOpen(false);
+        },
+        onCreatePage: handleCreatePage,
+        onClosePanel: () => {
+          closeArtifact?.();
+          closeDatabase?.();
+          setArtifactsOpen(false);
+        },
+      }}
+    />
   );
 }
 
