@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import test from "node:test";
 import { fileURLToPath, URL } from "node:url";
 import { Buffer } from "node:buffer";
@@ -292,4 +293,41 @@ test("formatting helpers produce clean folder, time, and image dimension labels"
     isArtifactInSession(makeArtifact({ _id: "x", sourceSessionId: "s1" }), "s1", new Set()),
     true
   );
+});
+
+test("artifacts picker popover uses opaque surface backgrounds even when host sets --orren-bg transparent", () => {
+  const css = readFileSync(
+    fileURLToPath(new URL("../ui-studio/src/styles.css", import.meta.url)),
+    "utf8"
+  );
+
+  function extractRuleBody(selector) {
+    const escaped = selector.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    const match = css.match(new RegExp(`${escaped}\\s*\\{([^}]*)\\}`));
+    assert.ok(match, `Expected CSS rule for ${selector}`);
+    return match[1];
+  }
+
+  const popoverBase = extractRuleBody(".orren-ui .orren-files-popover");
+  const zIndexMatch = popoverBase.match(/z-index:\s*(\d+)\s*;/);
+  assert.ok(zIndexMatch && Number(zIndexMatch[1]) >= 50, "Expected .orren-files-popover z-index >= 50");
+
+  for (const selector of [
+    ".orren-ui .orren-artifacts-picker",
+    ".orren-ui .orren-artifacts-search-field",
+    '.orren-ui .orren-artifacts-scope-toggle button[aria-pressed="true"]',
+    ".orren-ui .orren-artifacts-shelf-col.is-pages",
+    ".orren-ui .orren-artifacts-shelf-col.is-images",
+    ".orren-ui .orren-artifacts-img-tile",
+  ]) {
+    const body = extractRuleBody(selector);
+    assert.ok(
+      !body.includes("--orren-bg"),
+      `${selector} must not rely on --orren-bg (hosts may set it to transparent)`
+    );
+    assert.ok(
+      body.includes("--orren-surface"),
+      `${selector} must use opaque --orren-surface`
+    );
+  }
 });

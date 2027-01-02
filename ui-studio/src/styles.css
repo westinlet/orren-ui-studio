@@ -8075,7 +8075,7 @@
   display: flex;
   flex-direction: column;
   container-type: inline-size;
-  background: var(--orren-bg);
+  background: var(--orren-surface);
 }
 
 .orren-ui .orren-artifacts-picker-head {
@@ -8119,7 +8119,7 @@
   padding: 0 9px;
   border-radius: 8px;
   border: 1px solid var(--orren-border);
-  background: var(--orren-bg);
+  background: var(--orren-surface);
   color: var(--orren-muted);
   display: flex;
   align-items: center;
@@ -8181,7 +8181,7 @@
 }
 
 .orren-ui .orren-artifacts-scope-toggle button[aria-pressed="true"] {
-  background: var(--orren-bg);
+  background: var(--orren-surface);
   color: var(--orren-text);
   box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08);
 }
@@ -8203,11 +8203,11 @@
 
 .orren-ui .orren-artifacts-shelf-col.is-pages {
   border-right: 1px solid var(--orren-border);
-  background: var(--orren-bg);
+  background: var(--orren-surface);
 }
 
 .orren-ui .orren-artifacts-shelf-col.is-images {
-  background: color-mix(in srgb, var(--orren-surface) 75%, var(--orren-bg));
+  background: color-mix(in srgb, var(--orren-tool-bg) 45%, var(--orren-surface));
 }
 
 .orren-ui .orren-artifacts-col-head {
@@ -8363,7 +8363,7 @@
   padding: 0;
   border-radius: 9px;
   border: 1px solid var(--orren-border);
-  background: var(--orren-bg);
+  background: var(--orren-surface);
   overflow: hidden;
   text-align: left;
 }
